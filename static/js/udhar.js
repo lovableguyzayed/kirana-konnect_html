@@ -24,7 +24,7 @@
     // One form for a new and for an existing customer.
     function form(c, typed) {
         return new Promise(function (resolve) {
-            var isPhone = /^\d{4,}$/.test(cleanPhone(typed)) && !/[a-z\u0900-\u097f]/i.test(typed || '');
+            var key = KK.key(), isPhone = /^\d{4,}$/.test(cleanPhone(typed)) && !/[a-z\u0900-\u097f]/i.test(typed || '');
             var w = KK.sheet('<form><h3>' + t(c ? 'Change customer' : 'New customer') + '</h3>' +
                 '<label for="cu-name">' + t('Name') + '</label><input id="cu-name" maxlength="100" autocomplete="off" value="' + esc(c ? c.name : isPhone ? '' : typed || '') + '" data-focus>' +
                 '<label for="cu-phone">' + t('Mobile number') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-phone" type="tel" inputmode="numeric" maxlength="16" autocomplete="off" value="' + esc(c ? c.phone : isPhone ? cleanPhone(typed) : '') + '">' +
@@ -34,7 +34,9 @@
                 (c ? '<button type="button" class="btn redtext" data-del>' + t('Delete customer') + '</button>' : '') + '</form>', { onClose: function (v) { resolve(v || null); } });
             function send(extra) {
                 var body = Object.assign({ name: w.q('#cu-name').value.trim(), phone: cleanPhone(w.q('#cu-phone').value), address: w.q('#cu-addr').value.trim() }, extra);
-                return KK.api(c ? '/api/customers/' + c.id : '/api/customers', c ? 'PUT' : 'POST', body);
+                if (c) return KK.api('/api/customers/' + c.id, 'PUT', body);
+                body.client_key = key;
+                return KK.api('/api/customers', 'POST', body, 12000).catch(function (e) { if (e.offline) return KK.offline.addCustomer(body); throw e; });
             }
             KK.submit(w.q('form'), function () {
                 KK.need(w.q('#cu-name').value.trim(), 'Enter the customer name');
@@ -87,9 +89,11 @@
         });
     }
 
-    function result(title, c, balance, message) {
+    function result(title, c, saved, message) {
+        var balance = saved.balance;
         KK.me.then(function (st) {
             var w = KK.sheet('<h3>' + KK.icon('check') + ' <span data-raw>' + esc(title) + '</span></h3><p style="margin-top:8px;font-size:18px" data-raw>' + esc(c.name) + ' · ' + t(balance < 0 ? 'Advance' : 'Udhar now') + ': <b>' + KK.inr(Math.abs(balance)) + '</b></p>' +
+                (saved.waiting ? '<p class="note warn">' + t('No internet: kept on this phone. It is sent by itself later.') + '</p>' : '') +
                 '<button type="button" class="btn wa" data-wa>' + KK.icon('whatsapp') + t('Send on WhatsApp') + '</button><button type="button" class="btn sec" data-close>' + t('Done') + '</button>');
             w.q('[data-wa]').onclick = function () { KK.whatsapp(c.phone, message(st)); };
         });
@@ -114,9 +118,9 @@
         KK.submit(w.q('form'), function () {
             var amount = KK.num(w.q('#ua').value), note = w.q('#un').value.trim();
             KK.need(amount > 0, 'Enter the udhar amount');
-            return KK.api('/api/udhar', 'POST', { customer_id: c.id, amount: amount, note: note, client_key: key }).then(function (d) {
+            return KK.offline.save('udhar', '/api/udhar', { customer_id: c.id, amount: amount, note: note, client_key: key }, c).then(function (d) {
                 w.close(); done();
-                result(t('Udhar saved') + ': ' + KK.inr(amount), c, d.balance, function (st) { return LINE(st, c, 'Aaj ka udhar: ' + KK.inr(amount) + (note ? ' (' + note + ')' : ''), d.balance); });
+                result(t('Udhar saved') + ': ' + KK.inr(amount), c, d, function (st) { return LINE(st, c, 'Aaj ka udhar: ' + KK.inr(amount) + (note ? ' (' + note + ')' : ''), d.balance); });
             });
         });
     });
@@ -129,15 +133,15 @@
             var amount = KK.num(w.q('#ua').value);
             KK.need(amount > 0, 'Enter the amount received');
             var body = { customer_id: c.id, amount: amount, payment_mode: mode(), client_key: key };
-            return KK.api('/api/payments', 'POST', body).catch(function (e) {
+            return KK.offline.save('pay', '/api/payments', body, c).catch(function (e) {
                 var d = e.data || {};
                 if (!d.needs_confirm) throw e;
                 return KK.ask('This is more than the udhar', t('Udhar is {balance}, you typed {amount}. Save {advance} as advance?', { balance: KK.inr(Math.max(d.balance, 0)), amount: KK.inr(amount), advance: KK.inr(d.advance) }), 'Save as advance')
-                    .then(function (yes) { return yes ? KK.api('/api/payments', 'POST', Object.assign(body, { allow_advance: true })) : null; });
+                    .then(function (yes) { return yes ? KK.offline.save('pay', '/api/payments', Object.assign(body, { allow_advance: true }), c) : null; });
             }).then(function (d) {
                 if (!d) return;
                 w.close(); done();
-                result(t('Money received') + ': ' + KK.inr(amount), c, d.balance, function (st) { return LINE(st, c, 'Aapse ' + KK.inr(amount) + ' mile.', d.balance); });
+                result(t('Money received') + ': ' + KK.inr(amount), c, d, function (st) { return LINE(st, c, 'Aapse ' + KK.inr(amount) + ' mile.', d.balance); });
             });
         });
     });
@@ -146,7 +150,7 @@
         KK.submit(w.q('form'), function () {
             var amount = KK.num(w.q('#ua').value);
             KK.need(amount > 0, 'Enter the udhar amount');
-            return KK.api('/api/udhar/old', 'POST', { customer_id: c.id, amount: amount, note: w.q('#un').value.trim(), client_key: key }).then(function () { w.close(); done(); KK.toast('Old udhar saved.', 'ok'); });
+            return KK.offline.save('old', '/api/udhar/old', { customer_id: c.id, amount: amount, note: w.q('#un').value.trim(), client_key: key }, c).then(function (d) { w.close(); done(); KK.toast(d.waiting ? 'No internet: kept on this phone. It is sent by itself later.' : 'Old udhar saved.', 'ok'); });
         });
     });
 

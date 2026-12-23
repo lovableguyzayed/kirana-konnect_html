@@ -213,13 +213,13 @@
     function setCustomer(c) { customer = c; try { sessionStorage.setItem('kk_bill_customer', JSON.stringify(c)); } catch (e) {} paint(); }
     async function chooseCustomer(title) {
         const c = await KKUdhar.pick(title || 'Which customer?', { typedName: mode() !== 'credit' && mode() !== 'split' });
-        if (c) setCustomer({ id: c.id, name: c.name, phone: c.phone, balance: c.balance || 0 });
+        if (c) setCustomer({ id: c.id, key: c.key, name: c.name, phone: c.phone, address: c.address, balance: c.balance || 0 });
         else if (!(customer && customer.id) && mode() === 'credit') { mode.set('cash'); paint(); }
     }
     $('who').onclick = e => {
         if (customer && e.target.closest('#who-end')) { setCustomer(null); if (mode() === 'credit') { mode.set('cash'); paint(); } } else chooseCustomer();
     };
-    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, name: c.name, phone: c.phone, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
+    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, key: customer.key, name: c.name, phone: c.phone, address: c.address, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
 
     // ---------------------------------------------------------------- discount, GST, staff
     $('disc-open').onclick = () => { $('disc').hidden = !$('disc').hidden; if (!$('disc').hidden) $('d-rs').focus(); };
@@ -279,20 +279,20 @@
                 gst_rate: s.gstOn ? rateOf(x) : null, hsn_code: (stock[x.product_id] || {}).hsn_code || null }))
         };
         body.client_key = keyFor(body);
-        saving = true; $('make').disabled = true;
+        saving = true; $('make').disabled = true; $('make').lastChild.textContent = t('Saving...');
         try {
             let d;
-            try { d = await KK.api('/api/bills', 'POST', body); }
+            try { d = await KK.offline.save('bill', '/api/bills', body, customer); }
             catch (e) {
                 if (!(e.data && e.data.needs_confirm)) throw e;
                 if (!await KK.ask('Please check', e.data.problems.map(problemText).join('\n'), 'Make bill anyway')) return;
-                d = await KK.api('/api/bills', 'POST', Object.assign(body, { confirmed: true }));
+                d = await KK.offline.save('bill', '/api/bills', Object.assign(body, { confirmed: true }), customer);
             }
             KKCart.clear();
             try { sessionStorage.removeItem('kk_bill_customer'); localStorage.removeItem('kk_bill_key'); } catch (e) {}
-            location.href = '/receipt?new=1&bill=' + encodeURIComponent(d.bill_number);
+            location.href = '/receipt?new=1&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number));
         } catch (e) { KK.toast(e.message, 'error'); }
-        finally { saving = false; $('make').disabled = false; }
+        finally { saving = false; $('make').disabled = false; $('make').lastChild.textContent = t('Make bill'); }
     };
     paint();
     window.addEventListener('pageshow', e => { if (e.persisted) { items = KKCart.read(); paint(); } });

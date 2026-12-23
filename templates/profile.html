@@ -84,7 +84,9 @@
             KK.need(file || pick, 'Choose the backup file.'); KK.need(w.q('#rp').value, 'Enter your password');
             try { raw = file ? await file.text() : copies[pick.value].text; dump = JSON.parse(raw); } catch (e) { throw new Error(t('This is not a Kirana Konnect backup file')); }
             KK.need(dump && Array.isArray(dump.bills) && Array.isArray(dump.products), 'This is not a Kirana Konnect backup file');
-            const now = await KK.api('/api/dashboard/stats');
+            await KK.offline.sync(true);
+            if ((await KK.offline.waiting()).length) throw new Error(t('Some entries are only on this phone. Send or remove them first (strip on top).'));
+            const now = await KK.api('/api/dashboard/stats', 'GET', undefined, 60000);
             if (now.total_products + now.total_customers > 0) {
                 if (!await KK.ask('Replace everything?', t('Now: {a} items, {b} customers. From the backup: {c} items, {d} customers, {e} bills.', { a: now.total_products, b: now.total_customers, c: dump.products.length, d: (dump.customers || []).length, e: dump.bills.length }), 'Yes, replace', true)) return;
                 try { await KK.copies.save(me, true); } catch (e) { throw new Error(t('Could not keep a copy of the present data, so nothing was changed.')); }
@@ -123,7 +125,11 @@
             <label for="ac">${t('Admin code (OWNER_RESET_CODE on Render)')}</label><input id="ac" type="password" autocomplete="off"><p class="err" role="alert"></p><button type="submit" class="btn">${t('Make a new recovery code')}</button></form>`);
         KK.submit(w.q('form'), () => KK.api('/api/admin/recovery', 'POST', { phone: val(w, 'ap'), admin_code: w.q('#ac').value }).then(d => { w.close(); showCode(d.code, d.shop_name); }));
     };
-    $('out').onclick = async () => { if (await KK.ask('Sign out?', 'You will need your mobile number and password to come back.', 'Sign out')) location.href = '/logout'; };
+    $('out').onclick = async () => {
+        await KK.offline.sync(true);
+        const left = (await KK.offline.waiting()).length;  // they stay on this phone and go when this shop signs in again
+        if (left ? await KK.ask('Entries are not sent yet', t('{n} entries are only on this phone. They are sent when you sign in to this shop on this phone again.', { n: left }), 'Sign out anyway', true) : await KK.ask('Sign out?', 'You will need your mobile number and password to come back.', 'Sign out')) location.href = '/logout';
+    };
     load();
 })();
 </script>

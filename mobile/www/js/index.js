@@ -20,11 +20,6 @@
         if (msg) { el('status').textContent = msg; }
     }
 
-    function isOnline() {
-        // navigator.onLine is reliable enough inside the Android WebView.
-        return typeof navigator.onLine === 'undefined' ? true : navigator.onLine;
-    }
-
     function launch() {
         if (!APP_URL || APP_URL.indexOf('REPLACE-WITH-YOUR') !== -1) {
             el('status').textContent =
@@ -32,10 +27,8 @@
             el('spinner').classList.add('hidden');
             return;
         }
-        if (!isOnline()) {
-            showOffline();
-            return;
-        }
+        // Also tried without internet: a shop that was opened before works from
+        // the copy on this phone. If it cannot, Cordova comes back here (ErrorUrl).
         showLoading('Dukaan khul rahi hai…');
         // A free server sleeps when nobody uses it and needs about a minute.
         setTimeout(function () { showLoading('Server jaag raha hai. 1 minute tak lag sakta hai…'); }, 8000);

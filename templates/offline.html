@@ -11,6 +11,7 @@
         .card { max-width: 360px; }
         .ic { width: 84px; height: 84px; border-radius: 50%; background: #E8F5E9; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; font-size: 40px; }
         h1 { font-size: 22px; margin: 0 0 6px; } p { color: #52606D; margin: 0 0 4px; }
+        a { display: block; margin-top: 10px; min-height: 54px; line-height: 54px; border: 2px solid #2E7D32; border-radius: 12px; color: #1B5E20; font-weight: 700; text-decoration: none; }
         button { margin-top: 20px; width: 100%; min-height: 54px; border: 0; border-radius: 12px; background: #2E7D32; color: #fff; font-size: 17px; font-weight: 700; }
     </style>
 </head>
@@ -19,8 +20,12 @@
     <div class="ic" aria-hidden="true">📶</div>
     <h1>No internet</h1>
     <p>Internet nahi hai · इंटरनेट नहीं है</p>
-    <p>Check mobile data or Wi-Fi. Your saved bills and stock are safe.</p>
-    <button onclick="location.reload()">Try again · फिर कोशिश करें</button>
+    <p>Yeh screen bina internet nahi khulti. Bill aur udhar bante rahenge.</p>
+    <p>यह स्क्रीन बिना इंटरनेट नहीं खुलती। बिल और उधार बनते रहेंगे।</p>
+    <button onclick="location.reload()">Phir koshish · फिर कोशिश करें</button>
+    <a href="/cart">Naya bill · नया बिल</a>
+    <a href="/pending-credits">Udhar · उधार</a>
+    <a href="/dashboard">Home · होम</a>
 </div>
 <script>window.addEventListener('online', function () { location.reload(); });</script>
 </body>

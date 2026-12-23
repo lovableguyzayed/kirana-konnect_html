@@ -18,6 +18,7 @@
 </div></header>
 <main>
     <div id="done" class="note" hidden style="font-size:18px;display:flex;align-items:center;gap:10px">{{ icon('check') }}<span>Bill is ready</span></div>
+    <p class="note warn" id="waits" hidden>No internet: this bill is kept on this phone. It is sent by itself later.</p>
     <div id="load"><div class="sk" style="height:320px"></div></div>
     <div id="view" hidden>
         <div class="acts no-print">
@@ -37,11 +38,11 @@
 {% include '_nav.html' %}
 <script>
 (function () {
-    const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill');
-    if (!no) { location.replace('/bills'); return; }
+    const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill'), wait = params.get('wait');  // wait = made without internet, still only on this phone
+    if (!no && !wait) { location.replace('/bills'); return; }
     let bill = null, shop = {};
-    $('no').textContent = no; $('done').hidden = params.get('new') !== '1';
-    if (params.get('new') === '1') history.replaceState(null, '', '/receipt?bill=' + encodeURIComponent(no));
+    $('no').textContent = no || t('Number comes with the internet'); $('done').hidden = params.get('new') !== '1';
+    if (params.get('new') === '1') history.replaceState(null, '', '/receipt?' + (no ? 'bill=' + encodeURIComponent(no) : 'wait=' + encodeURIComponent(wait)));
     const unitOf = i => i.unit === 'ltr' ? 'L' : i.unit === 'kg' || i.weight ? 'kg' : '';
     const amountOf = i => qty(i.weight || i.quantity, unitOf(i));
     const nameOf = i => i.item_name === 'Saaman' ? t('Goods') : i.item_name;
@@ -66,18 +67,26 @@
             ${b.generated_by && b.generated_by !== 'Owner' ? `<p class="muted c" style="margin-top:8px">${esc(t('Bill by'))}: ${esc(b.generated_by)}</p>` : ''}
             <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`;
         $('load').hidden = true; $('view').hidden = false;
+        $('waits').hidden = !b.waiting; $('pdf').hidden = !!b.waiting;
         $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf';
-        $('ret').hidden = $('cancel').hidden = off;
+        $('ret').hidden = $('cancel').hidden = off || !!b.waiting;
         const ask = off ? 0 : b.due > 0 ? b.due : 0;
         $('upi').hidden = !(ask > 0 && shop.upi_id);
-        if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, 'Bill ' + no), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
+        if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, no ? 'Bill ' + no : 'Bill'), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
         if (b.customer_id && !off) KK.api('/api/customer/' + b.customer_id).then(c => {
             bill.balance = c.balance; if (c.balance > 0.004) $('bal').innerHTML = line('Total udhar of this customer', inr(c.balance), 'out');
         }).catch(() => {});
     }
     async function load() {
         try {
-            shop = await KK.me.catch(() => ({})); bill = await KK.api('/api/bills/' + encodeURIComponent(no)); paint(); KK.copies.auto();
+            shop = await KK.me.catch(() => ({}));
+            if (wait) {
+                const w = await KK.offline.bill(wait);
+                if (w && w.number) { location.replace('/receipt?bill=' + encodeURIComponent(w.number)); return; }
+                if (!w) { KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills'); return; }
+                bill = w.bill; paint(); return;
+            }
+            bill = await KK.api('/api/bills/' + encodeURIComponent(no)); paint(); KK.copies.auto();
         } catch (e) {
             if (e.status === 404) KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills');
             else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
@@ -86,7 +95,7 @@
     // Always simple Hinglish: this text goes to the customer.
     function text() {
         const b = bill, date = new Date(b.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-        return [`🧾 *${shop.shop_name || 'Bill'}*`, `Bill ${b.bill_number} · ${date}`, '',
+        return [`🧾 *${shop.shop_name || 'Bill'}*`, `Bill ${b.bill_number ? b.bill_number + ' · ' : ''}${date}`, '',
             ...b.items.map(i => `• ${i.item_name}${i.item_name === 'Saaman' ? '' : ' × ' + amountOf(i)} = ${inr(i.total_price)}`), '',
             b.discount_amount ? `Discount: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, `*Total: ${inr(b.total_amount)}*`,
             b.payment_status === 'cancelled' ? 'Yeh bill CANCEL ho gaya hai.' : b.due > 0 ? `Is bill ka udhar: ${inr(b.due)}` : 'Poora paisa mil gaya ✅',
@@ -95,6 +104,7 @@
     }
     $('wa').onclick = async () => {
         // Phones that can: send the PDF itself. Others: the bill as text.
+        if (bill.waiting) { KK.whatsapp(bill.customer_phone, text()); return; }
         try {
             if (window.KKNative && KKNative.share) {  // our Android app (mobile/kk-native)
                 const r = await fetch($('pdf').href, { credentials: 'same-origin' });
@@ -112,7 +122,7 @@
         } catch (e) { if (e && e.name === 'AbortError') return; }
         KK.whatsapp(bill.customer_phone, text());
     };
-    $('print').onclick = () => { if (window.KKNative && KKNative.print) KKNative.print('Bill ' + no); else window.print(); };
+    $('print').onclick = () => { if (window.KKNative && KKNative.print) KKNative.print('Bill ' + (no || '')); else window.print(); };
     $('cancel').onclick = async () => {
         if (!await KK.ask(t('Cancel this bill of {amount}?', { amount: inr(bill.total_amount) }), 'Stock goes back and the bill leaves sales and udhar. This cannot be undone.', 'Cancel the bill', true)) return;
         try {
@@ -147,6 +157,7 @@
             });
         });
     };
+    if (wait) window.addEventListener(KK.offline.EVENT, load);
     load();
 })();
 </script>

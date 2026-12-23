@@ -1014,6 +1014,7 @@ class Customer(ShopScoped, db.Model):
     aadhar_number = db.Column(db.String(12))
     email = db.Column(db.String(120))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    client_key = db.Column(db.String(40))  # customer added without internet: sent twice, still one customer
     
     # Relationships
     bills = db.relationship('Bill', backref='customer', lazy=True)
@@ -1308,6 +1309,16 @@ def _amount(value, limit=1e8):
     except (TypeError, ValueError):
         return None
     return v if 0 < v <= limit else None
+
+def _made_at(data):
+    """When this entry was really made. Entries written without internet reach
+    us later with their age in seconds, so a wrong clock on the phone does not
+    matter. Anything not believable counts as made now."""
+    try:
+        age = float(data.get('age_seconds') or 0)
+    except (TypeError, ValueError):
+        age = 0
+    return datetime.utcnow() - timedelta(seconds=age if 0 < age <= 60 * 86400 else 0)
 
 def _day_arg():
     raw = (request.args.get('day') or '').strip()
@@ -1638,7 +1649,7 @@ def _shop_migrations():
             'CREATE UNIQUE INDEX IF NOT EXISTS uq_day_close_shop_day ON day_close (shop_id, day)')
         run('CREATE UNIQUE INDEX IF NOT EXISTS uq_bill_shop_number ON bill (shop_id, bill_number)',
             'ALTER TABLE bill DROP CONSTRAINT IF EXISTS bill_bill_number_key')
-    for table in ('bill', 'payment', 'udhar_entry'):
+    for table in ('bill', 'payment', 'udhar_entry', 'customer'):
         run(f'CREATE UNIQUE INDEX IF NOT EXISTS uq_{table}_client_key ON "{table}" (shop_id, client_key)')
 
 def _upgrade_old_bills():
@@ -2312,11 +2323,15 @@ def _customer_dict(c, balance=None):
 def create_customer():
     """Create a new customer (name is enough)."""
     data = request.get_json(silent=True) or {}
+    key = str(data.get('client_key') or '')[:40] or None
+    known = Customer.query.filter_by(client_key=key).first() if key else None
+    if known:
+        return jsonify(dict(_customer_dict(known), message='Customer already saved'))
     values, error = _customer_input(data)
     if error:
         return error
     try:
-        customer = Customer(**values)
+        customer = Customer(client_key=key, **values)
         db.session.add(customer)
         db.session.commit()
         return jsonify(dict(_customer_dict(customer, 0.0), message='Customer created successfully'))
@@ -2361,7 +2376,7 @@ def add_udhar():
     note = (data.get('note') or '').strip()[:100] or 'Saaman'
     payload, status = save_bill({
         'customer_id': data['customer_id'], 'payment_mode': 'credit', 'subtotal': amount, 'total_amount': amount,
-        'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'),
+        'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'), 'age_seconds': data.get('age_seconds'),
         'items': [{'name': note, 'quantity': 1, 'unit_price': amount, 'total_price': amount, 'custom': True}]})
     if status in (200, 201):
         payload['balance'] = udhar_balances([int(data['customer_id'])]).get(int(data['customer_id']), 0.0)
@@ -2379,7 +2394,7 @@ def add_old_udhar():
         return jsonify({'error': 'Customer not found'}), 404
     key = str(data.get('client_key') or '')[:40] or None
     if not (key and UdharEntry.query.filter_by(client_key=key).first()):
-        db.session.add(UdharEntry(customer_id=customer.id, amount=amount, client_key=key,
+        db.session.add(UdharEntry(customer_id=customer.id, amount=amount, client_key=key, created_at=_made_at(data),
                                   note=(data.get('note') or '').strip()[:200] or None))
         settle_udhar(customer.id)
         db.session.commit()
@@ -2543,6 +2558,7 @@ def save_bill(data):
                 return {'error': 'Please check these items first', 'needs_confirm': True, 'problems': problems}, 409
 
         import uuid
+        made_at = _made_at(data)
         bill = Bill(
             bill_number='TMP-' + uuid.uuid4().hex[:12],  # replaced below
             customer_id=customer.id if customer else None,
@@ -2551,7 +2567,7 @@ def save_bill(data):
             payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
             generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
-            client_key=client_key)
+            client_key=client_key, created_at=made_at)
         db.session.add(bill)
         db.session.flush()
         # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
@@ -2581,7 +2597,7 @@ def save_bill(data):
 
         if customer is not None:
             if cash + online > 0:
-                db.session.add(Payment(customer_id=customer.id, bill_id=bill.id, amount=round(cash + online, 2), is_sale=True,
+                db.session.add(Payment(customer_id=customer.id, bill_id=bill.id, amount=round(cash + online, 2), is_sale=True, created_at=made_at,
                                        payment_mode='cash' if cash >= online else 'online',
                                        reference_number=(str(data.get('reference_number') or '')[:50] or None)))
             settle_udhar(customer.id)
@@ -3292,7 +3308,7 @@ def create_payment():
                                 'advance': round(amount - max(balance, 0), 2)}), 409
             payment = Payment(customer_id=customer.id, amount=amount, payment_mode=mode, client_key=key, is_sale=False,
                               reference_number=str(data.get('reference_number') or '')[:50],
-                              notes=str(data.get('notes') or '')[:300], created_at=datetime.utcnow())
+                              notes=str(data.get('notes') or '')[:300], created_at=_made_at(data))
             db.session.add(payment)
             settle_udhar(customer.id)
             db.session.commit()

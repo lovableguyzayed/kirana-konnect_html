@@ -38,6 +38,7 @@
     </style>
     <script src="{{ asset('js/lang.js') }}"></script>
     <script src="{{ asset('js/app-ui.js') }}"></script>
+    <script src="{{ asset('js/offline.js') }}"></script>
 </head>
 <body>
 <header>
@@ -150,7 +151,7 @@
     {% if done %}
         <div class="alert ok" role="status">Your shop account and all its data have been deleted. Thank you for using Kirana Konnect.</div>
         <a class="btn" href="/signin">Done</a>
-        <script>KK.copies.remove({{ identifier|tojson }}.replace(/\D/g, '').slice(-10) || null).catch(function () {}); try { localStorage.removeItem('kiranakonnect_persistent_cart'); } catch (e) {}</script>
+        <script>var ph = {{ identifier|tojson }}.replace(/\D/g, '').slice(-10); KK.offline.forget(ph); KK.copies.remove(ph || null).catch(function () {}); try { localStorage.removeItem('kiranakonnect_persistent_cart'); } catch (e) {}</script>
     {% else %}
         {% if error %}<div class="alert err" role="alert">{{ error }}</div>{% endif %}
         <div class="card">

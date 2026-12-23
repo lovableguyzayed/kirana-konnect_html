@@ -6,6 +6,7 @@
  *    nothing flashes. Names typed by the shopkeeper are never changed: put
  *    them inside an element with the attribute data-raw.
  *  - KK.api      server call that explains itself when something goes wrong
+ *  - KK.me       who is signed in, KK.offline = working without internet (offline.js)
  *  - KK.sheet    window that slides up from the bottom; KK.ask = yes / no
  *  - KK.toast    short message at the top (window.alert shows the same)
  *  - Phone copy: one backup a day is kept on this phone (last 3 days)
@@ -116,7 +117,7 @@
         fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (st) {
-                if (!st.authenticated) location.replace('/signin');
+                if (st.authenticated === false) location.replace('/signin');
                 else if (Date.now() - hiddenAt > 60000) location.reload();
             }).catch(function () {});
     });
@@ -156,17 +157,23 @@
 
     // Server call. Resolves with the JSON; rejects with an Error whose message
     // can be shown as it is (err.data = the server's answer, err.offline).
-    function api(url, method, body) {
-        var o = { method: method || 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
+    // Without internet, lists come from the copy on this phone (offline.js).
+    function api(url, method, body, ms) {
+        var get = !method || method === 'GET', off = window.KK.offline, o = { method: method || 'GET', headers: {} };
         if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
-        return fetch(url, o).catch(function () {
-            var e = new Error(t(o.method === 'GET' ? 'No internet. Please try again.' : 'No internet. NOT saved - please try again.')); e.offline = true; throw e;
+        function lost() { var e = new Error(t(get ? 'No internet. Please try again.' : 'No internet. NOT saved - please try again.')); e.offline = true; return e; }
+        if (get && /\/new-/.test(url)) return off.get(url, true).then(function (d) { if (d) return d; var e = new Error(t('Customer not found')); e.status = 404; throw e; });
+        return off.timed(url, o, ms || (get && off.kept(url) ? 8000 : 120000)).then(function (r) {
+            var d; try { d = JSON.parse(r.text); } catch (e) { if (r.ok) throw e; d = {}; }  // a Wi-Fi login page is not our server
+            return { status: r.status, ok: r.ok, d: d };
+        }).catch(function () {
+            return get && off.kept(url) ? off.get(url).then(function (d) { if (d) return { ok: true, d: d, kept: true }; throw lost(); }) : Promise.reject(lost());
         }).then(function (r) {
-            return r.json().catch(function () { return {}; }).then(function (d) {
-                if (r.status === 401) { location.href = '/signin'; return new Promise(function () {}); }
-                if (r.ok && d.success !== false) return d;
-                var e = new Error(serverText(d.error || 'Something went wrong. Please try again.')); e.data = d; e.status = r.status; throw e;
-            });
+            if (r.kept) return r.d;
+            if (r.status === 401) { location.href = '/signin'; return new Promise(function () {}); }
+            off.online();
+            if (r.ok && r.d.success !== false) { if (get) off.keep(url, r.d); else off.changed(url); return r.d; }
+            var e = new Error(serverText(r.d.error || 'Something went wrong. Please try again.')); e.data = r.d; e.status = r.status; throw e;
         });
     }
     // Server messages can start with a name ("Ramu is already in your list").
@@ -375,7 +382,7 @@
         }
     };
 
-    window.KK = { t: t, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
+    window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies,
                   whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder };
 
@@ -428,29 +435,7 @@
     window.KK.lockStaffMode = lockStaffMode;
     window.KK.unlockStaffMode = unlockStaffMode;
 
-    // ---------------------------------------------------------------- offline
-    function offlineBanner(show) {
-        var b = document.getElementById('kk-offline');
-        if (show && !b) {
-            b = document.createElement('div');
-            b.id = 'kk-offline';
-            b.setAttribute('role', 'alert');
-            b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483001;background:#B71C1C;color:#fff;' +
-                'text-align:center;padding:calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;font-weight:600;font-size:15px;line-height:1.3';
-            b.textContent = t('No internet. Changes may not be saved.');
-            document.body.appendChild(b);
-        } else if (!show && b) {
-            b.remove();
-            toast(t('Back online'), 'ok');
-        }
-    }
-
     // ---------------------------------------------------------------- start
-    var PUBLIC = /^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash|pricing)?$/;
-    // Who is signed in; asked once per screen and shared (KK.me.then(...)).
-    window.KK.me = PUBLIC.test(location.pathname) ? new Promise(function () {}) :
-        fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.json(); });
-    window.KK.me.catch(function () {});
     document.addEventListener('DOMContentLoaded', function () {
         try {
             var saved = JSON.parse(sessionStorage.getItem('kk_toast') || 'null');
@@ -459,7 +444,6 @@
         } catch (e) {}
         var picker = document.getElementById('kk-lang-select');
         if (picker) { picker.value = lang; picker.addEventListener('change', function () { setLang(picker.value); }); }
-        if (navigator.onLine === false) offlineBanner(true);
         window.KK.me.then(function (st) {
             if (st.staff_mode) staffBanner();
             if (st.staff_mode && /[?&]locked=1/.test(location.search)) toast('Owner PIN needed for that screen.', 'error');
@@ -471,7 +455,5 @@
             tall = Math.max(tall, window.innerHeight);
             document.body.classList.toggle('typing', window.innerHeight < tall - 180);
         });
-        window.addEventListener('offline', function () { offlineBanner(true); });
-        window.addEventListener('online', function () { offlineBanner(false); });
     });
 })();

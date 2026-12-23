@@ -65,7 +65,7 @@
     }
     // What the shopkeeper should do first, most important on top.
     async function notes() {
-        me = await KK.me; const copies = await KK.copies.list(me.phone), empty = !stats.total_products && !stats.total_customers && !stats.transaction_count;
+        me = await KK.me; KK.offline.warm(); const copies = await KK.copies.list(me.phone), empty = !stats.total_products && !stats.total_customers && !stats.transaction_count;
         $('shop').textContent = me.shop_name || '';
         document.querySelectorAll('[data-owner],#to-profile').forEach(x => { x.hidden = !!me.staff_mode; });
         let html = '';
@@ -104,6 +104,8 @@
         const b = e.target.closest('button'); b.disabled = true; b.textContent = t('Please wait...');
         try { await KK.api('/api/seed-demo', a === 'demo' ? 'POST' : 'DELETE'); location.reload(); } catch (err) { KK.toast(err.message, 'error'); b.disabled = false; }
     });
+    KK.me.then(st => { $('shop').textContent = st.shop_name || ''; }).catch(() => {});
+    window.addEventListener(KK.offline.EVENT, load);
     $('give').onclick = () => KKUdhar.give(null, load); $('take').onclick = () => KKUdhar.take(null, load);
     load();
 })();

@@ -38,6 +38,10 @@ body.dock main { padding-bottom: 150px; }
 .line:first-of-type { border-top: 0; } .line > :last-child { font-weight: 700; white-space: nowrap; }
 .big { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-top: 10px; margin-top: 6px; border-top: 2px solid var(--ink); font-size: 19px; font-weight: 800; }
 .note { border-radius: 12px; padding: 12px; margin: 10px 0; font-weight: 600; background: var(--tint); color: var(--brand-dark); }
+.tagx.w { background: var(--amber-tint); color: var(--amber); }
+#kk-offline { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; border: 0; border-radius: 0; padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 8px; text-align: left; font-size: 15px; font-weight: 600; line-height: 1.35; background: var(--amber-tint); color: var(--amber); }
+#kk-offline span { flex: 1; } #kk-offline b { text-decoration: underline; } #kk-offline.off { background: #37474F; color: #fff; } #kk-offline.bad { background: var(--red-tint); color: var(--red); }
+#kk-offline + .top, #kk-offline + div > .top { padding-top: 0; }
 .note.warn { background: var(--amber-tint); color: var(--amber); } .note.bad { background: var(--red-tint); color: var(--red); }
 
 /* buttons */

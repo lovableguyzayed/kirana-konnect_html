@@ -72,9 +72,10 @@
     // ---------------------------------------------------------------- one customer
     function entry(x, i) {
         const kind = { old: ['Old udhar', 'r', 'udhar'], bill: ['Udhar', 'r', 'bill'], payment: ['Money received', '', 'cash'] }[x.type];
+        if (x.waiting) kind[0] = { payment: 'Money received', old: 'Old udhar', bill: 'Udhar' }[x.type];
         const what = x.type === 'payment' ? (x.mode === 'cash' ? t('Cash') : 'UPI') + (x.note ? ' · ' + x.note : '') : x.note === 'Saaman' ? '' : x.note || '';
         return `<button type="button" class="it en ${x.void ? 'void' : ''}" data-i="${i}" data-raw><span class="pic ${kind[1]}">${KK.icon(kind[2])}</span>
-            <span class="mid"><span class="t">${esc(t(kind[0]))}</span><span class="muted">${esc([what, KK.when(x.at)].filter(Boolean).join(' · '))}${x.void ? ' · <b>' + esc(t('Removed')) + '</b>' : ''}</span></span>
+            <span class="mid"><span class="t">${esc(t(kind[0]))}</span><span class="muted">${esc([what, KK.when(x.at)].filter(Boolean).join(' · '))}${x.void ? ' · <b>' + esc(t('Removed')) + '</b>' : ''}</span>${x.waiting ? `<span class="tagx w">${esc(t('Only on this phone'))}</span>` : ''}</span>
             <span class="end"><span class="${x.type === 'payment' ? 'in' : 'out'}">${x.type === 'payment' ? '−' : '+'} ${inr(x.amount)}</span>${x.void ? '' : `<span class="bal">${esc(t('Left'))} ${inr(x.balance)}</span>`}</span></button>`;
     }
     let rows = [];
@@ -89,14 +90,17 @@
             $('c-bal').textContent = inr(Math.abs(me.balance)); $('c-bal').className = me.balance > 0.004 ? 'out' : 'in';
             $('c-since').textContent = me.phone || t('No mobile number');
             $('c-call').href = me.phone ? 'tel:+91' + me.phone.replace(/\D/g, '').slice(-10) : '#';
-            $('entries').innerHTML = rows.length ? '<div class="list">' + rows.map(entry).join('') + '</div>' : `<div class="empty"><p>${esc(t('No entries yet.'))}</p></div>`;
+            $('entries').innerHTML = (d.partial ? `<p class="note warn">${esc(t('No internet: the older entries are shown when it is back.'))}</p>` : '') + (rows.length ? '<div class="list">' + rows.map(entry).join('') + '</div>' : d.partial ? '' : `<div class="empty"><p>${esc(t('No entries yet.'))}</p></div>`);
         } catch (e) {
-            if (e.status === 404) { KK.toast('Customer not found', 'error'); location.replace('/pending-credits'); } else $('entries').innerHTML = failed(e);
+            const real = e.status === 404 && KK.offline.isNew(id) && await KK.offline.realId(id);
+            if (real) { history.replaceState(null, '', '/customer-ledger?id=' + real); show(); }
+            else if (e.status === 404) { KK.toast('Customer not found', 'error'); location.replace('/pending-credits'); } else $('entries').innerHTML = failed(e);
         }
     }
     $('entries').addEventListener('click', e => {
         const b = e.target.closest('[data-i]'); if (!b) return;
         const x = rows[b.dataset.i];
+        if (x.waiting) { $('kk-offline')?.click(); return; }
         if (x.type === 'bill') { location.href = '/receipt?bill=' + encodeURIComponent(x.bill_number); return; }
         const w = KK.sheet(`<h3>${esc(t(x.type === 'old' ? 'Old udhar' : 'Money received'))}: <span data-raw>${inr(x.amount)}</span></h3><p class="muted" data-raw>${esc([KK.when(x.at), x.note].filter(Boolean).join(' · '))}</p>` +
             (x.void ? `<p class="note warn">${t('This entry was removed and is not counted.')}</p>` : `<button type="button" class="btn redtext" data-undo>${KK.icon('undo')}${t('Wrong entry - remove it')}</button>`) + `<button type="button" class="btn sec" data-close>${t('Close')}</button>`);
@@ -127,11 +131,17 @@
     function go(id) { history.pushState(null, '', id ? '/customer-ledger?id=' + id : '/pending-credits'); show(); }
     $('back').onclick = () => { if (history.length > 1) history.back(); else location.replace('/pending-credits'); };
     function show() {
-        const id = Number(new URLSearchParams(location.search).get('id')) || 0;
+        const asked = new URLSearchParams(location.search).get('id') || '', id = KK.offline.isNew(asked) ? asked : Number(asked) || 0;
         current = id; $('v-one').hidden = !id; $('v-list').hidden = !!id; scrollTo(0, 0);
         if (id) { me = null; $('c-name').textContent = (all.find(c => c.id === id) || {}).name || ''; $('c-bal').innerHTML = '<span class="skt"></span>'; $('entries').innerHTML = '<div class="sk"></div><div class="sk"></div>'; loadOne(); } else loadList();
     }
     window.addEventListener('popstate', show);
+    // What waited on this phone is now on the server: show its answer. A customer
+    // added without internet has a real number now.
+    window.addEventListener(KK.offline.EVENT, async () => {
+        const real = KK.offline.isNew(current) && await KK.offline.realId(current);
+        if (real) { history.replaceState(null, '', '/customer-ledger?id=' + real); show(); } else if (current) loadOne(); else loadList();
+    });
     show();
     if (new URLSearchParams(location.search).get('action') === 'create') $('add').click();
 })();
