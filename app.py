@@ -325,7 +325,7 @@ APP_VERSION = "2026-12-23-hisab"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
-    'inventory': 'stock', 'add_item': 'stock', 'product_details': 'stock', 'product_details_weight': 'stock',
+    'inventory': 'stock', 'add_item': 'stock', 'ready_items': 'stock', 'product_details': 'stock', 'product_details_weight': 'stock',
     'refill_stock': 'stock', 'refill_stock_weight': 'stock', 'low_stock': 'stock', 'expiry_alert': 'stock',
     'cart': 'bill', 'receipt': 'bill', 'bills_page': 'bill',
     'pending_credits': 'udhar', 'customer_ledger': 'udhar', 'khata_page': 'home', 'bills_page': 'bill',
@@ -1793,6 +1793,11 @@ def inventory():
     """Serve the inventory management page"""
     return render_template('inventory.html')
 
+@app.route('/ready-items')
+def ready_items():
+    """Common kirana items to pick from (static/js/ready-list.js)."""
+    return render_template('ready_items.html')
+
 @app.route('/add-item')
 def add_item():
     """Serve the add new item page"""
@@ -2047,6 +2052,41 @@ def create_product():
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Error creating product: {type(e).__name__}: {e}")
+        return jsonify({'success': False, 'error': 'Failed to create product'}), 500
+
+@app.route('/api/products/bulk', methods=['POST'])
+def create_products_from_list():
+    """Items picked from the ready list: all are saved, or none. Names already
+    in the stock are left alone (nothing of an existing item changes)."""
+    items = (request.get_json(silent=True) or {}).get('items')
+    if not isinstance(items, list) or not 0 < len(items) <= 300:
+        return jsonify({'success': False, 'error': 'Choose at least one item'}), 400
+    have = {n.strip().lower() for (n,) in db.session.query(Product.name)}
+    added = 0
+    try:
+        for it in items:
+            name = str(it.get('name') or '').strip()[:100]
+            price = _number(it, 'price', 'Selling price')
+            if not name or not price:
+                raise BadInput('Selling price must be greater than 0')
+            if name.lower() in have:
+                continue
+            have.add(name.lower())
+            loose = bool(it.get('is_weight_based'))
+            product = Product(name=name, category=str(it.get('category') or 'general').strip().lower()[:50], is_weight_based=loose,
+                              cost_price=0, stock_quantity=_number(it, 'stock_quantity', 'Stock') or 0, reorder_level=5,
+                              measure=_measure(it.get('measure')) if loose else None)
+            _set_sell_price(product, price)
+            db.session.add(product)
+            added += 1
+        db.session.commit()
+        return jsonify({'success': True, 'added': added, 'skipped': len(items) - added}), 201
+    except (BadInput, AttributeError) as e:
+        db.session.rollback()
+        return jsonify({'success': False, 'error': str(e) if isinstance(e, BadInput) else 'Choose at least one item'}), 400
+    except Exception as e:
+        db.session.rollback()
+        app.logger.error(f"Error adding the ready list: {type(e).__name__}")
         return jsonify({'success': False, 'error': 'Failed to create product'}), 500
 
 @app.route('/api/products/<int:product_id>', methods=['GET'])

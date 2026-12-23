@@ -47,3 +47,17 @@ def test_unbelievable_age_counts_as_now(shop, age):
     body = {'payment_mode': 'cash', 'subtotal': 40, 'total_amount': 40, 'items': [LINE], 'age_seconds': age}
     number = shop.post('/api/bills', json=body).get_json()['bill_number']
     assert abs(_hours_ago(shop.get('/api/bills/' + number).get_json()['created_at'])) < 0.1
+
+
+def test_ready_list_adds_all_or_nothing_and_never_changes_what_is_there(shop):
+    shop.post('/api/products', json={'name': 'Chini', 'price': 44, 'stock_quantity': 7, 'is_weight_based': True})
+    items = [{'name': 'chini', 'price': 1}, {'name': 'Maida', 'price': 38, 'is_weight_based': True, 'stock_quantity': 5},
+             {'name': 'Sarso Tel', 'price': 150, 'is_weight_based': True, 'measure': 'ltr'}, {'name': 'Biscuit 5 wala', 'price': 5}]
+    bad = shop.post('/api/products/bulk', json={'items': items + [{'name': 'Anda', 'price': -1}]})
+    assert bad.status_code == 400 and len(shop.get('/api/products').get_json()['products']) == 1
+    assert shop.post('/api/products/bulk', json={'items': items}).get_json() == {'success': True, 'added': 3, 'skipped': 1}
+    have = {p['name']: p for p in shop.get('/api/products').get_json()['products']}
+    assert have['Chini']['sell_price'] == 44 and have['Maida']['sell_price'] == 38 and have['Maida']['stock_quantity'] == 5
+    assert have['Sarso Tel']['unit'] == 'Ltr' and have['Biscuit 5 wala']['unit'] == 'Piece'
+    for junk in ({}, {'items': []}, {'items': ['x']}):
+        assert shop.post('/api/products/bulk', json=junk).status_code == 400

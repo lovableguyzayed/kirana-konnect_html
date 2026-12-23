@@ -76,7 +76,7 @@
             const old = copies[0];
             $('normal').hidden = true; $('start').hidden = false;
             $('start').innerHTML = `<section class="card"><h2 style="font-size:21px">${esc(t('Welcome!'))}</h2>${old ? `<p class="note">${esc(t('This phone has a copy of your shop from {date}.', { date: KK.when(old.at) }))}</p><a class="btn" href="/profile#backup">${KK.icon('undo')}${esc(t('Bring my data back'))}</a>` : ''}
-                <p style="margin-top:8px">${esc(t('Start in any of these ways:'))}</p><a class="btn ${old ? 'line-b' : ''}" href="/add-item">${KK.icon('box')}${esc(t('Add my first item'))}</a><button type="button" class="btn line-b" data-a="old">${KK.icon('udhar')}${esc(t('Write old udhar from my copy'))}</button>
+                <p style="margin-top:8px">${esc(t('Start in any of these ways:'))}</p><a class="btn ${old ? 'line-b' : ''}" href="/ready-items">${KK.icon('stock')}${esc(t('Pick items from the ready list'))}</a><a class="btn line-b" href="/add-item">${KK.icon('box')}${esc(t('Add my first item'))}</a><button type="button" class="btn line-b" data-a="old">${KK.icon('udhar')}${esc(t('Write old udhar from my copy'))}</button>
                 <button type="button" class="btn line-b" data-a="bill">${KK.icon('bill')}${esc(t('Make a bill right away'))}</button><button type="button" class="btn redtext" data-a="demo" style="color:var(--blue)">${esc(t('Just look around with sample data'))}</button></section>`;
         } else { $('normal').hidden = false; $('start').hidden = true; }
         if (!empty) KK.copies.auto();

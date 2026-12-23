@@ -8,6 +8,7 @@
 <body>
 <header class="top"><div class="bar"><a class="ib" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Add new item</h1></div></header>
 <main>
+    <a class="list it" href="/ready-items" id="ready" style="margin-top:0"><span class="pic">{{ icon('stock') }}</span><span class="mid"><span class="t">Pick from the ready list</span><span class="muted">Atta, dal, soap... only type the price</span></span>{{ icon('right') }}</a>
     <form id="f" autocomplete="off">
         <section class="card">
             <label for="name" style="margin-top:0">Item name</label><input id="name" maxlength="100" placeholder="e.g. Parle-G 10 Rs">

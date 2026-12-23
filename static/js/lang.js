@@ -159,6 +159,23 @@ window.KK_WORDS = {
     'Download your backup first if you may need your bills later, for example for GST.': ['Baad me bill chahiye honge (jaise GST ke liye) to pehle backup download karo.', 'बाद में बिल चाहिए होंगे (जैसे जीएसटी के लिए) तो पहले बैकअप डाउनलोड करें।'], 'Mobile number of your shop': ['Dukaan ka mobile number', 'दुकान का मोबाइल नंबर'], 'To confirm, type DELETE here': ['Pakka karne ke liye yahan DELETE likho', 'पक्का करने के लिए यहाँ DELETE लिखें'], 'Delete my shop forever': ['Meri dukaan hamesha ke liye hatao', 'मेरी दुकान हमेशा के लिए हटाएँ'],
     'Cannot sign in? Contact us. We delete your shop within 7 days after checking that it is yours.': ['Sign in nahi ho raha? Hume bolo. Pakka karke 7 din me dukaan hata denge.', 'साइन इन नहीं हो रहा? हमें बताएँ। पक्का करके 7 दिन में दुकान हटा देंगे।'], 'Please type DELETE in the last box to confirm.': ['Aakhri box me DELETE likho.', 'आखिरी बॉक्स में DELETE लिखें।'], 'Could not delete right now. Please try again or contact us.': ['Abhi nahi hata. Phir koshish karo ya hume bolo.', 'अभी नहीं हटा। फिर कोशिश करें या हमें बताएँ।'], 'Terms of Use': ['Niyam', 'नियम'], 'Privacy': ['Privacy', 'गोपनीयता'],
 
+    // ------------------------------------------------ ready list
+    'Ready list': ['Taiyar list', 'तैयार लिस्ट'],
+    'Pick from the ready list': ['Taiyar list se chuno', 'तैयार लिस्ट से चुनें'],
+    'Pick items from the ready list': ['Taiyar list se saaman chuno', 'तैयार लिस्ट से सामान चुनें'],
+    'Atta, dal, soap... only type the price': ['Aata, dal, sabun... sirf daam likho', 'आटा, दाल, साबुन... सिर्फ़ दाम लिखें'],
+    'Tap what you sell and type your price. You can change everything later.': ['Jo bechte ho use dabao aur apna daam likho. Baad me sab badal sakte ho.', 'जो बेचते हैं उसे दबाएँ और अपना दाम लिखें। बाद में सब बदल सकते हैं।'],
+    'Not in this list? Add it yourself': ['List me nahi hai? Khud jodo', 'लिस्ट में नहीं है? खुद जोड़ें'],
+    'Already in your stock': ['Stock me hai', 'स्टॉक में है'],
+    'Chosen': ['Chune hue', 'चुने हुए'],
+    'Add 1 item': ['1 saaman jodo', '1 सामान जोड़ें'],
+    'Add {n} items': ['{n} saaman jodo', '{n} सामान जोड़ें'],
+    'The price of 1 item is missing.': ['1 saaman ka daam nahi likha.', '1 सामान का दाम नहीं लिखा।'],
+    'The price of {n} items is missing.': ['{n} saaman ka daam nahi likha.', '{n} सामान का दाम नहीं लिखा।'],
+    '1 item added to your stock.': ['1 saaman stock me jud gaya.', '1 सामान स्टॉक में जुड़ गया।'],
+    '{n} items added to your stock.': ['{n} saaman stock me jud gaye.', '{n} सामान स्टॉक में जुड़ गए।'],
+    'Choose at least one item': ['Kam se kam ek saaman chuno', 'कम से कम एक सामान चुनें'],
+
     // ------------------------------------------------ without internet
     'No internet. Bills and udhar are kept on this phone.': ['Internet nahi hai. Bill aur udhar phone me save honge.', 'इंटरनेट नहीं है। बिल और उधार फ़ोन में सेव होंगे।'],
     'No internet.': ['Internet nahi hai.', 'इंटरनेट नहीं है।'],
