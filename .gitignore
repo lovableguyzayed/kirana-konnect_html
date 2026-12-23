@@ -8,3 +8,8 @@ mobile/plugins/
 mobile/build.json
 *.keystore
 *.jks
+
+# pictures made by docs/audit/tools/e2e_shop_day.js
+/collect_sheet.png
+/offer_cart.png
+/offer_expiry.png

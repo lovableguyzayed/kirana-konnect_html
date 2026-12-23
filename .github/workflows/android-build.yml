@@ -93,6 +93,7 @@ jobs:
           "$AAPT" dump badging "$APK" | grep -E "^package|^sdkVersion|targetSdk|uses-permission|launchable"
           "$AAPT" dump badging "$APK" | grep -q "android.permission.CAMERA"
           "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -q "com.kiranakonnect.kk.ShareProvider"
+          "$AAPT" dump resources "$APK" | grep -A3 "drawable/ic_cdv_splashscreen" | grep -q "\.png"  # our logo, not Cordova's robot
           unzip -p "$APK" 'classes*.dex' | grep -aq "com/kiranakonnect/kk/KKNative"
           unzip -p "$APK" res/xml/config.xml | strings -el | grep -i "kknative" || true
 

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title }} - Kirana Konnect</title>
     <meta name="theme-color" content="#2E7D32">
+    <link rel="icon" href="{{ asset('icons/icon-192.png') }}"><link rel="apple-touch-icon" href="{{ asset('icons/icon-192.png') }}">
     <style>
         :root { --brand: #2E7D32; --brand-dark: #2E7D32; --ink: #1F2933; --muted: #52606D;
                 --line: #E4E7EB; --bg: #F5F7F5; --card: #FFFFFF; --danger: #C62828; }
@@ -47,7 +48,8 @@
 <body>
 <header>
     <a href="javascript:history.length > 1 ? history.back() : location.href='/'" aria-label="Back">&larr;</a>
-    <h1>{{ title }}</h1>
+    <h1 style="flex:1">{{ title }}</h1>
+    <img src="{{ asset('icons/icon-192.png') }}" alt="Kirana Konnect" width="40" height="40" style="border-radius:10px">
 </header>
 <main>
 {% if page in ('privacy', 'terms') %}

@@ -17,6 +17,7 @@ adb install -r "$APK"
 adb shell pm grant "$APP" android.permission.BLUETOOTH_CONNECT
 adb shell svc bluetooth enable || true  # airplane mode switches it off
 adb logcat -c
+adb shell am start -n "$APP/.MainActivity"; sleep 1.5; shot 0-logo  # the picture Android shows while the app starts
 adb shell am start -W -n "$APP/.MainActivity"
 sleep 10; shot 1-start
 PID="$(adb shell pidof "$APP" | tr -d '\r')"
@@ -47,4 +48,6 @@ ask 'window.KKPrinter = { answer: function (s) { window.kkState = s; } }; KKNati
 until_says 'window.kkState' '^(connect|off)$'; echo "A printer that is not there: $(ask 'window.kkState')"
 
 if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "The app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
+adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell input swipe 160 560 160 80 300; sleep 3; shot 4-launcher
+for f in 0-logo 4-launcher; do echo "Picture $f: $(base64 -w0 "shots/$f.png")"; done  # to look at the logo without downloading
 echo "App opens; share, print and Bluetooth printer answer."
