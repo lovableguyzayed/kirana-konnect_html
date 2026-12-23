@@ -1,5 +1,9 @@
 # Audit progress checklist
 
+> December 2026: the screens were redrawn. `tools/e2e_shop_day.js`, `tools/tap_everything.js`
+> and `tools/screens.js` click the old screens and need rewriting before they run again.
+> Still valid: `pytest tests` (49) and `tools/check_wiring.py`.
+
 Branch: `claude/new-session-e7po74` (the session's assigned branch; used instead of `audit-fixes`).
 Local run: `DATABASE_URL=sqlite:///kk.db SESSION_SECRET=x gunicorn app:app --bind 127.0.0.1:5055`
 

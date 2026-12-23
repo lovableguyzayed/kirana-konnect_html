@@ -1,5 +1,8 @@
 # Kirana Konnect — Full App Audit
 
+> Older report (November 2026). The screens were redrawn in December 2026, so
+> its pictures and file names are out of date. Current: `MANUAL_TEST_CHECKLIST.md`.
+
 **Date:** 10 Nov 2026 · **Branch:** `claude/new-session-e7po74` · **Audited by:** developer + desi-QA + UI/UX review in one pass
 
 **Evidence tags:** **Verified** = I ran it (live requests against the app, a headless phone browser, or rendered PDFs) · **Code** = read in the code · **Device** = needs a real phone test.
