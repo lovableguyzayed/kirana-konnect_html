@@ -6,12 +6,13 @@ APK="$1"; APP=com.kiranakonnect.app; mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" || true; }
 
-net() { adb shell dumpsys connectivity | tr -d '\r' | grep -m1 "Active default network" || echo "network unknown"; }
+# Read everything first: with pipefail, "grep -m1" on a long text ends the script.
+net() { local all; all="$(adb shell dumpsys connectivity || true)"; grep -m1 "Active default network" <<< "$all" || echo "network unknown"; }
 # The command returns before the network is really gone. Opened too early, the
 # app would wait for the real server instead of showing its own page.
 echo "Before: $(net)"; adb shell cmd connectivity airplane-mode enable
-for n in $(seq 30); do net | grep -q "none" && break; sleep 1; done; echo "Offline after $n s: $(net)"
-net | grep -q "none"
+for n in $(seq 30); do [[ "$(net)" == *none* ]] && break; sleep 1; done; echo "Offline after $n s: $(net)"
+[[ "$(net)" == *none* ]]
 adb install -r "$APK"
 adb shell pm grant "$APP" android.permission.BLUETOOTH_CONNECT
 adb shell svc bluetooth enable || true  # airplane mode switches it off
