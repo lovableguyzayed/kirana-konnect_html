@@ -3,14 +3,12 @@
 # !!! BEFORE REAL SHOPS USE THIS !!!
 # Render deletes a FREE database: it expires 30 days after it was created and
 # is removed 14 days later - with every bill and udhar entry in it. The free
-# plan is only for trying the app. Before the first real shop, open
-# Render -> kirana-konnect-db -> Upgrade, choose a paid plan (it costs money
-# every month, see render.com/pricing) and change "plan: free" below to the
-# same plan name. How to check the date and move the data: DEPLOY.md.
+# plan is only for trying the app. Before the first real shop, move to Neon
+# (free, does not expire), or choose a paid plan here. Both: DEPLOY.md.
 #
-# Render injects DATABASE_URL from the database into the web service, so you do
-# not need Supabase or any external database. Deploy: push to GitHub, then in
-# Render click "New +" -> "Blueprint" and pick this repo.
+# Without DATABASE_URL the app uses the database below, so it also starts
+# without Neon. Deploy: push to GitHub, then in Render click "New +" ->
+# "Blueprint" and pick this repo.
 databases:
   - name: kirana-konnect-db
     plan: free   # <- change before real use (see the warning above)
@@ -27,9 +25,13 @@ services:
     # (The two workers take turns at DB init with a PostgreSQL advisory lock.)
     startCommand: "gunicorn app:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT"
     envVars:
-      # Connection string of the free Postgres database created above.
-      # app.py normalizes the postgres:// scheme to postgresql:// automatically.
+      # The database in use: the Neon address, typed in the Render dashboard.
+      # sync: false = Render keeps what is there and never puts the old one back.
       - key: DATABASE_URL
+        sync: false
+      # Render's own free database. While DATABASE_URL is another, still empty
+      # one, the start copies every shop from here (move_database.py).
+      - key: OLD_DATABASE_URL
         fromDatabase:
           name: kirana-konnect-db
           property: connectionString

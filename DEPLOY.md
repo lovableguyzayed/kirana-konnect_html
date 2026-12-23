@@ -1,18 +1,44 @@
 # Deploying Kirana Konnect on Render
 
-Everything runs on **Render**: the web app and its PostgreSQL database. No
-Supabase or other service is needed. `render.yaml` creates both.
+The web app runs on **Render** (`render.yaml` creates it). The database is a
+PostgreSQL on **Neon** (free plan, it does not expire); Render's own free
+database is only the start, because it gets deleted.
 
 ## IMPORTANT: the free database gets deleted
 
 - Render's **free PostgreSQL expires 30 days after it was created** and is
   deleted 14 days later, with every bill and udhar entry in it.
 - See the date: Render dashboard -> `kirana-konnect-db` -> top of the page.
-- **Before real shops use the app**, press **Upgrade** on that page and pick a
-  paid plan (a monthly cost, see <https://render.com/pricing>). The data stays.
-  Then write the same plan name in `render.yaml` in place of `plan: free`.
+- **Before real shops use the app**, move to Neon (next section). Or press
+  **Upgrade** on that page and pick a paid plan (a monthly cost, see
+  <https://render.com/pricing>); the data stays. Then write the same plan name
+  in `render.yaml` in place of `plan: free`.
 - A free web service also sleeps after about 15 minutes without use; the next
   opening then takes 30-60 seconds. A paid web plan does not sleep.
+
+## Moving to Neon
+
+The app copies everything by itself: all shops, passwords, PINs, bills, udhar
+and photos. The old database is only read. Nobody has to sign in again.
+
+1. Shop settings -> Backup -> **Download**, to be safe.
+2. <https://neon.com> -> sign up -> new project, in the same region as the web
+   service (Render shows it on the service page). Leave the project empty.
+3. **Connect** -> copy the connection string (the copy button, so that the
+   password is in it). Pooled or not does not matter.
+4. Render -> `kirana-konnect` -> **Environment**: `OLD_DATABASE_URL` must be
+   there. If not, add it with the *Internal Database URL* of `kirana-konnect-db`.
+5. Nobody writes bills for the next 5 minutes. Put the Neon string in
+   `DATABASE_URL` and save with a deploy.
+6. `/healthz` must say `"database_on": "neon"` and the same number of products.
+
+If the copy fails, the start ends with `NOT MOVED` in the log, Neon stays empty
+and Render keeps the running version with the old database: correct the string
+and deploy again. The copy runs only into a database without shops, so going
+back to the old one and then to Neon again needs a new, empty Neon project.
+
+When it has run well for some days: remove `OLD_DATABASE_URL` and the
+`databases:` part from `render.yaml`, then both in the Render dashboard.
 
 ## Backups
 
@@ -46,7 +72,8 @@ never deleted or rewritten by a start-up or an update.
 
 | Variable | Set by | Purpose |
 |----------|--------|---------|
-| `DATABASE_URL` | Render | Database connection |
+| `DATABASE_URL` | you | The database in use (Neon connection string) |
+| `OLD_DATABASE_URL` | Render | Render's own database, read once for the move to Neon |
 | `SESSION_SECRET` | Render (random) | Signs the login cookie. Changing it signs everybody out. |
 | `OWNER_RESET_CODE` | Render (random) | Your master code, see below. Never give it to a shop. |
 | `SUPPORT_NAME`, `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | you | Shown on the Help and Privacy pages |

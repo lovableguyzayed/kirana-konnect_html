@@ -157,17 +157,14 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # Database configuration
-database_url = os.environ.get("DATABASE_URL")
 # SQLAlchemy 2.x requires the "postgresql://" scheme; some providers still hand
-# out legacy "postgres://" URLs, so normalize it here.
-if database_url and database_url.startswith("postgres://"):
-    database_url = database_url.replace("postgres://", "postgresql://", 1)
+# out legacy "postgres://" URLs, so database_address() makes them equal.
 # SQLAlchemy 2.1 switched the default PostgreSQL driver from psycopg2 to
-# psycopg (v3). We ship psycopg2-binary, so name the driver explicitly -
+# psycopg (v3). We ship psycopg2-binary, so it names the driver explicitly -
 # otherwise the app crashes at start-up ("No module named 'psycopg'") and
 # every Render deploy fails (this is what kept the July build live).
-if database_url and database_url.startswith("postgresql://"):
-    database_url = database_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+from move_database import database_address
+database_url = database_address(os.environ.get("DATABASE_URL") or os.environ.get("OLD_DATABASE_URL"))
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 _engine_options = {
     "pool_recycle": 300,
@@ -383,6 +380,7 @@ def healthz():
         from sqlalchemy import text
         db.session.execute(text('SELECT 1'))
         info['database'] = 'connected'
+        info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'other'
         info['products'] = Product.query.count()
         info['account_exists'] = db.session.query(User.id).first() is not None
     except Exception as e:
