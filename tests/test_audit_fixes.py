@@ -40,7 +40,9 @@ def test_payment_validation(auth):  # KK-005
     cid = auth.post('/api/customers', json={'name': 'Sunita', 'phone': '9811111111'}).get_json()['id']
     assert auth.post('/api/payments', json={'customer_id': cid, 'amount': -100}).status_code == 400
     assert auth.post('/api/payments', json={'customer_id': cid, 'amount': 'abc'}).status_code == 400
-    assert auth.post('/api/payments', json={'customer_id': cid, 'amount': 50}).status_code == 201
+    # Nobody owes anything yet: ask first, then save it as an advance (Dec 2026).
+    assert auth.post('/api/payments', json={'customer_id': cid, 'amount': 50}).status_code == 409
+    assert auth.post('/api/payments', json={'customer_id': cid, 'amount': 50, 'allow_advance': True}).status_code == 201
 
 
 def test_invoice_pdf_with_special_characters(auth):  # KK-007

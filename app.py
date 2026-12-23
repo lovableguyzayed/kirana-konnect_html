@@ -5,15 +5,15 @@ from flask import Flask, render_template, request, jsonify, send_file, redirect,
 from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, selectinload
 
 # Load environment variables from a local .env file (e.g. DATABASE_URL)
 load_dotenv()
 from datetime import datetime, timedelta
-from reportlab.lib.pagesizes import letter, A4
+from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.units import inch
 from io import BytesIO
 
@@ -172,7 +172,10 @@ app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 _engine_options = {
     "pool_recycle": 300,
     "pool_pre_ping": True,
+    "hide_parameters": True,  # names, phones and amounts never go into the log
 }
+# A backup of a busy shop is a few MB; anything far bigger is not from this app.
+app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 # Fail fast (10s) instead of hanging the whole boot when the Postgres host is
 # unreachable/expired - a hung boot makes the Render deploy time out and keeps
 # the previous (old) build serving.
@@ -244,6 +247,9 @@ class User(UserMixin, db.Model):
     owner_pin_hash = db.Column(db.String(256))  # staff-mode unlock PIN
     upi_id = db.Column(db.String(100))  # shop's UPI ID for "Scan to pay" QR
     bill_seq = db.Column(db.Integer, default=0)  # this shop's last bill number
+    gst_inclusive = db.Column(db.Boolean, default=True)  # prices already contain GST (like MRP)
+    demo_at = db.Column(db.DateTime)  # sample data was added at this moment
+    recovery_hash = db.Column(db.String(256))    # this shop's own "forgot password" code
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def set_password(self, password):
@@ -293,7 +299,9 @@ STAFF_BLOCKED_API = {
     ('api_sales_data', 'GET'), ('auth_update_profile', 'PUT'), ('auth_change_password', 'POST'),
     ('staff_api', 'POST'), ('staff_delete', 'DELETE'), ('delete_product', 'DELETE'),
     ('update_product', 'PUT'), ('update_product', 'PATCH'), ('seed_demo_data', 'POST'),
-    ('seed_demo_data', 'GET'), ('update_notification_settings_api', 'POST'),
+    ('seed_demo_data', 'DELETE'), ('restore_backup', 'POST'), ('undo_payment', 'POST'),
+    ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
+    ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
 }
 
@@ -313,7 +321,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-11-14-litre-units"
+APP_VERSION = "2026-12-23-hisab"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -369,6 +377,7 @@ def auth_status():
         'otp_enabled': otp_enabled(),
         'staff_mode': current_user.is_authenticated and staff_mode_on(),
         'owner_pin_set': bool(current_user.is_authenticated and current_user.owner_pin_hash),
+        'recovery_set': bool(current_user.is_authenticated and current_user.recovery_hash),
         'shop_name': current_user.shop_name if current_user.is_authenticated else None,
         'owner_name': current_user.owner_name if current_user.is_authenticated else None
     }
@@ -379,6 +388,10 @@ def auth_status():
         payload['udyam_number'] = current_user.udyam_number
         payload['shop_address'] = current_user.shop_address
         payload['upi_id'] = current_user.upi_id
+        payload['gst_inclusive'] = current_user.gst_inclusive is not False
+        payload['shop_id'] = current_user.id
+        payload['demo'] = bool(current_user.demo_at)
+        payload['is_admin'] = _is_server_owner(current_user) and not staff_mode_on()
     return jsonify(payload)
 
 @app.route('/api/auth/signup', methods=['POST'])
@@ -410,7 +423,7 @@ def auth_signup():
         db.session.add(user)
         db.session.commit()
         _after_new_shop(user)
-        login_user(user, remember=True)
+        sign_in(user)
         return jsonify({'success': True, 'shop_name': user.shop_name}), 201
     except Exception as e:
         db.session.rollback()
@@ -564,8 +577,42 @@ def otp_verify():
     if purpose == 'reset':
         user.set_password(data['new_password'])
         db.session.commit()
-    login_user(user, remember=True)
+    sign_in(user)
     return jsonify({'success': True, 'shop_name': user.shop_name})
+
+def sign_in(user, remember=True):
+    """Signing in with the password (or OTP) always starts in owner mode."""
+    from flask import session
+    session.pop('staff_mode', None)
+    session.permanent = False
+    login_user(user, remember=remember)
+
+RECOVERY_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'  # no 0/O, 1/I/L
+
+def _clean_code(value):
+    return ''.join(ch for ch in str(value or '').upper() if ch.isalnum())
+
+def new_recovery_code(user):
+    """Give this shop its own 'forgot password' code (stored only as a hash)."""
+    import secrets as _s
+    raw = ''.join(_s.choice(RECOVERY_ALPHABET) for _ in range(12))
+    user.recovery_hash = generate_password_hash(raw)
+    db.session.commit()
+    return '-'.join((raw[:4], raw[4:8], raw[8:]))
+
+def _login_blocked(identifier):
+    """Wrong tries are counted per account. The limit per network is high,
+    because many shops can share one mobile-network address."""
+    return (_rate_limited('login', _login_key(identifier), limit=10, window=900)
+            or _rate_limited('login_ip', request.remote_addr, limit=100, window=900))
+
+def _login_failed(identifier):
+    _rate_hit('login', _login_key(identifier))
+    _rate_hit('login_ip', request.remote_addr)
+
+def _login_key(identifier):
+    value = str(identifier or '').strip().lower()
+    return value if '@' in value else ''.join(ch for ch in value if ch.isdigit())[-10:]
 
 def _find_user(identifier):
     """Look up a user by email or 10-digit phone from a free-form identifier."""
@@ -589,14 +636,14 @@ def auth_login():
     password = data.get('password') or ''
     if not identifier or not password:
         return jsonify({'success': False, 'error': 'Phone/email and password are required'}), 400
-    if _rate_limited('login', request.remote_addr, limit=10, window=900):
+    if _login_blocked(identifier):
         return jsonify({'success': False,
                         'error': 'Too many wrong attempts. Please wait 15 minutes.'}), 429
     user = _find_user(identifier)
     if user is None or not user.check_password(password):
-        _rate_hit('login', request.remote_addr)
+        _login_failed(identifier)
         return jsonify({'success': False, 'error': 'Incorrect phone/email or password'}), 401
-    login_user(user, remember=bool(data.get('remember', True)))
+    sign_in(user, remember=bool(data.get('remember', True)))
     return jsonify({'success': True, 'shop_name': user.shop_name})
 
 @app.route('/login', methods=['POST'])
@@ -608,14 +655,15 @@ def form_login():
     cookie in every browser and in Android WebViews, so the dashboard opens
     instead of bouncing back to sign-in.
     """
-    if _rate_limited('login', request.remote_addr, limit=10, window=900):
+    identifier = request.form.get('identifier')
+    if _login_blocked(identifier):
         return redirect(url_for('signin', error='locked'))
-    user = _find_user(request.form.get('identifier'))
+    user = _find_user(identifier)
     password = request.form.get('password') or ''
     if user is None or not user.check_password(password):
-        _rate_hit('login', request.remote_addr)
+        _login_failed(identifier)
         return redirect(url_for('signin', error='1'))
-    login_user(user, remember=True)
+    sign_in(user)
     return redirect(url_for('dashboard'))
 
 def _account_taken(phone, email):
@@ -656,7 +704,7 @@ def form_signup():
         db.session.add(user)
         db.session.commit()
         _after_new_shop(user)
-        login_user(user, remember=True)
+        sign_in(user)
         return redirect(url_for('dashboard'))
     except Exception as e:
         db.session.rollback()
@@ -665,29 +713,32 @@ def form_signup():
 
 @app.route('/api/auth/reset-password', methods=['POST'])
 def auth_reset_password():
-    """Reset the owner's password with a secret recovery code, then sign in.
+    """Reset the owner's password with this shop's recovery code, then sign in.
 
     Knowing the shop's phone number is NOT enough: phone numbers are printed
-    on every bill. The owner must also enter the recovery code stored in the
-    OWNER_RESET_CODE environment variable on the server (Render dashboard ->
-    Environment). Until SMS OTP is added, this is the only safe way to let a
-    locked-out owner back in without email/SMS infrastructure.
+    on every bill. Every shop has its own code (shown once after sign-up and
+    renewable in Profile), so a code that leaks opens one shop at most.
+    The server-wide OWNER_RESET_CODE works only for the first shop on the
+    server - the person who also owns the hosting account.
     """
     import hmac
     data = request.get_json() or {}
-    if _rate_limited('reset', request.remote_addr, limit=5, window=900):
+    phone_key = _login_key(data.get('identifier'))
+    if (_rate_limited('reset', phone_key, limit=5, window=900)
+            or _rate_limited('reset_ip', request.remote_addr, limit=30, window=900)):
         return jsonify({'success': False,
                         'error': 'Too many attempts. Please wait 15 minutes and try again.'}), 429
-    expected = os.environ.get('OWNER_RESET_CODE', '').strip()
-    if len(expected) < 6:
-        return jsonify({'success': False,
-                        'error': 'Password reset is not set up for this shop yet. '
-                                 'Please contact Kirana Konnect support.'}), 403
     code = str(data.get('recovery_code') or '').strip()
     user = _find_user(data.get('identifier'))
+    good = bool(user and user.recovery_hash and len(_clean_code(code)) == 12
+                and check_password_hash(user.recovery_hash, _clean_code(code)))
+    if user and not good:
+        expected = os.environ.get('OWNER_RESET_CODE', '').strip()
+        good = _is_server_owner(user) and len(expected) >= 6 and hmac.compare_digest(code.encode(), expected.encode())
     new_password = data.get('new_password') or ''
-    if user is None or not hmac.compare_digest(code.encode(), expected.encode()):
-        _rate_hit('reset', request.remote_addr)
+    if not good:
+        _rate_hit('reset', phone_key)
+        _rate_hit('reset_ip', request.remote_addr)
         return jsonify({'success': False,
                         'error': 'Phone number or recovery code is wrong'}), 401
     if len(new_password) < 6:
@@ -696,12 +747,50 @@ def auth_reset_password():
     try:
         user.set_password(new_password)
         db.session.commit()
-        login_user(user, remember=True)
+        sign_in(user)
         return jsonify({'success': True, 'shop_name': user.shop_name})
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Password reset error: {e}")
         return jsonify({'success': False, 'error': 'Could not reset the password'}), 500
+
+@app.route('/api/auth/recovery-code', methods=['POST'])
+def auth_recovery_code():
+    """Make a new recovery code. The old one stops working. The first code
+    needs no password (the owner has just signed up); a new one does."""
+    fresh = current_user.created_at and datetime.utcnow() - current_user.created_at < timedelta(hours=1)
+    if current_user.recovery_hash or not fresh:
+        if _rate_limited('chpw', current_user.id, limit=5, window=900):
+            return jsonify({'success': False, 'error': 'Too many attempts. Please wait 15 minutes.'}), 429
+        if not current_user.check_password((request.get_json(silent=True) or {}).get('password') or ''):
+            _rate_hit('chpw', current_user.id)
+            return jsonify({'success': False, 'error': 'Password is wrong'}), 400
+    return jsonify({'success': True, 'code': new_recovery_code(current_user)})
+
+def _is_server_owner(user):
+    """The first shop on the server belongs to the person who runs it."""
+    return db.session.query(db.func.min(User.id)).scalar() == user.id
+
+@app.route('/api/admin/recovery', methods=['POST'])
+def admin_recovery():
+    """Help a shopkeeper who lost both password and recovery code: the server
+    owner makes a fresh code for that ONE shop and reads it out on the phone.
+    The master OWNER_RESET_CODE itself never has to be told to anybody."""
+    import hmac
+    data = request.get_json(silent=True) or {}
+    if not _is_server_owner(current_user):
+        return jsonify({'success': False, 'error': 'Not found'}), 404
+    if _rate_limited('admin', current_user.id, limit=5, window=900):
+        return jsonify({'success': False, 'error': 'Too many attempts. Please wait 15 minutes.'}), 429
+    expected = os.environ.get('OWNER_RESET_CODE', '').strip()
+    if len(expected) < 6 or not hmac.compare_digest(str(data.get('admin_code') or '').strip().encode(), expected.encode()):
+        _rate_hit('admin', current_user.id)
+        return jsonify({'success': False, 'error': 'Admin code is wrong'}), 400
+    shop = _find_user(data.get('phone'))
+    if shop is None:
+        return jsonify({'success': False, 'error': 'No shop uses this mobile number'}), 404
+    app.logger.info(f"New recovery code issued for shop {shop.id} by the server owner")
+    return jsonify({'success': True, 'code': new_recovery_code(shop), 'shop_name': shop.shop_name})
 
 @app.route('/api/auth/profile', methods=['PUT'])
 def auth_update_profile():
@@ -732,6 +821,8 @@ def auth_update_profile():
             if upi and not _re.match(r'^[a-z0-9.\-_]{2,256}@[a-z][a-z0-9.\-]{1,64}$', upi):
                 return jsonify({'success': False, 'error': 'UPI ID looks wrong (example: 9876543210@ybl)'}), 400
             user.upi_id = upi or None
+        if 'gst_inclusive' in data:
+            user.gst_inclusive = bool(data['gst_inclusive'])
         if 'shop_address' in data:
             user.shop_address = (data.get('shop_address') or '').strip()[:300] or None
         db.session.commit()
@@ -785,15 +876,19 @@ def contact():
     return render_template('public_page.html', page='contact', title='Help & Contact',
                            support=_support())
 
+def _erase_shop_rows(uid):
+    """Remove every row of ONE shop (children before parents: PostgreSQL checks
+    foreign keys). The account itself stays. The caller commits."""
+    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, Product,
+                  Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
+        model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
+
 def delete_all_shop_data(user):
     """Erase ONE shop: its account and every row it owns. Other shops on the
     server are untouched (explicit shop_id filter, not only the auto-scope)."""
     uid = user.id
     enter_shop(user)
-    # Children before parents (PostgreSQL enforces foreign keys).
-    for model in (Notification, Payment, BillReturn, BillItem, Bill, Customer, Product,
-                  Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
-        model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
+    _erase_shop_rows(uid)
     OtpCode.query.filter(OtpCode.phone == user.phone).delete(synchronize_session=False)
     User.query.filter(User.id == uid).delete(synchronize_session=False)
     db.session.commit()
@@ -845,6 +940,11 @@ def staff_mode_lock():
         user.owner_pin_hash = generate_password_hash(pin)
         db.session.commit()
     session['staff_mode'] = True
+    # The "remember me" cookie would sign the phone back in WITHOUT staff mode
+    # as soon as the session cookie is lost (app closed). So it is removed and
+    # the session itself is kept for 30 days: losing it now means signed out.
+    session.permanent = True
+    session['_remember'] = 'clear'
     return jsonify({'success': True})
 
 @app.route('/api/staff-mode/unlock', methods=['POST'])
@@ -856,7 +956,7 @@ def staff_mode_unlock():
     if not current_user.owner_pin_hash or not check_password_hash(current_user.owner_pin_hash, pin):
         _rate_hit('pin', current_user.id)
         return jsonify({'success': False, 'error': 'Wrong PIN'}), 400
-    session.pop('staff_mode', None)
+    sign_in(current_user._get_current_object())
     return jsonify({'success': True})
 
 @app.route('/api/staff-mode/reset-pin', methods=['POST'])
@@ -876,7 +976,9 @@ def staff_mode_reset_pin():
 
 @app.route('/logout')
 def logout():
+    from flask import session
     logout_user()
+    session.pop('staff_mode', None)
     return redirect(url_for('signin'))
 
 # Database Models
@@ -894,35 +996,20 @@ class Customer(ShopScoped, db.Model):
     payments = db.relationship('Payment', backref='customer', lazy=True)
     
     @property
+    def balance(self):
+        """Udhar still due. Negative = the customer has paid in advance."""
+        return udhar_balances([self.id]).get(self.id, 0.0)
+
+    @property
     def outstanding_balance(self):
-        from sqlalchemy import func
-        total_bills = db.session.query(func.sum(Bill.total_amount)).filter(
-            Bill.customer_id == self.id,
-            Bill.payment_status.in_(('pending', 'partial'))
-        ).scalar() or 0
-
-        # Only count payments against outstanding credit. Payments that were
-        # auto-recorded alongside an already-paid bill (cash/online sales) are
-        # excluded, otherwise every cash sale would drive the balance negative.
-        total_payments = db.session.query(func.sum(Payment.amount)).filter(
-            Payment.customer_id == self.id,
-            db.or_(
-                Payment.bill_id.is_(None),
-                Payment.bill_id.in_(
-                    db.session.query(Bill.id).filter(
-                        Bill.customer_id == self.id,
-                        Bill.payment_status.in_(('pending', 'partial'))
-                    )
-                )
-            )
-        ).scalar() or 0
-
-        return max(total_bills - total_payments, 0)
+        return max(self.balance, 0)
 
 class Bill(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    bill_number = db.Column(db.String(20), unique=True, nullable=False)
-    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=True)
+    # Unique inside one shop (a restored backup may carry another shop's numbers).
+    __table_args__ = (db.UniqueConstraint('shop_id', 'bill_number', name='uq_bill_shop_number'),)
+    bill_number = db.Column(db.String(20), nullable=False, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=True, index=True)
     customer_name = db.Column(db.String(100))  # For cash customers without account
     
     # Bill details
@@ -933,7 +1020,15 @@ class Bill(ShopScoped, db.Model):
     
     # Payment details
     payment_mode = db.Column(db.String(20), nullable=False)  # cash, online, split, credit
-    payment_status = db.Column(db.String(20), default='pending')  # paid, pending, partial
+    payment_status = db.Column(db.String(20), default='pending')  # paid, pending, partial, cancelled
+    # How the money of this bill was split when it was made. No default on
+    # purpose: NULL marks a bill from before Dec 2026 (see _upgrade_old_bills).
+    cash_amount = db.Column(db.Float)      # received in cash at the counter
+    online_amount = db.Column(db.Float)    # received by UPI / card at the counter
+    credit_amount = db.Column(db.Float)    # given on udhar
+    credit_paid = db.Column(db.Float)      # part of the udhar paid back since (see settle_udhar)
+    tax_inclusive = db.Column(db.Boolean, default=False)  # GST already inside the prices (MRP)
+    client_key = db.Column(db.String(40))  # one key per sale: a retry never makes a second bill
     
     # Staff and metadata
     generated_by = db.Column(db.String(100))
@@ -945,8 +1040,9 @@ class Bill(ShopScoped, db.Model):
 
 class BillItem(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    bill_id = db.Column(db.Integer, db.ForeignKey('bill.id'), nullable=False)
-    
+    bill_id = db.Column(db.Integer, db.ForeignKey('bill.id'), nullable=False, index=True)
+    product_id = db.Column(db.Integer, index=True)  # plain number: the product may be deleted later
+
     item_name = db.Column(db.String(100), nullable=False)
     quantity = db.Column(db.Float, nullable=False)
     unit_price = db.Column(db.Float, nullable=False)
@@ -958,18 +1054,33 @@ class BillItem(ShopScoped, db.Model):
     gst_rate = db.Column(db.Float)       # % charged on this line (None = no GST)
     hsn_code = db.Column(db.String(12))
     unit = db.Column(db.String(8))       # 'kg', 'ltr' or 'pcs' (how this line was sold)
+    cost_price = db.Column(db.Float)     # buying price per unit ON THE DAY OF SALE (None = not known)
+    stock_taken = db.Column(db.Float)    # what really left the stock (less than sold when stock was short)
 
 class Payment(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=False)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=False, index=True)
     bill_id = db.Column(db.Integer, db.ForeignKey('bill.id'), nullable=True)
-    
+    is_sale = db.Column(db.Boolean, default=False)  # paid at the counter with a bill, not udhar coming back
+    voided_at = db.Column(db.DateTime)              # wrong entry, taken back by the owner (row is kept)
+    client_key = db.Column(db.String(40))
+
     amount = db.Column(db.Float, nullable=False)
     payment_mode = db.Column(db.String(20), nullable=False)  # cash, online, upi, card
     reference_number = db.Column(db.String(50))  # For online payments
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     notes = db.Column(db.Text)
+
+class UdharEntry(ShopScoped, db.Model):
+    """Old udhar carried over from the paper copy (not a sale made in the app)."""
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=False, index=True)
+    amount = db.Column(db.Float, nullable=False)
+    note = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    voided_at = db.Column(db.DateTime)
+    client_key = db.Column(db.String(40))
 
 class Product(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -988,7 +1099,7 @@ class Product(ShopScoped, db.Model):
     stock_quantity = db.Column(db.Float, default=0)
     reorder_level = db.Column(db.Float, default=10)
     expiry_date = db.Column(db.Date)
-    gst_rate = db.Column(db.Float)       # % (0, 5, 12, 18, 28); None = use the bill's rate
+    gst_rate = db.Column(db.Float)       # % (see GST_RATES); None = use the bill's rate
     hsn_code = db.Column(db.String(12))
     offer_percent = db.Column(db.Float)  # % off for near-expiry stock; None = no offer
     measure = db.Column(db.String(5))    # loose items: 'kg' (default) or 'ltr' (oil, milk...)
@@ -1016,7 +1127,7 @@ class Notification(ShopScoped, db.Model):
     # Optional references
     customer_id = db.Column(db.Integer, db.ForeignKey('customer.id'), nullable=True)
     bill_id = db.Column(db.Integer, db.ForeignKey('bill.id'), nullable=True)
-    product_id = db.Column(db.Integer, db.ForeignKey('product.id'), nullable=True)
+    product_id = db.Column(db.Integer, db.ForeignKey('product.id'), nullable=True, index=True)
 
 class NotificationSettings(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1093,6 +1204,77 @@ class DayClose(ShopScoped, db.Model):
     counted_cash = db.Column(db.Float)
     note = db.Column(db.String(200))
     closed_at = db.Column(db.DateTime)
+
+# --- Udhar: one place that knows how much each customer owes --------------------
+def _live_udhar_payment():
+    """Filter: money that came back against udhar (not counter sales, not voided)."""
+    return db.and_(Payment.voided_at.is_(None), db.or_(Payment.is_sale.is_(None), Payment.is_sale.is_(False)))
+
+def udhar_balances(customer_ids=None):
+    """{customer_id: balance}. udhar on bills + old udhar - money paid back.
+    Three grouped queries for the whole shop, however many customers there are."""
+    out = {}
+    def add(rows, sign):
+        for cid, amount in rows:
+            out[cid] = out.get(cid, 0.0) + sign * float(amount or 0)
+    def scoped(q, col):
+        return q.filter(col.in_(customer_ids)) if customer_ids is not None else q
+    total = db.func.sum
+    add(scoped(db.session.query(Bill.customer_id, total(Bill.credit_amount)).filter(
+        Bill.customer_id.isnot(None), Bill.payment_status != 'cancelled'), Bill.customer_id).group_by(Bill.customer_id), 1)
+    add(scoped(db.session.query(UdharEntry.customer_id, total(UdharEntry.amount)).filter(
+        UdharEntry.voided_at.is_(None)), UdharEntry.customer_id).group_by(UdharEntry.customer_id), 1)
+    add(scoped(db.session.query(Payment.customer_id, total(Payment.amount)).filter(
+        _live_udhar_payment()), Payment.customer_id).group_by(Payment.customer_id), -1)
+    return {cid: round(v, 2) + 0.0 for cid, v in out.items()}
+
+def settle_udhar(customer_id):
+    """Match the money paid back with the oldest udhar first, so every bill
+    shows honestly whether it is still due, part paid or cleared."""
+    db.session.flush()
+    paid = db.session.query(db.func.sum(Payment.amount)).filter(
+        Payment.customer_id == customer_id, _live_udhar_payment()).scalar() or 0
+    old = db.session.query(db.func.sum(UdharEntry.amount)).filter(
+        UdharEntry.customer_id == customer_id, UdharEntry.voided_at.is_(None)).scalar() or 0
+    pool = max(paid - old, 0)
+    for bill in Bill.query.filter(Bill.customer_id == customer_id, Bill.payment_status != 'cancelled', db.or_(
+            Bill.credit_amount > 0, Bill.payment_status.in_(('pending', 'partial')))).order_by(Bill.created_at, Bill.id):
+        take = min(pool, bill.credit_amount or 0)
+        pool -= take
+        bill.credit_paid = round(take, 2)
+        if (bill.credit_amount or 0) - take < 0.01:
+            bill.payment_status = 'paid'
+        elif take > 0 or (bill.cash_amount or 0) + (bill.online_amount or 0) > 0:
+            bill.payment_status = 'partial'
+        else:
+            bill.payment_status = 'pending'
+
+def bill_due(bill):
+    """What is still to be collected on this bill."""
+    if bill.payment_status == 'cancelled':
+        return 0.0
+    return round(max((bill.credit_amount or 0) - (bill.credit_paid or 0), 0), 2)
+
+# --- Profit: buying price of the day of sale, after discount ---------------------
+def sale_lines(start, end):
+    """Every sold line between two UTC instants with what profit needs (one query)."""
+    return db.session.query(
+        Bill.id, Bill.created_at, Bill.subtotal, Bill.discount_amount, Bill.tax_inclusive,
+        BillItem.item_name, BillItem.product_id, BillItem.quantity, BillItem.weight,
+        BillItem.total_price, BillItem.cost_price, BillItem.gst_rate, BillItem.unit
+    ).join(BillItem, BillItem.bill_id == Bill.id).filter(
+        Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
+
+def line_money(row):
+    """(sale after discount, profit or None when the buying price is not known)."""
+    keep = 1 - (row.discount_amount or 0) / row.subtotal if row.subtotal else 1
+    sale = row.total_price * keep
+    if not row.cost_price or row.cost_price <= 0:
+        return sale, None
+    profit = sale - row.cost_price * (row.weight or row.quantity or 0)
+    if row.tax_inclusive and row.gst_rate:  # the GST part of the margin is not ours
+        profit /= 1 + row.gst_rate / 100
+    return sale, profit
 
 EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Salary', 'Transport', 'Tea / Snacks', 'Packing', 'Repair', 'Other']
 
@@ -1213,13 +1395,13 @@ def supplier_entry(supplier_id):
 def _daybook(day):
     """Money in / out for one IST day and the cash that should be in the galla."""
     start, end = _day_range(day)
-    bills = Bill.query.filter(Bill.created_at >= start, Bill.created_at < end,
-                              Bill.payment_status != 'cancelled').all()
-    cash_sales = sum(b.total_amount for b in bills if b.payment_status == 'paid' and b.payment_mode == 'cash')
-    online_sales = sum(b.total_amount for b in bills if b.payment_status == 'paid' and b.payment_mode != 'cash')
-    udhar_given = sum(b.total_amount for b in bills if b.payment_status in ('pending', 'partial'))
+    bills = Bill.query.filter(Bill.created_at >= start, Bill.created_at < end).all()
+    live = [b for b in bills if b.payment_status != 'cancelled']
+    cash_sales = sum(b.cash_amount or 0 for b in bills)
+    online_sales = sum(b.online_amount or 0 for b in bills)
+    udhar_given = sum(b.credit_amount or 0 for b in live)
     # Udhar collections = payments not tied to a paid cash/online sale
-    pays = Payment.query.filter(Payment.created_at >= start, Payment.created_at < end, Payment.bill_id.is_(None)).all()
+    pays = Payment.query.filter(Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).all()
     udhar_cash = sum(p.amount for p in pays if p.payment_mode == 'cash')
     udhar_online = sum(p.amount for p in pays if p.payment_mode != 'cash')
     exps = Expense.query.filter(Expense.created_at >= start, Expense.created_at < end).all()
@@ -1239,21 +1421,24 @@ def _daybook(day):
     rets = BillReturn.query.filter(BillReturn.created_at >= start, BillReturn.created_at < end).all()
     refund_cash = sum(x.amount for x in rets if x.refund_mode == 'cash')
     refund_online = sum(x.amount for x in rets if x.refund_mode == 'upi')
-    # A same-day cash sale already shrank when goods came back, so only refunds
-    # for bills made on EARLIER days take extra cash out of today's galla.
-    old_refund_cash = sum(x.amount for x in rets if x.refund_mode == 'cash'
-                          and db.session.get(Bill, x.bill_id) and db.session.get(Bill, x.bill_id).created_at < start)
+    # Money given back for a bill of the SAME day just makes that day's sale
+    # smaller; for an older bill it is shown as its own line (cash going out).
+    todays = {b.id for b in bills}
+    old_refund_cash = sum(x.amount for x in rets if x.refund_mode == 'cash' and x.bill_id not in todays)
+    old_refund_online = sum(x.amount for x in rets if x.refund_mode == 'upi' and x.bill_id not in todays)
+    cash_sales -= refund_cash - old_refund_cash
+    online_sales -= refund_online - old_refund_online
     expected = opening + cash_sales + udhar_cash - exp_cash - sup_cash - old_refund_cash
     r = lambda v: round(v or 0, 2)
     return {
-        'day': day.strftime('%Y-%m-%d'), 'day_label': day.strftime('%d/%m/%Y'), 'bill_count': len(bills),
+        'day': day.strftime('%Y-%m-%d'), 'day_label': day.strftime('%d/%m/%Y'), 'bill_count': len(live),
         'opening_cash': r(opening), 'cash_sales': r(cash_sales), 'online_sales': r(online_sales),
         'udhar_given': r(udhar_given), 'udhar_collected_cash': r(udhar_cash), 'udhar_collected_online': r(udhar_online),
         'expenses_cash': r(exp_cash), 'expenses_online': r(exp_online),
         'supplier_paid_cash': r(sup_cash), 'supplier_paid_online': r(sup_online),
         'refunds_cash': r(refund_cash), 'refunds_online': r(refund_online), 'old_bill_refunds_cash': r(old_refund_cash),
         'total_sales': r(cash_sales + online_sales + udhar_given),
-        'online_received': r(online_sales + udhar_online),
+        'online_received': r(online_sales + udhar_online - old_refund_online),
         'expected_cash': r(expected),
         'counted_cash': close.counted_cash if close else None,
         'difference': r(close.counted_cash - expected) if close and close.counted_cash is not None else None,
@@ -1297,8 +1482,9 @@ def daybook_close():
     return jsonify(dict(_daybook(day), success=True))
 
 # Notification helper functions
+# --- Alerts (bell) --------------------------------------------------------------
 def get_notification_settings():
-    """Get current notification settings, create default if not exists"""
+    """This shop's alert switches (created on first use)."""
     settings = NotificationSettings.query.first()
     if not settings:
         settings = NotificationSettings()
@@ -1306,372 +1492,67 @@ def get_notification_settings():
         db.session.commit()
     return settings
 
-def create_notification(title, message, notification_type, priority='medium', customer_id=None, bill_id=None, product_id=None):
-    """Create a new notification in the database if user settings allow it"""
-    try:
-        settings = get_notification_settings()
-        
-        # Check if notification type is enabled in settings
-        should_create = True
-        
-        # Map notification types to settings
-        if notification_type == 'inventory' and not settings.low_stock_alerts:
-            should_create = False
-        elif notification_type == 'expiry' and not settings.expiry_alerts:
-            should_create = False
-        elif notification_type == 'backup' and not settings.backup_alerts:
-            should_create = False
-        elif notification_type == 'subscription' and not settings.subscription_alerts:
-            should_create = False
-        elif notification_type == 'system' and not settings.system_alerts:
-            should_create = False
-        elif notification_type == 'payment' and not settings.system_alerts:
-            should_create = False
-        
-        if not should_create:
-            app.logger.info(f"Notification '{notification_type}' skipped due to user settings: {title}")
-            return None
-            
-        notification = Notification(
-            title=title,
-            message=message,
-            type=notification_type,
-            priority=priority,
-            customer_id=customer_id,
-            bill_id=bill_id,
-            product_id=product_id
-        )
-        db.session.add(notification)
+def _qty_text(product):
+    return f"{product.stock_quantity or 0:g} {product_unit(product)}"
+
+def check_low_stock(product_ids=None):
+    """One alert per product that is running out. It is not repeated after the
+    owner has read it; it goes away by itself when the product is refilled."""
+    if not get_notification_settings().low_stock_alerts:
+        return
+    low = Product.stock_quantity <= Product.reorder_level
+    alerts = Notification.query.filter(Notification.type == 'inventory', Notification.product_id.isnot(None))
+    if product_ids is not None:
+        if not product_ids:
+            return
+        low = db.and_(low, Product.id.in_(product_ids))
+        alerts = alerts.filter(Notification.product_id.in_(product_ids))
+    products = {p.id: p for p in Product.query.filter(low)}
+    known, changed = set(), False
+    for alert in alerts.all():
+        if alert.product_id in products and alert.product_id not in known:
+            known.add(alert.product_id)
+        else:  # refilled (or a repeated alert from an older version)
+            db.session.delete(alert)
+            changed = True
+    for pid, p in products.items():
+        if pid not in known:
+            db.session.add(Notification(title=p.name, message=_qty_text(p), type='inventory', product_id=pid,
+                                        priority='urgent' if (p.stock_quantity or 0) <= 0 else 'high'))
+            changed = True
+    if changed:
         db.session.commit()
-        app.logger.info(f"Notification created: {title} (Type: {notification_type})")
-        return notification
-    except Exception as e:
-        app.logger.error(f"Failed to create notification: {e}")
-        db.session.rollback()
-        return None
-
-def check_subscription_expiry():
-    """Check if subscription is expiring and create notification"""
-    # For production, this would check actual subscription status
-    # Currently creating demo notification for UI
-    try:
-        existing = Notification.query.filter_by(type='subscription', is_read=False).first()
-        if not existing:
-            create_notification(
-                "Subscription Expiring Soon",
-                "Your Kirana Konnect subscription expires in 3 days. Renew now to continue using all features.",
-                "subscription",
-                "high"
-            )
-    except Exception as e:
-        app.logger.error(f"Error checking subscription: {e}")
-
-def check_backup_status():
-    """Check backup status and create notification if needed"""
-    try:
-        # Always create backup notification since we don't have real backup status tracking
-        # In production, this would check actual backup configuration
-        existing = Notification.query.filter_by(type='backup', is_read=False).first()
-        if not existing:
-            create_notification(
-                "Enable Data Backup",
-                "Protect your business data by enabling automatic cloud backup in settings.",
-                "backup",
-                "high"
-            )
-    except Exception as e:
-        app.logger.error(f"Error checking backup status: {e}")
-
-@app.route('/api/backup/disable', methods=['POST'])
-def disable_backup():
-    """API endpoint to handle backup disable and create notification"""
-    try:
-        # Remove existing backup notifications
-        existing_notifications = Notification.query.filter_by(type='backup', is_read=False).all()
-        for notif in existing_notifications:
-            db.session.delete(notif)
-        
-        # Create new backup warning notification
-        create_notification(
-            "Data Backup Disabled!",
-            "Your business data backup is disabled. Enable backup immediately to prevent data loss.",
-            "backup",
-            "urgent"
-        )
-        
-        return jsonify({'success': True, 'message': 'Backup disabled, notification created'})
-    except Exception as e:
-        app.logger.error(f"Error handling backup disable: {e}")
-        return jsonify({'error': 'Failed to process backup disable'}), 500
-
-@app.route('/api/backup/enable', methods=['POST'])
-def enable_backup():
-    """API endpoint to handle backup enable and remove notifications"""
-    try:
-        # Remove backup notifications when backup is enabled
-        existing_notifications = Notification.query.filter_by(type='backup', is_read=False).all()
-        for notif in existing_notifications:
-            db.session.delete(notif)
-        db.session.commit()
-        
-        return jsonify({'success': True, 'message': 'Backup enabled, notifications cleared'})
-    except Exception as e:
-        app.logger.error(f"Error handling backup enable: {e}")
-        return jsonify({'error': 'Failed to process backup enable'}), 500
-
-def check_low_stock():
-    """Check for low stock items and create notifications"""
-    try:
-        low_stock_products = Product.query.filter(Product.stock_quantity <= Product.reorder_level).all()
-        for product in low_stock_products:
-            # Check if notification already exists for this product
-            existing = Notification.query.filter_by(
-                type='inventory', 
-                product_id=product.id, 
-                is_read=False
-            ).first()
-            
-            if not existing:
-                create_notification(
-                    f"Low Stock Alert: {product.name}",
-                    f"Only {product.stock_quantity} units left. Reorder level: {product.reorder_level}",
-                    "inventory",
-                    "high",
-                    product_id=product.id
-                )
-    except Exception as e:
-        app.logger.error(f"Error checking low stock: {e}")
 
 def check_expiring_products():
-    """Check for products expiring soon and create summary notification"""
-    try:
-        from datetime import date, timedelta
-        expiry_threshold = ist_today() + timedelta(days=7)
-        
-        expiring_products = Product.query.filter(
-            Product.expiry_date.isnot(None),
-            Product.expiry_date <= expiry_threshold
-        ).all()
-        
-        if expiring_products:
-            # Check if summary notification already exists
-            existing = Notification.query.filter_by(
-                type='expiry', 
-                is_read=False
-            ).filter(Notification.product_id.is_(None)).first()
-            
-            if not existing:
-                count = len(expiring_products)
-                expired_count = len([p for p in expiring_products if p.expiry_date <= ist_today()])
-                
-                if expired_count > 0:
-                    create_notification(
-                        f"{expired_count} items expired",
-                        f"Remove from inventory immediately to avoid health risks",
-                        "expiry",
-                        "urgent"
-                    )
-                elif count > 0:
-                    create_notification(
-                        f"{count} items expiring soon",
-                        f"Check expiry dates and manage inventory",
-                        "expiry",
-                        "high"
-                    )
-    except Exception as e:
-        app.logger.error(f"Error checking expiring products: {e}")
+    """One summary per day while something is expired or about to expire."""
+    if not get_notification_settings().expiry_alerts:
+        return
+    today = ist_today()
+    expired = Product.query.filter(Product.expiry_date < today, Product.stock_quantity > 0).count()
+    soon = Product.query.filter(Product.expiry_date.between(today, today + timedelta(days=7)), Product.stock_quantity > 0).count()
+    old = Notification.query.filter(Notification.type == 'expiry').all()
+    todays = [n for n in old if n.created_at and n.created_at >= ist_day_start_utc(today)]
+    keep = todays[0] if todays and (expired or soon) else None
+    stale = [n for n in old if n is not keep]
+    for n in stale:
+        db.session.delete(n)
+    title = f"{expired} expired, {soon} expiring within 7 days"
+    if keep is None and (expired or soon):
+        db.session.add(Notification(title=title, message='', type='expiry', priority='urgent' if expired else 'high'))
+    elif keep is None and not stale:
+        return
+    db.session.commit()
 
-# Simplified database initialization - only create tables
-def init_db():
-    """Initialize database tables without heavy seeding"""
-    try:
-        db.create_all()
-        app.logger.info("Database tables created successfully")
-    except Exception as e:
-        app.logger.error(f"Database initialization error: {e}")
-
-# Initialize database tables and add sample products
-def ensure_sample_products():
-    """Add sample products with real barcodes for scanner functionality"""
-    try:
-        # Check if products already exist
-        if Product.query.count() > 0:
-            return
-        
-        from datetime import date, timedelta
-        
-        sample_products = [
-            {
-                'name': 'Fortune Sunflower Oil',
-                'barcode': '8901030870391',
-                'category': 'oils',
-                'price': 180.0,
-                'cost_price': 165.0,
-                'is_weight_based': False,
-                'stock_quantity': 25,
-                'reorder_level': 5,
-                'expiry_date': date.today() + timedelta(days=365)
-            },
-            {
-                'name': 'Aashirvaad Atta',
-                'barcode': '8901030827604',
-                'category': 'grains',
-                'price': 120.0,
-                'cost_price': 110.0,
-                'is_weight_based': False,
-                'stock_quantity': 15,
-                'reorder_level': 3,
-                'expiry_date': date.today() + timedelta(days=180)
-            },
-            {
-                'name': 'Basmati Rice',
-                'barcode': '8901030870384',
-                'category': 'grains',
-                'price': 85.0,
-                'price_per_kg': 85.0,
-                'cost_price': 75.0,
-                'is_weight_based': True,
-                'stock_quantity': 50,
-                'reorder_level': 10,
-                'expiry_date': date.today() + timedelta(days=120)
-            },
-            {
-                'name': 'Maggi Noodles',
-                'barcode': '8901030875099',
-                'category': 'snacks',
-                'price': 14.0,
-                'cost_price': 12.0,
-                'is_weight_based': False,
-                'stock_quantity': 100,
-                'reorder_level': 20,
-                'expiry_date': date.today() + timedelta(days=90)
-            },
-            {
-                'name': 'Tata Salt',
-                'barcode': '8901030821015',
-                'category': 'household',
-                'price': 22.0,
-                'cost_price': 20.0,
-                'is_weight_based': False,
-                'stock_quantity': 30,
-                'reorder_level': 8,
-                'expiry_date': date.today() + timedelta(days=730)
-            }
-        ]
-        
-        for product_data in sample_products:
-            product = Product(
-                name=product_data['name'],
-                barcode=product_data['barcode'],
-                category=product_data['category'],
-                price=product_data['price'],
-                price_per_kg=product_data.get('price_per_kg'),
-                cost_price=product_data['cost_price'],
-                is_weight_based=product_data['is_weight_based'],
-                stock_quantity=product_data['stock_quantity'],
-                reorder_level=product_data['reorder_level'],
-                expiry_date=product_data['expiry_date']
-            )
-            db.session.add(product)
-        
-        db.session.commit()
-        app.logger.info("Sample products added to database")
-        
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f"Error adding sample products: {e}")
-
-def add_sample_sales_data():
-    """Add sample bills and sales data for testing analytics"""
-    try:
-        from datetime import datetime, timedelta
-        import random
-        
-        # Check if we already have bills
-        if Bill.query.count() > 0:
-            return
-            
-        # Get some products for creating bills
-        products = Product.query.limit(5).all()
-        if not products:
-            return
-            
-        # Create sample bills for different periods
-        today = datetime.now()
-        
-        # Create bills for the last 30 days
-        for days_ago in range(30):
-            bill_date = today - timedelta(days=days_ago)
-            
-            # Create 1-3 bills per day (random)
-            bills_per_day = random.randint(1, 3)
-            
-            for bill_num in range(bills_per_day):
-                # Generate bill number
-                bill_number = f"B{bill_date.strftime('%Y%m%d')}{bill_num+1:02d}"
-                
-                # Random customer name
-                customer_names = ["Walk-in Customer", "Rajesh Kumar", "Priya Sharma", "Amit Singh", "Sunita Devi"]
-                customer_name = random.choice(customer_names)
-                
-                # Create bill
-                bill = Bill(
-                    bill_number=bill_number,
-                    customer_name=customer_name,
-                    subtotal=0,
-                    tax_amount=0,
-                    discount_amount=0,
-                    total_amount=0,
-                    payment_mode=random.choice(['cash', 'online', 'upi']),
-                    payment_status='paid',
-                    created_at=bill_date,
-                    generated_by="Test Data"
-                )
-                db.session.add(bill)
-                db.session.flush()  # Get the bill ID
-                
-                # Add 1-4 items to each bill
-                items_count = random.randint(1, 4)
-                bill_total = 0
-                
-                for _ in range(items_count):
-                    product = random.choice(products)
-                    quantity = random.randint(1, 5)
-                    unit_price = product.price
-                    total_price = quantity * unit_price
-                    
-                    bill_item = BillItem(
-                        bill_id=bill.id,
-                        item_name=product.name,
-                        quantity=quantity,
-                        unit_price=unit_price,
-                        total_price=total_price,
-                        weight=quantity if product.is_weight_based else None,
-                        price_per_kg=product.price_per_kg if product.is_weight_based else None
-                    )
-                    db.session.add(bill_item)
-                    bill_total += total_price
-                
-                # Update bill totals
-                bill.subtotal = bill_total
-                bill.total_amount = bill_total
-        
-        db.session.commit()
-        app.logger.info("Sample sales data added for analytics testing")
-        
-    except Exception as e:
-        db.session.rollback()
-        app.logger.error(f"Error adding sample sales data: {e}")
+SHOP_MODELS = (Customer, Bill, BillItem, Payment, UdharEntry, Product, Staff, Notification, NotificationSettings,
+               BillReturn, Expense, Supplier, SupplierEntry, DayClose)
 
 def _ensure_schema_columns():
     """Add any model columns that are missing from already-existing tables.
 
     db.create_all() only creates missing *tables*; it never alters an existing
-    table. When new columns were added to the models across releases (e.g.
-    bill.include_dates, product.cost_price), a database created by an older
-    release keeps the old shape and every query on that table fails with
-    "column does not exist" - the production 'data error'. This lightweight
-    migration reconciles the columns for both Postgres and SQLite.
+    table. A database made by an older release therefore keeps its old shape
+    and every query on a new column fails. This only ever ADDS columns:
+    nothing is changed or removed.
     """
     from sqlalchemy import inspect as sa_inspect, text
     inspector = sa_inspect(db.engine)
@@ -1708,31 +1589,76 @@ def _ensure_schema_columns():
 def claim_unowned_rows(shop_id):
     """Give rows that have no shop yet (data from the single-shop days) to shop_id."""
     from sqlalchemy import text as _text
-    for model in (Customer, Bill, BillItem, Payment, Product, Staff, Notification,
-                  NotificationSettings, BillReturn, Expense, Supplier, SupplierEntry, DayClose):
+    for model in SHOP_MODELS:
         db.session.execute(_text(f'UPDATE "{model.__tablename__}" SET shop_id = :s WHERE shop_id IS NULL'), {'s': shop_id})
     db.session.commit()
 
 def _shop_migrations():
-    """Indexes on shop_id, and the old 'one closing per day for the whole
-    server' rule becomes 'one closing per day per shop' (PostgreSQL)."""
+    """Indexes older databases do not have yet, and rules that were once per
+    server but are now per shop (bill number, one day-closing per day)."""
     from sqlalchemy import text as _text
-    for model in (Customer, Bill, BillItem, Payment, Product, Staff, Notification,
-                  NotificationSettings, BillReturn, Expense, Supplier, SupplierEntry, DayClose):
+    def run(*statements):
         try:
-            db.session.execute(_text(f'CREATE INDEX IF NOT EXISTS ix_{model.__tablename__}_shop_id '
-                                     f'ON "{model.__tablename__}" (shop_id)'))
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-    if db.engine.dialect.name == 'postgresql':
-        try:
-            db.session.execute(_text('ALTER TABLE day_close DROP CONSTRAINT IF EXISTS day_close_day_key'))
-            db.session.execute(_text('CREATE UNIQUE INDEX IF NOT EXISTS uq_day_close_shop_day ON day_close (shop_id, day)'))
+            for st in statements:
+                db.session.execute(_text(st))
             db.session.commit()
         except Exception as e:
             db.session.rollback()
-            app.logger.warning(f"day_close constraint migration skipped: {e}")
+            app.logger.warning(f"Index migration skipped: {type(e).__name__}: {e}")
+    for table in db.metadata.sorted_tables:
+        for idx in table.indexes:
+            run(f'CREATE {"UNIQUE " if idx.unique else ""}INDEX IF NOT EXISTS {idx.name} '
+                f'ON "{table.name}" ({", ".join(c.name for c in idx.columns)})')
+    if db.engine.dialect.name == 'postgresql':
+        run('ALTER TABLE day_close DROP CONSTRAINT IF EXISTS day_close_day_key',
+            'CREATE UNIQUE INDEX IF NOT EXISTS uq_day_close_shop_day ON day_close (shop_id, day)')
+        run('CREATE UNIQUE INDEX IF NOT EXISTS uq_bill_shop_number ON bill (shop_id, bill_number)',
+            'ALTER TABLE bill DROP CONSTRAINT IF EXISTS bill_bill_number_key')
+    for table in ('bill', 'payment', 'udhar_entry'):
+        run(f'CREATE UNIQUE INDEX IF NOT EXISTS uq_{table}_client_key ON "{table}" (shop_id, client_key)')
+
+def _upgrade_old_bills():
+    """Fill in the money columns on bills made before Dec 2026.
+
+    Only touches bills whose credit_amount is still empty, so it is safe to
+    run any number of times. No old number is changed: received and udhar
+    amounts are worked out from the bill's own mode, status and returns.
+    Used at start-up and after restoring an old backup."""
+    todo = [i for (i,) in db.session.query(Bill.id).filter(Bill.credit_amount.is_(None)).order_by(Bill.id)]
+    if not todo:
+        return 0
+    by_name = {(p.shop_id, p.name.strip().lower()): p for p in db.session.query(
+        Product.id, Product.shop_id, Product.name, Product.cost_price).order_by(Product.id.desc())}
+    customers = set()
+    for n in range(0, len(todo), 500):
+        ids = todo[n:n + 500]
+        refunded = {}
+        for ret in BillReturn.query.filter(BillReturn.bill_id.in_(ids), BillReturn.refund_mode != 'udhar'):
+            refunded[ret.bill_id] = refunded.get(ret.bill_id, 0) + ret.amount
+        due = set()
+        for bill in Bill.query.options(selectinload(Bill.items)).filter(Bill.id.in_(ids)):
+            unpaid = bill.payment_status in ('pending', 'partial')
+            received = round((bill.total_amount if bill.payment_status == 'paid' else 0) + refunded.get(bill.id, 0), 2)
+            in_cash = bill.payment_mode == 'cash'
+            bill.cash_amount, bill.online_amount = (received, 0) if in_cash else (0, received)
+            bill.credit_amount, bill.credit_paid = (bill.total_amount if unpaid else 0), 0
+            if unpaid:
+                due.add(bill.id)
+            if bill.customer_id:
+                customers.add(bill.customer_id)
+            for item in bill.items:
+                p = by_name.get((bill.shop_id, (item.item_name or '').strip().lower()))
+                if p is not None and item.product_id is None:
+                    item.product_id = p.id
+                    item.cost_price = p.cost_price or None
+        for pay in Payment.query.filter(Payment.bill_id.in_(ids)):
+            pay.is_sale = pay.bill_id not in due
+        db.session.commit()
+    for cid in customers:
+        settle_udhar(cid)
+    db.session.commit()
+    app.logger.info(f"Upgraded {len(todo)} older bills")
+    return len(todo)
 
 # Initialize database tables once at startup.
 # Gunicorn starts 2 workers at the same time; on PostgreSQL an advisory lock
@@ -1752,25 +1678,6 @@ try:
         db.create_all()
         _ensure_schema_columns()
         _shop_migrations()
-
-        # Heal duplicates left by older deployments where multiple gunicorn
-        # workers raced the startup seeding (fixed going forward by --preload):
-        # keep the first row of any staff name / duplicate demo product name.
-        try:
-            for model in (Staff, Product):
-                seen = {}
-                for row in model.query.order_by(model.id).all():
-                    # Same name in two DIFFERENT shops is normal - only heal
-                    # duplicates inside one shop.
-                    key = (row.shop_id, row.name.strip().lower())
-                    if key in seen:
-                        db.session.delete(row)
-                    else:
-                        seen[key] = row.id
-            db.session.commit()
-        except Exception as dedupe_error:
-            db.session.rollback()
-            app.logger.warning(f"Dedupe skipped: {dedupe_error}")
 
         # Clear the fake alarms older releases created (see get_notifications).
         try:
@@ -1793,6 +1700,7 @@ try:
         except Exception as claim_error:
             db.session.rollback()
             app.logger.warning(f"Assigning old rows to the first shop skipped: {claim_error}")
+        _upgrade_old_bills()
         app.logger.info("Database initialized successfully")
 except Exception as e:
     app.logger.error(f"Database initialization failed: {e}")
@@ -1804,10 +1712,6 @@ finally:
             _init_lock.close()
         except Exception:
             pass
-
-def ensure_db_initialized():
-    # Database is already initialized at startup
-    pass
 
 @app.route('/')
 def index():
@@ -1981,7 +1885,7 @@ def _parse_date(value):
         return None
     for fmt in ('%Y-%m-%d', '%d/%m/%Y'):
         try:
-            return datetime.strptime(value, fmt).date()
+            return datetime.strptime(str(value), fmt).date()
         except ValueError:
             continue
     return None
@@ -1997,25 +1901,32 @@ def product_unit(p):
         return 'Piece'
     return 'Ltr' if p.measure == 'ltr' else 'kg'
 
+# Slabs since 22 Sep 2025: 0, 5, 18, 40 (3 for gold). 12 and 28 stay valid for
+# products and bills saved before that day.
+GST_RATES = (0, 3, 5, 12, 18, 28, 40)
+
 def _gst_rate(value):
     """GST % for a product: one of the legal slabs, or None when not set."""
     try:
         v = float(value)
     except (TypeError, ValueError):
         return None
-    return v if v in (0, 5, 12, 18, 28) else None
+    return v if v in GST_RATES else None
 
 def _product_to_dict(product):
-    is_low_stock = product.stock_quantity <= product.reorder_level
+    is_low_stock = (product.stock_quantity or 0) <= (product.reorder_level or 0)
     is_expired = bool(product.expiry_date and product.expiry_date < ist_today())
+    sell = (product.price_per_kg or product.price) if product.is_weight_based else product.price
     return {
         'id': str(product.id),
         'name': product.name,
         'barcode': product.barcode,
         'category': product.category or 'general',
         'price': product.price,
-        'cost_price': product.cost_price,
+        'cost_price': None if staff_mode_on() else product.cost_price,
         'price_per_kg': product.price_per_kg,
+        'sell_price': sell,
+        'loss': bool(product.cost_price and sell and product.cost_price > sell and not staff_mode_on()),
         'is_weight_based': product.is_weight_based,
         'stock_quantity': product.stock_quantity,
         'reorder_level': product.reorder_level,
@@ -2029,51 +1940,84 @@ def _product_to_dict(product):
         'unit': product_unit(product)
     }
 
+class BadInput(ValueError):
+    """Something the shopkeeper typed is not usable; the text is shown to them."""
+
+def _number(data, field, label, limit=1e7):
+    """A typed number that is 0 or more, or None when the box is empty."""
+    raw = data.get(field)
+    if raw is None or str(raw).strip() == '':
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        raise BadInput(f'{label} must be a number')
+    if v != v or v < 0 or v > limit:
+        raise BadInput(f'{label} is not valid')
+    return v
+
+def _clean_barcode(value):
+    return ''.join(str(value or '').split())[:50] or None
+
+def _same_product(name=None, barcode=None, skip_id=None):
+    """Another product of this shop with the same barcode or the same name."""
+    for kind, rule in (('barcode', Product.barcode == barcode if barcode else None),
+                       ('name', db.func.lower(Product.name) == name.lower() if name else None)):
+        if rule is not None:
+            q = Product.query.filter(rule)
+            other = (q.filter(Product.id != skip_id) if skip_id else q).order_by(Product.id).first()
+            if other:
+                return jsonify({'success': False, 'duplicate': kind, 'existing': _product_to_dict(other),
+                                'error': f'{other.name} already has this barcode' if kind == 'barcode'
+                                         else f'{other.name} is already in your stock'}), 409
+    return None
+
+def _set_sell_price(product, price):
+    """Loose goods keep the same rate in both price columns."""
+    product.price = price
+    product.price_per_kg = price if product.is_weight_based else None
+
 @app.route('/api/products', methods=['POST'])
 def create_product():
     """Create a new product (used by the Add Item page)."""
+    data = request.get_json(silent=True) or {}
     try:
-        data = request.get_json() or {}
-        name = (data.get('name') or '').strip()
+        name = (data.get('name') or '').strip()[:100]
         if not name:
-            return jsonify({'success': False, 'error': 'Product name is required'}), 400
-
-        is_weight_based = bool(data.get('is_weight_based'))
-        try:
-            price = float(data.get('price') or 0)
-            stock_quantity = float(data.get('stock_quantity') or 0)
-        except (TypeError, ValueError):
-            return jsonify({'success': False, 'error': 'Price and stock must be numbers'}), 400
-        if price <= 0:
-            return jsonify({'success': False, 'error': 'Selling price must be greater than 0'}), 400
-
+            raise BadInput('Product name is required')
+        price = _number(data, 'price', 'Selling price')
+        if not price:
+            raise BadInput('Selling price must be greater than 0')
+        cost = _number(data, 'cost_price', 'Buying price')
+        stock = _number(data, 'stock_quantity', 'Stock')
+        reorder = _number(data, 'reorder_level', 'Low-stock number')
+    except BadInput as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+    barcode = _clean_barcode(data.get('barcode'))
+    clash = _same_product(None if data.get('allow_duplicate') else name, barcode)
+    if clash:
+        return clash
+    try:
+        loose = bool(data.get('is_weight_based'))
         product = Product(
-            name=name,
-            barcode=(data.get('barcode') or '').strip() or None,
-            category=(data.get('category') or 'general').strip().lower(),
-            price=price,
-            cost_price=float(data.get('cost_price') or 0),
-            price_per_kg=float(data['price_per_kg']) if data.get('price_per_kg') else (price if is_weight_based else None),
-            is_weight_based=is_weight_based,
-            stock_quantity=stock_quantity,
-            reorder_level=float(data.get('reorder_level') or 10),
-            expiry_date=_parse_date(data.get('expiry_date')),
-            measure=_measure(data.get('measure') or data.get('unit')) if is_weight_based else None,
-            gst_rate=_gst_rate(data.get('gst_rate')),
-            hsn_code=(str(data.get('hsn_code') or '').strip()[:12] or None)
-        )
+            name=name, barcode=barcode, category=(data.get('category') or 'general').strip().lower()[:50],
+            is_weight_based=loose, cost_price=cost or 0, stock_quantity=stock or 0,
+            reorder_level=10 if reorder is None else reorder, expiry_date=_parse_date(data.get('expiry_date')),
+            measure=_measure(data.get('measure') or data.get('unit')) if loose else None,
+            gst_rate=_gst_rate(data.get('gst_rate')), hsn_code=(str(data.get('hsn_code') or '').strip()[:12] or None))
+        _set_sell_price(product, price)
         db.session.add(product)
         db.session.commit()
         return jsonify({'success': True, 'product': _product_to_dict(product)}), 201
     except Exception as e:
         db.session.rollback()
-        app.logger.error(f"Error creating product: {e}")
+        app.logger.error(f"Error creating product: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to create product'}), 500
 
 @app.route('/api/products/<int:product_id>', methods=['GET'])
 def get_product(product_id):
     """Get a single product."""
-    product = Product.query.get(product_id)
+    product = db.session.get(Product, product_id)
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
     return jsonify({'success': True, 'product': _product_to_dict(product)})
@@ -2081,20 +2025,39 @@ def get_product(product_id):
 @app.route('/api/products/<int:product_id>', methods=['PUT', 'PATCH'])
 def update_product(product_id):
     """Update product fields (name, pricing, stock, reorder level, expiry)."""
-    product = Product.query.get(product_id)
+    product = db.session.get(Product, product_id)
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()[:100] or product.name
+    barcode = _clean_barcode(data.get('barcode')) if 'barcode' in data else product.barcode
+    clash = _same_product(name if name.lower() != product.name.lower() and not data.get('allow_duplicate') else None,
+                          barcode if barcode != product.barcode else None, product.id)
+    if clash:
+        return clash
     try:
-        data = request.get_json() or {}
-        if 'name' in data and (data['name'] or '').strip():
-            product.name = data['name'].strip()
-        if 'barcode' in data:
-            product.barcode = (data['barcode'] or '').strip() or None
-        if 'category' in data and data['category']:
-            product.category = data['category'].strip().lower()
-        for field in ('price', 'cost_price', 'price_per_kg', 'stock_quantity', 'reorder_level'):
-            if data.get(field) is not None:
-                setattr(product, field, float(data[field]))
+        price = _number(data, 'price', 'Selling price')
+        if price is None:
+            price = _number(data, 'price_per_kg', 'Selling price')
+        if price is not None and price <= 0:
+            raise BadInput('Selling price must be greater than 0')
+        numbers = {'cost_price': _number(data, 'cost_price', 'Buying price'),
+                   'stock_quantity': _number(data, 'stock_quantity', 'Stock'),
+                   'reorder_level': _number(data, 'reorder_level', 'Low-stock number')}
+    except BadInput as e:
+        db.session.rollback()
+        return jsonify({'success': False, 'error': str(e)}), 400
+    try:
+        product.name, product.barcode = name, barcode
+        if data.get('category'):
+            product.category = data['category'].strip().lower()[:50]
+        for field, value in numbers.items():
+            if value is not None:
+                setattr(product, field, value)
+        if 'is_weight_based' in data:
+            product.is_weight_based = bool(data['is_weight_based'])
+        if price is not None or 'is_weight_based' in data:
+            _set_sell_price(product, price if price is not None else product.price)
         if 'expiry_date' in data:
             product.expiry_date = _parse_date(data['expiry_date'])
         if 'measure' in data:
@@ -2105,112 +2068,132 @@ def update_product(product_id):
             product.gst_rate = _gst_rate(data.get('gst_rate'))
         if 'hsn_code' in data:
             product.hsn_code = str(data.get('hsn_code') or '').strip()[:12] or None
-        if 'is_weight_based' in data:
-            product.is_weight_based = bool(data['is_weight_based'])
         product.updated_at = datetime.utcnow()
         db.session.commit()
         return jsonify({'success': True, 'product': _product_to_dict(product)})
-    except (TypeError, ValueError):
-        db.session.rollback()
-        return jsonify({'success': False, 'error': 'Numeric fields must be valid numbers'}), 400
     except Exception as e:
         db.session.rollback()
-        app.logger.error(f"Error updating product {product_id}: {e}")
+        app.logger.error(f"Error updating product {product_id}: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to update product'}), 500
 
 @app.route('/api/products/<int:product_id>', methods=['DELETE'])
 def delete_product(product_id):
-    """Delete a product from inventory."""
-    product = Product.query.get(product_id)
+    """Delete a product from the stock list. Old bills keep their own copy of
+    the name, price and buying price, so reports do not change."""
+    product = db.session.get(Product, product_id)
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
     try:
-        # Detach notifications that reference this product, then delete.
+        name = product.name
         Notification.query.filter_by(product_id=product_id).delete()
         db.session.delete(product)
         db.session.commit()
-        return jsonify({'success': True, 'message': f'{product.name} deleted'})
+        return jsonify({'success': True, 'message': f'{name} deleted'})
     except Exception as e:
         db.session.rollback()
-        app.logger.error(f"Error deleting product {product_id}: {e}")
+        app.logger.error(f"Error deleting product {product_id}: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to delete product'}), 500
 
 @app.route('/api/products/<int:product_id>/refill', methods=['POST'])
 def refill_product(product_id):
-    """Add stock to a product (used by the Refill Stock pages)."""
-    product = Product.query.get(product_id)
+    """New goods arrived. The bill amount can be given as total_cost (what the
+    shopkeeper reads on the wholesaler's bill) or per unit as cost_price."""
+    data = request.get_json(silent=True) or {}
+    product = Product.query.filter(Product.id == product_id).with_for_update().first()
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
     try:
-        data = request.get_json() or {}
-        try:
-            quantity = float(data.get('quantity') or 0)
-        except (TypeError, ValueError):
-            return jsonify({'success': False, 'error': 'Quantity must be a number'}), 400
-        if quantity <= 0:
-            return jsonify({'success': False, 'error': 'Quantity must be greater than 0'}), 400
-
-        product.stock_quantity = (product.stock_quantity or 0) + quantity
-        if data.get('cost_price') is not None:
-            product.cost_price = float(data['cost_price'])
-        if data.get('price') is not None and float(data['price']) > 0:
-            product.price = float(data['price'])
-            if product.is_weight_based:
-                product.price_per_kg = float(data['price'])
-        if data.get('barcode'):
-            product.barcode = str(data['barcode']).strip()
+        quantity = _number(data, 'quantity', 'Quantity')
+        if not quantity:
+            raise BadInput('Quantity must be greater than 0')
+        total_cost = _number(data, 'total_cost', 'Buying price', 1e9)
+        cost = round(total_cost / quantity, 4) if total_cost else _number(data, 'cost_price', 'Buying price')
+        price = _number(data, 'price', 'Selling price')
+        reorder = _number(data, 'reorder_level', 'Low-stock number')
+        barcode = _clean_barcode(data.get('barcode'))
+        if barcode and barcode != product.barcode:
+            clash = _same_product(None, barcode, product.id)
+            if clash:
+                db.session.rollback()
+                return clash
+            product.barcode = barcode
+        product.stock_quantity = round((product.stock_quantity or 0) + quantity, 3)
+        if cost:
+            product.cost_price = cost
+        if price:
+            _set_sell_price(product, price)
+        if reorder is not None:
+            product.reorder_level = reorder
         if data.get('expiry_date'):
             product.expiry_date = _parse_date(data['expiry_date'])
             product.offer_percent = None  # fresh batch: the near-expiry offer ends
         product.updated_at = datetime.utcnow()
         db.session.commit()
+        check_low_stock([product.id])
         return jsonify({'success': True, 'product': _product_to_dict(product),
-                        'message': f'Added {quantity} to {product.name}'})
-    except (TypeError, ValueError):
+                        'message': f'Added {quantity:g} to {product.name}'})
+    except BadInput as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': 'Numeric fields must be valid numbers'}), 400
+        return jsonify({'success': False, 'error': str(e)}), 400
     except Exception as e:
         db.session.rollback()
-        app.logger.error(f"Error refilling product {product_id}: {e}")
+        app.logger.error(f"Error refilling product {product_id}: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to refill stock'}), 500
 
-@app.route('/api/seed-demo', methods=['GET', 'POST'])
+@app.route('/api/seed-demo', methods=['POST', 'DELETE'])
 def seed_demo_data():
-    """Populate the store with a realistic demo catalog, customers and sales
-    history. Idempotent: products are matched by name and customers by phone,
-    so calling it again never duplicates data. Requires login."""
+    """Sample products, customers and bills to try the app with - only in an
+    empty shop, so real books can never get mixed with sample ones.
+    DELETE takes everything that came with the sample away again."""
+    shop = current_user
     try:
+        if request.method == 'DELETE':
+            if not shop.demo_at:
+                return jsonify({'success': False, 'error': 'There is no sample data in this shop'}), 400
+            return jsonify({'success': True, 'removed': _remove_demo(shop)})
+        if any(db.session.query(m.id).first() for m in (Product, Bill, Customer)):
+            return jsonify({'success': False, 'error': 'Sample data can only be added to an empty shop'}), 409
         from seed_data import seed_demo
-        added = seed_demo(db, Product, Customer, Bill, BillItem, Payment, Staff=Staff,
-                          bill_prefix=f"KK{current_shop_id() or 0}-DEMO-")
-        return jsonify({
-            'success': True,
-            'added': added,
-            'totals': {
-                'products': Product.query.count(),
-                'customers': Customer.query.count(),
-                'bills': Bill.query.count()
-            },
-            'message': 'Demo data ready'
-        })
+        added = seed_demo(db, Product, Customer, Bill, BillItem, Payment, bill_prefix=f"KK{current_shop_id()}-DEMO-")
+        for (cid,) in db.session.query(Customer.id).all():
+            settle_udhar(cid)
+        shop.demo_at = datetime.utcnow()
+        db.session.commit()
+        return jsonify({'success': True, 'added': added}), 201
     except Exception as e:
         db.session.rollback()
-        app.logger.error(f"Seed error: {e}")
-        return jsonify({'success': False, 'error': 'Seeding failed'}), 500
+        app.logger.error(f"Sample data error: {type(e).__name__}: {e}")
+        return jsonify({'success': False, 'error': 'Could not change the sample data'}), 500
+
+def _remove_demo(shop):
+    """Everything saved up to demo_at came from the sample (the shop was empty
+    before). Sample products or customers used on a real bill are kept."""
+    demo_bills = db.session.query(Bill.id).filter(Bill.bill_number.like('KK%-DEMO-%'))
+    real = lambda col: db.session.query(col).filter(Bill.id == BillItem.bill_id, Bill.bill_number.notlike('KK%-DEMO-%'))
+    removed = {}
+    for model in (Payment, BillReturn, BillItem):
+        model.query.filter(model.bill_id.in_(demo_bills)).delete(synchronize_session=False)
+    Payment.query.filter(Payment.created_at <= shop.demo_at, Payment.bill_id.is_(None)).delete(synchronize_session=False)
+    removed['bills'] = Bill.query.filter(Bill.bill_number.like('KK%-DEMO-%')).delete(synchronize_session=False)
+    old = lambda m: db.or_(m.created_at.is_(None), m.created_at <= shop.demo_at)
+    used = {i for (i,) in real(BillItem.product_id) if i}
+    gone = [i for (i,) in db.session.query(Product.id).filter(old(Product)) if i not in used]
+    Notification.query.delete(synchronize_session=False)
+    removed['products'] = Product.query.filter(Product.id.in_(gone)).delete(synchronize_session=False) if gone else 0
+    busy = {i for m in (Bill, Payment, UdharEntry) for (i,) in db.session.query(m.customer_id) if i}
+    gone = [i for (i,) in db.session.query(Customer.id).filter(old(Customer)) if i not in busy]
+    removed['customers'] = Customer.query.filter(Customer.id.in_(gone)).delete(synchronize_session=False) if gone else 0
+    shop.demo_at = None
+    db.session.commit()
+    return removed
 
 @app.route('/api/customer/<int:customer_id>')
 def get_customer(customer_id):
     """Get a single customer (used by the cart's customer picker)."""
-    customer = Customer.query.get(customer_id)
+    customer = db.session.get(Customer, customer_id)
     if not customer:
         return jsonify({'success': False, 'error': 'Customer not found'}), 404
-    return jsonify({
-        'id': customer.id,
-        'name': customer.name,
-        'phone': customer.phone,
-        'address': customer.address,
-        'outstanding_balance': customer.outstanding_balance
-    })
+    return jsonify(_customer_dict(customer))
 
 @app.route('/api/search-customers')
 def search_customers_wrapped():
@@ -2218,279 +2201,337 @@ def search_customers_wrapped():
     query = request.args.get('q', '').strip()
     if len(query) < 1:
         return jsonify({'customers': []})
-    customers = Customer.query.filter(
-        db.or_(
-            Customer.name.ilike(f'%{query}%'),
-            Customer.phone.ilike(f'%{query}%')
-        )
-    ).limit(10).all()
-    return jsonify({'customers': [{
-        'id': c.id,
-        'name': c.name,
-        'phone': c.phone,
-        'outstanding_balance': c.outstanding_balance
-    } for c in customers]})
+    found = Customer.query.filter(db.or_(Customer.name.ilike(f'%{query}%'), Customer.phone.ilike(f'%{query}%'))) \
+        .order_by(Customer.name).limit(20).all()
+    balances = udhar_balances([c.id for c in found])
+    return jsonify({'customers': [_customer_dict(c, balances.get(c.id, 0.0)) for c in found]})
+
+def _profit_between(start, end):
+    """(profit, sales of lines whose buying price is not known)."""
+    profit = unknown = 0.0
+    for row in sale_lines(start, end):
+        sale, gain = line_money(row)
+        if gain is None:
+            unknown += sale
+        else:
+            profit += gain
+    return round(profit, 2), round(unknown, 2)
 
 @app.route('/api/dashboard/stats')
 def get_dashboard_stats():
-    """Get dashboard statistics including today's profit"""
+    """Today's numbers for the Home screen."""
+    _upgrade_old_bills()  # a bill saved by the previous version during a deploy
     today = ist_today()
-    today_start = ist_day_start_utc(today)
-    
-    # Calculate today's sales (IST calendar day)
-    today_bills = Bill.query.filter(
-        Bill.created_at >= today_start,
-        Bill.created_at < today_start + timedelta(days=1),
-        Bill.payment_status != 'cancelled'
-    ).all()  # includes udhar sales (sales made, not only cash collected)
-    
-    total_sales = sum(bill.total_amount for bill in today_bills)
-    transaction_count = len(today_bills)
-    
-    # Calculate actual cost of goods sold based on products sold today
-    actual_cost = 0
-    total_revenue = 0
-    
-    for bill in today_bills:
-        bill_items = BillItem.query.filter_by(bill_id=bill.id).all()
-        for item in bill_items:
-            # Get product cost from database
-            product = Product.query.filter_by(name=item.item_name).first()
-            if product and product.cost_price > 0:
-                # Use actual cost price from database
-                if product.is_weight_based and item.weight:
-                    # For weight-based items, calculate based on weight
-                    item_cost = product.cost_price * item.weight
-                else:
-                    # For regular items
-                    item_cost = product.cost_price * item.quantity
-                actual_cost += item_cost
-                total_revenue += item.total_price
-            elif product:
-                # Fallback if cost price not set
-                item_cost = item.total_price * 0.65
-                actual_cost += item_cost
-                total_revenue += item.total_price
-    
-    today_profit = total_revenue - actual_cost
-    
-    # Get yesterday's sales for comparison
-    yesterday = today - timedelta(days=1)
-    yesterday_bills = Bill.query.filter(
-        Bill.created_at >= today_start - timedelta(days=1),
-        Bill.created_at < today_start,
-        Bill.payment_status != 'cancelled'
-    ).all()
-    
-    yesterday_sales = sum(bill.total_amount for bill in yesterday_bills)
-    
-    # Calculate yesterday's actual profit using same method
-    yesterday_cost = 0
-    yesterday_revenue = 0
-    
-    for bill in yesterday_bills:
-        bill_items = BillItem.query.filter_by(bill_id=bill.id).all()
-        for item in bill_items:
-            product = Product.query.filter_by(name=item.item_name).first()
-            if product and product.cost_price > 0:
-                if product.is_weight_based and item.weight:
-                    item_cost = product.cost_price * item.weight
-                else:
-                    item_cost = product.cost_price * item.quantity
-                yesterday_cost += item_cost
-                yesterday_revenue += item.total_price
-            elif product:
-                item_cost = item.total_price * 0.65
-                yesterday_cost += item_cost
-                yesterday_revenue += item.total_price
-    
-    yesterday_profit = yesterday_revenue - yesterday_cost
-    
-    # Calculate profit growth
-    profit_growth = 0
-    if yesterday_profit > 0:
-        profit_growth = ((today_profit - yesterday_profit) / yesterday_profit) * 100
-    elif yesterday_profit == 0 and today_profit > 0:
-        profit_growth = 100  # 100% increase from zero
-    elif yesterday_profit == 0 and today_profit == 0:
-        profit_growth = 0    # No change when both are zero
-    
-    # Get outstanding credit amounts
-    outstanding_customers = Customer.query.all()
-    total_outstanding = sum(customer.outstanding_balance for customer in outstanding_customers)
-    customers_with_credit = len([c for c in outstanding_customers if c.outstanding_balance > 0])
-    
-    # Get inventory stats
-    all_products = Product.query.all()
-    total_products = len(all_products)
-    expired_products = len([p for p in all_products if p.expiry_date and p.expiry_date < today])
-    low_stock_products = len([p for p in all_products if p.stock_quantity <= p.reorder_level])
-    
+    start = ist_day_start_utc(today)
+    end = start + timedelta(days=1)
+    total = db.func.sum
+    sales, cash, online, udhar, count = db.session.query(
+        total(Bill.total_amount), total(Bill.cash_amount), total(Bill.online_amount), total(Bill.credit_amount),
+        db.func.count(Bill.id)).filter(Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
+    owner = not staff_mode_on()
+    profit, unknown = _profit_between(start, end) if owner else (None, None)
+    before, _ = _profit_between(start - timedelta(days=1), start) if owner else (None, None)
+    balances = [v for v in udhar_balances().values() if v > 0.004]
+    back = db.session.query(total(Payment.amount)).filter(
+        Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).scalar()
+    r = lambda v: round(float(v or 0), 2)
     return jsonify({
-        'today_profit': None if staff_mode_on() else round(today_profit, 2),
-        'profit_growth': None if staff_mode_on() else round(profit_growth, 1),
-        'staff_mode': staff_mode_on(),
-        'total_sales': round(total_sales, 2),
-        'actual_cost': None if staff_mode_on() else round(actual_cost, 2),
-        'total_revenue': round(total_revenue, 2),
-        'transaction_count': transaction_count,
-        'outstanding_amount': round(total_outstanding, 2),
-        'customers_with_credit': customers_with_credit,
-        'total_products': total_products,
-        'expired_products': expired_products,
-        'low_stock_products': low_stock_products
+        'today_profit': profit,
+        'sales_without_cost': unknown,
+        'profit_growth': None if not owner else round((profit - before) / before * 100, 1) if before > 0 else 0,
+        'actual_cost': None if not owner else r(r(sales) - profit - unknown),
+        'staff_mode': not owner,
+        'total_sales': r(sales), 'today_cash': r(cash), 'today_online': r(online), 'today_udhar': r(udhar),
+        'udhar_received_today': r(back),
+        'transaction_count': count,
+        'outstanding_amount': r(sum(balances)),
+        'customers_with_credit': len(balances),
+        'total_products': Product.query.count(),
+        'total_customers': Customer.query.count(),
+        'expired_products': Product.query.filter(Product.expiry_date < today, Product.stock_quantity > 0).count(),
+        'low_stock_products': Product.query.filter(Product.stock_quantity <= Product.reorder_level).count(),
+        'demo': bool(current_user.demo_at)
     })
 
-@app.route('/api/customers/search')
-def search_customers():
-    """Search customers by name or phone number"""
-    query = request.args.get('q', '').strip()
-    
-    if len(query) < 2:
-        return jsonify([])
-    
-    customers = Customer.query.filter(
-        db.or_(
-            Customer.name.ilike(f'%{query}%'),
-            Customer.phone.ilike(f'%{query}%')
-        )
-    ).limit(10).all()
-    
-    results = []
-    for customer in customers:
-        outstanding = customer.outstanding_balance
-        results.append({
-            'id': customer.id,
-            'name': customer.name,
-            'phone': customer.phone,
-            'outstanding': f'₹{outstanding:.0f}' if outstanding > 0 else 'No Outstanding',
-            'outstanding_amount': outstanding
-        })
-    
-    return jsonify(results)
+def _customer_input(data, customer=None):
+    """Clean name / phone / address; returns (values, error response or None).
+    The phone is optional: many udhar customers are known only by name."""
+    name = (data.get('name') or '').strip()[:100]
+    if not name:
+        return None, (jsonify({'error': 'Enter the customer name'}), 400)
+    phone = ''
+    if str(data.get('phone') or '').strip():
+        phone = _clean_mobile(data.get('phone'))
+        if not phone:
+            return None, (jsonify({'error': 'Enter a valid 10-digit mobile number'}), 400)
+        same = Customer.query.filter(Customer.phone.in_([phone, '+91 ' + phone, '+91' + phone]))
+        same = same.filter(Customer.id != customer.id).first() if customer else same.first()
+        if same:
+            return None, (jsonify({'error': f'{same.name} already uses this number',
+                                   'existing_id': same.id, 'existing_name': same.name}), 409)
+    elif not data.get('allow_same_name'):
+        same = Customer.query.filter(db.func.lower(Customer.name) == name.lower())
+        same = same.filter(Customer.id != customer.id).first() if customer else same.first()
+        if same:
+            return None, (jsonify({'error': f'{same.name} is already in your list', 'same_name': True,
+                                   'existing_id': same.id, 'existing_name': same.name}), 409)
+    return {'name': name, 'phone': phone, 'address': (data.get('address') or '').strip()[:300]}, None
+
+def _customer_dict(c, balance=None):
+    balance = c.balance if balance is None else balance
+    return {'id': c.id, 'name': c.name, 'phone': c.phone or '', 'address': c.address or '',
+            'balance': balance, 'outstanding_balance': max(balance, 0), 'advance': max(-balance, 0)}
 
 @app.route('/api/customers', methods=['POST'])
 def create_customer():
-    """Create a new customer"""
+    """Create a new customer (name is enough)."""
+    data = request.get_json(silent=True) or {}
+    values, error = _customer_input(data)
+    if error:
+        return error
     try:
-        data = request.get_json()
-        
-        if not data or not (data.get('name') or '').strip() or not data.get('phone'):
-            return jsonify({'error': 'Name and phone are required'}), 400
-        # Accept +91 / 0 / spaces / dashes; store the 10-digit mobile.
-        phone = ''.join(ch for ch in str(data['phone']) if ch.isdigit())
-        if len(phone) == 12 and phone.startswith('91'):
-            phone = phone[2:]
-        elif len(phone) == 11 and phone.startswith('0'):
-            phone = phone[1:]
-        if len(phone) != 10 or phone[0] not in '6789':
-            return jsonify({'error': 'Enter a valid 10-digit mobile number'}), 400
-        existing = Customer.query.filter(Customer.phone.in_([phone, '+91 ' + phone, '+91' + phone])).first()
-        if existing:
-            return jsonify({'error': f'{existing.name} already uses this number',
-                            'existing_id': existing.id, 'existing_name': existing.name}), 409
-        
-        customer = Customer(
-            name=data['name'].strip(),
-            phone=phone,
-            address=data.get('address', ''),
-            # Aadhaar is not needed for udhar and is sensitive personal data
-            # under the DPDP Act - no longer stored (audit D10).
-            aadhar_number=None,
-            email=data.get('email', '')
-        )
-        
+        customer = Customer(**values)
         db.session.add(customer)
         db.session.commit()
-        
-        return jsonify({
-            'id': customer.id,
-            'name': customer.name,
-            'phone': customer.phone,
-            'message': 'Customer created successfully'
-        })
+        return jsonify(dict(_customer_dict(customer, 0.0), message='Customer created successfully'))
     except Exception as e:
         db.session.rollback()
-        print(f"Error creating customer: {e}")
+        app.logger.error(f"Error creating customer: {type(e).__name__}")
         return jsonify({'error': 'Failed to create customer'}), 500
+
+@app.route('/api/customers/<int:customer_id>', methods=['PUT', 'DELETE'])
+def edit_customer(customer_id):
+    """Correct a name or number; delete only a customer without any record."""
+    customer = db.session.get(Customer, customer_id)
+    if not customer:
+        return jsonify({'error': 'Customer not found'}), 404
+    if request.method == 'DELETE':
+        for model in (Bill, Payment, UdharEntry):
+            if model.query.filter(model.customer_id == customer_id).first():
+                return jsonify({'error': 'This customer has bills or udhar entries, so it cannot be deleted. You can change the name.'}), 409
+        Notification.query.filter_by(customer_id=customer_id).delete()
+        db.session.delete(customer)
+        db.session.commit()
+        return jsonify({'success': True})
+    values, error = _customer_input(request.get_json(silent=True) or {}, customer)
+    if error:
+        return error
+    for field, value in values.items():
+        setattr(customer, field, value)
+    db.session.commit()
+    return jsonify(dict(_customer_dict(customer), success=True))
+
+@app.route('/api/udhar', methods=['POST'])
+def add_udhar():
+    """'Write udhar' like in the paper copy: customer + amount, no item list.
+    It is a normal udhar bill with one typed-in line, so it shows in sales,
+    reports and WhatsApp, and can be cancelled like any other bill."""
+    data = request.get_json(silent=True) or {}
+    amount = _amount(data.get('amount'))
+    if amount is None:
+        return jsonify({'error': 'Enter the udhar amount'}), 400
+    if not data.get('customer_id'):
+        return jsonify({'error': 'Choose the customer who is taking udhar'}), 400
+    note = (data.get('note') or '').strip()[:100] or 'Saaman'
+    payload, status = save_bill({
+        'customer_id': data['customer_id'], 'payment_mode': 'credit', 'subtotal': amount, 'total_amount': amount,
+        'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'),
+        'items': [{'name': note, 'quantity': 1, 'unit_price': amount, 'total_price': amount, 'custom': True}]})
+    if status in (200, 201):
+        payload['balance'] = udhar_balances([int(data['customer_id'])]).get(int(data['customer_id']), 0.0)
+    return jsonify(payload), status
+
+@app.route('/api/udhar/old', methods=['POST'])
+def add_old_udhar():
+    """Old udhar from the paper copy. It is owed, but it is not today's sale."""
+    data = request.get_json(silent=True) or {}
+    amount = _amount(data.get('amount'))
+    if amount is None:
+        return jsonify({'error': 'Enter the udhar amount'}), 400
+    customer = db.session.get(Customer, int(data.get('customer_id') or 0))
+    if not customer:
+        return jsonify({'error': 'Customer not found'}), 404
+    key = str(data.get('client_key') or '')[:40] or None
+    if not (key and UdharEntry.query.filter_by(client_key=key).first()):
+        db.session.add(UdharEntry(customer_id=customer.id, amount=amount, client_key=key,
+                                  note=(data.get('note') or '').strip()[:200] or None))
+        settle_udhar(customer.id)
+        db.session.commit()
+    return jsonify({'success': True, 'balance': customer.balance}), 201
+
+@app.route('/api/udhar/old/<int:entry_id>', methods=['DELETE'])
+def undo_old_udhar(entry_id):
+    entry = db.session.get(UdharEntry, entry_id)
+    if not entry or entry.voided_at:
+        return jsonify({'error': 'Entry not found'}), 404
+    entry.voided_at = datetime.utcnow()
+    settle_udhar(entry.customer_id)
+    db.session.commit()
+    return jsonify({'success': True, 'balance': udhar_balances([entry.customer_id]).get(entry.customer_id, 0.0)})
 
 @app.route('/api/bills', methods=['POST'])
 def create_bill():
-    """Generate a new bill and save it to database"""
+    """Save a sale. See save_bill()."""
+    payload, status = save_bill(request.get_json(silent=True))
+    return jsonify(payload), status
+
+def _money(v):
+    v = float(v)
+    if v != v or v < 0 or v > 1e9:  # NaN / negative / absurd
+        raise ValueError
+    return round(v, 2)
+
+def _unit_code(item):
+    unit = str(item.get('unit') or '').strip().lower()
+    if unit in ('ltr', 'litre', 'liter', 'l', 'ml'):
+        return 'ltr'
+    return 'kg' if unit in ('kg', 'gm', 'g', 'gram') or item.get('weight') else 'pcs'
+
+def _split_parts(data, mode, total):
+    """(cash, online, udhar) for this bill, or an error text."""
+    if mode != 'split':
+        return ((total, 0.0, 0.0) if mode == 'cash' else (0.0, 0.0, total) if mode == 'credit' else (0.0, total, 0.0)), None
     try:
-        data = request.get_json()
+        given = data.get('split') or {}
+        parts = tuple(_money(given.get(k) or 0) for k in ('cash', 'online', 'credit'))
+    except (TypeError, ValueError, AttributeError):
+        return None, 'Split amounts are not valid'
+    if not any(parts) or abs(sum(parts) - total) > 1:
+        return None, 'Split amounts must add up to the bill total'
+    # Put a rounding difference (at most Re 1) on the biggest part.
+    parts = list(parts)
+    parts[parts.index(max(parts))] += total - sum(parts)
+    return tuple(round(p, 2) for p in parts), None
 
-        # Validate required fields
-        if not data:
-            return jsonify({'error': 'Request body is required'}), 400
-        payment_mode = data.get('payment_mode')
-        required = ['subtotal', 'total_amount']
-        missing = [f for f in required if data.get(f) is None]
-        if missing or not payment_mode:
-            fields = missing + ([] if payment_mode else ['payment_mode'])
-            return jsonify({'error': f"Missing required field(s): {', '.join(fields)}"}), 400
+def _products_for(items):
+    """Lock and return the product of every bill line (None for a typed-in line)."""
+    wanted = {}
+    asked = {int(it['product_id']) for it in items if str(it.get('product_id') or '').isdigit() and len(str(it['product_id'])) < 10}
+    known = {i for (i,) in db.session.query(Product.id).filter(Product.id.in_(asked))} if asked else set()
+    for i, it in enumerate(items):
+        if it.get('custom'):
+            continue
+        pid = int(it['product_id']) if str(it.get('product_id') or '').isdigit() else None
+        if pid not in known:
+            pid = db.session.query(Product.id).filter(
+                db.func.lower(Product.name) == it['name'].strip().lower()).order_by(Product.id).limit(1).scalar()
+        if pid is not None:
+            wanted[i] = pid
+    # Same order every time, so two counters selling together never deadlock.
+    rows = {p.id: p for p in Product.query.filter(Product.id.in_(set(wanted.values())))
+            .order_by(Product.id).with_for_update()} if wanted else {}
+    return [rows.get(wanted.get(i)) for i in range(len(items))]
 
-        # Validate money fields on the server - never trust the client blindly.
-        def _money(v):
-            v = float(v)
-            if v != v or v < 0 or v > 1e9:  # NaN / negative / absurd
-                raise ValueError
-            return round(v, 2)
+def _sold_units(item, product):
+    """Quantity that leaves the stock: kg / litre for loose items, else pieces."""
+    if product is not None and product.is_weight_based and item.get('weight'):
+        return float(item['weight'])
+    qty = float(item['quantity'])
+    if product is not None and product.is_weight_based and str(item.get('unit') or '').strip().lower() in ('gm', 'g', 'gram', 'ml'):
+        return qty / 1000
+    return qty
+
+def _saved_bill(client_key):
+    """The bill a lost reply belongs to (same key = same tap on 'Make bill')."""
+    bill = Bill.query.filter_by(client_key=client_key).first() if client_key else None
+    return ({'bill_id': bill.id, 'bill_number': bill.bill_number, 'already_saved': True,
+             'message': 'This bill was already saved'}, 200) if bill else None
+
+def save_bill(data):
+    """Check and save one sale; returns (payload, http status).
+
+    Never trusts the client's sums, never saves the same tap twice
+    (client_key), and asks before selling expired goods or more than the
+    stock (409 with needs_confirm; the client repeats with confirmed=true)."""
+    try:
+        if not isinstance(data, dict) or not data:
+            return {'error': 'Request body is required'}, 400
+        client_key = str(data.get('client_key') or '')[:40] or None
+        done = _saved_bill(client_key)
+        if done:
+            return done
+        mode = data.get('payment_mode')
+        missing = [f for f in ('subtotal', 'total_amount') if data.get(f) is None] + ([] if mode else ['payment_mode'])
+        if missing:
+            return {'error': f"Missing required field(s): {', '.join(missing)}"}, 400
+        inclusive = bool(data.get('tax_inclusive'))
         try:
             subtotal = _money(data['subtotal'])
-            tax_amount = _money(data.get('tax_amount') or 0)
-            discount_amount = _money(data.get('discount_amount') or 0)
-            total_amount = _money(data['total_amount'])
-            items_in = data.get('items') or []
-            if not isinstance(items_in, list):
+            tax = _money(data.get('tax_amount') or 0)
+            discount = _money(data.get('discount_amount') or 0)
+            total = _money(data['total_amount'])
+            items = data.get('items') or []
+            if not isinstance(items, list):
                 raise ValueError
             items_sum = 0.0
-            for it in items_in:
-                if not (it.get('name') or '').strip():
+            for it in items:
+                if not (it.get('name') or '').strip() or not float(it['quantity']) > 0 or float(it['quantity']) > 1e6:
                     raise ValueError
-                if float(it['quantity']) <= 0:
+                if it.get('weight') is not None and not float(it['weight']) > 0:
                     raise ValueError
                 _money(it['unit_price'])
                 items_sum += _money(it['total_price'])
-        except (TypeError, ValueError, KeyError):
-            return jsonify({'error': 'Bill amounts or items are not valid'}), 400
-        if not items_in:
-            return jsonify({'error': 'Add at least one item to the bill'}), 400
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return {'error': 'Bill amounts or items are not valid'}, 400
+        if not items:
+            return {'error': 'Add at least one item to the bill'}, 400
         # Totals must add up (1 rupee tolerance for rounding).
-        if abs(items_sum - subtotal) > 1 or abs(subtotal + tax_amount - discount_amount - total_amount) > 1:
-            return jsonify({'error': 'Bill totals do not add up. Please refresh the cart and try again.'}), 400
-        if payment_mode not in ('cash', 'online', 'upi', 'card', 'split', 'credit'):
-            return jsonify({'error': 'Unknown payment mode'}), 400
-        if data.get('customer_id') and not db.session.get(Customer, int(data['customer_id'])):
-            return jsonify({'error': 'Customer not found'}), 400
+        if abs(items_sum - subtotal) > 1 or abs(subtotal + (0 if inclusive else tax) - discount - total) > 1:
+            return {'error': 'Bill totals do not add up. Please refresh the cart and try again.'}, 400
+        if inclusive:  # GST hidden in the prices: worked out here, not taken from the phone
+            keep = (subtotal - discount) / subtotal if subtotal else 0
+            rates = [_gst_rate(it.get('gst_rate')) or 0 for it in items]
+            tax = round(sum(float(it['total_price']) * keep * r / (100 + r) for it, r in zip(items, rates)), 2)
+        if mode not in ('cash', 'online', 'upi', 'card', 'split', 'credit'):
+            return {'error': 'Unknown payment mode'}, 400
+        parts, problem = _split_parts(data, mode, total)
+        if problem:
+            return {'error': problem}, 400
+        cash, online, credit = parts
+        customer = None
+        if data.get('customer_id'):
+            customer = db.session.get(Customer, int(data['customer_id']))
+            if not customer:
+                return {'error': 'Customer not found'}, 400
+        if credit > 0 and customer is None:
+            return {'error': 'Choose the customer who is taking udhar'}, 400
 
-        # Temporary unique number; replaced by a sequential one after flush.
+        products = _products_for(items)
+        need = {}
+        for it, p in zip(items, products):
+            if p is not None:
+                need[p.id] = need.get(p.id, 0) + _sold_units(it, p)
+        if not data.get('confirmed'):
+            problems, seen = [], set()
+            for p in products:
+                if p is None or p.id in seen:
+                    continue
+                seen.add(p.id)
+                if p.expiry_date and p.expiry_date < ist_today():
+                    problems.append({'kind': 'expired', 'name': p.name, 'date': p.expiry_date.strftime('%d/%m/%Y')})
+                if (p.stock_quantity or 0) > 0 and need[p.id] > p.stock_quantity + 1e-6:
+                    problems.append({'kind': 'stock', 'name': p.name, 'stock': round(p.stock_quantity, 3),
+                                     'wanted': round(need[p.id], 3), 'unit': product_unit(p)})
+            if problems:
+                db.session.rollback()
+                return {'error': 'Please check these items first', 'needs_confirm': True, 'problems': problems}, 409
+
         import uuid
-        bill_number = 'TMP-' + uuid.uuid4().hex[:12]
-
-        # Create the bill
         bill = Bill(
-            bill_number=bill_number,
-            customer_id=data.get('customer_id'),
-            customer_name=data.get('customer_name'),
-            subtotal=subtotal,
-            tax_amount=tax_amount,
-            discount_amount=discount_amount,
-            total_amount=total_amount,
-            payment_mode=payment_mode,
-            payment_status='pending' if payment_mode == 'credit' else 'paid',
-            generated_by=data.get('generated_by', 'System'),
-            include_dates=data.get('include_dates', True)
-        )
-
+            bill_number='TMP-' + uuid.uuid4().hex[:12],  # replaced below
+            customer_id=customer.id if customer else None,
+            customer_name=customer.name if customer else ((data.get('customer_name') or '').strip()[:100] or 'Walk-in Customer'),
+            subtotal=subtotal, tax_amount=tax, discount_amount=discount, total_amount=total, tax_inclusive=inclusive,
+            payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
+            cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
+            generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
+            client_key=client_key)
         db.session.add(bill)
-        db.session.flush()  # Get the bill ID
-        # Sequential, collision-free bill number (the old random 4-digit
-        # number collided after ~100 bills a year and the sale was lost).
+        db.session.flush()
+        # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
+        # Atomic UPDATE ... RETURNING so two bills at once never share a number.
         sid = current_shop_id()
         if sid:
-            # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
-            # Atomic UPDATE ... RETURNING so two bills at once never share a number.
             from sqlalchemy import text as _text
             seq = db.session.execute(_text('UPDATE "user" SET bill_seq = COALESCE(bill_seq, 0) + 1 '
                                            'WHERE id = :i RETURNING bill_seq'), {'i': sid}).scalar()
@@ -2498,169 +2539,135 @@ def create_bill():
         else:
             bill.bill_number = f"KK-{ist_now().year}-{bill.id:06d}"
 
-        # Add bill items and decrement inventory for each sold product.
-        # Items are matched to products by product_id when the client sends
-        # one, falling back to an exact name match (the cart UI does not carry
-        # product ids through to the bill payload).
-        for item_data in items_in:
-            bill_item = BillItem(
-                bill_id=bill.id,
-                item_name=item_data['name'],
-                quantity=item_data['quantity'],
-                unit_price=item_data['unit_price'],
-                total_price=item_data['total_price'],
-                weight=item_data.get('weight'),
-                price_per_kg=item_data.get('price_per_kg'),
-                unit=(lambda u: 'ltr' if u in ('ltr', 'litre', 'liter', 'l', 'ml') else ('kg' if u in ('kg', 'gm', 'g', 'gram') or item_data.get('weight') else 'pcs'))(str(item_data.get('unit') or '').strip().lower()),
-                gst_rate=_gst_rate(item_data.get('gst_rate')) if tax_amount else None,
-                hsn_code=(str(item_data.get('hsn_code') or '').strip()[:12] or None)
-            )
-            db.session.add(bill_item)
+        for it, p in zip(items, products):
+            taken = 0.0
+            if p is not None:
+                taken = min(_sold_units(it, p), max(p.stock_quantity or 0, 0))
+                p.stock_quantity = round((p.stock_quantity or 0) - taken, 3)
+                p.updated_at = datetime.utcnow()
+            db.session.add(BillItem(
+                bill_id=bill.id, product_id=p.id if p is not None else None, item_name=it['name'].strip()[:100],
+                quantity=float(it['quantity']), unit_price=_money(it['unit_price']), total_price=_money(it['total_price']),
+                weight=float(it['weight']) if it.get('weight') else None, price_per_kg=it.get('price_per_kg'),
+                unit=_unit_code(it), cost_price=(p.cost_price or None) if p is not None else None, stock_taken=round(taken, 3),
+                gst_rate=_gst_rate(it.get('gst_rate')) if tax else None,
+                hsn_code=(str(it.get('hsn_code') or '').strip()[:12] or None)))
 
-            product = None
-            if item_data.get('product_id'):
-                product = Product.query.get(item_data['product_id'])
-            if product is None and item_data.get('name'):
-                product = Product.query.filter(
-                    Product.name.ilike(item_data['name'].strip())
-                ).first()
-            if product is not None:
-                sold = item_data.get('weight') if product.is_weight_based and item_data.get('weight') else item_data['quantity']
-                try:
-                    product.stock_quantity = max((product.stock_quantity or 0) - float(sold), 0)
-                    product.updated_at = datetime.utcnow()
-                except (TypeError, ValueError):
-                    pass
-
-        # If payment is made, create payment record and send SMS
-        if payment_mode != 'credit' and data.get('customer_id'):
-            payment = Payment(
-                customer_id=data['customer_id'],
-                bill_id=bill.id,
-                amount=total_amount,
-                payment_mode=payment_mode,
-                reference_number=data.get('reference_number')
-            )
-            db.session.add(payment)
-
-            # Send bill payment SMS if enabled
-            customer = Customer.query.get(data['customer_id'])
-            if customer and customer.phone:
-                send_bill_payment_sms(customer.phone, customer.name, total_amount, bill.bill_number)
-
-        # If credit purchase, send credit purchase SMS
-        elif payment_mode == 'credit' and data.get('customer_id'):
-            customer = Customer.query.get(data['customer_id'])
-            if customer and customer.phone:
-                new_balance = customer.outstanding_balance + total_amount
-                send_credit_purchase_sms(customer.phone, customer.name, total_amount, new_balance)
-
+        if customer is not None:
+            if cash + online > 0:
+                db.session.add(Payment(customer_id=customer.id, bill_id=bill.id, amount=round(cash + online, 2), is_sale=True,
+                                       payment_mode='cash' if cash >= online else 'online',
+                                       reference_number=(str(data.get('reference_number') or '')[:50] or None)))
+            settle_udhar(customer.id)
         db.session.commit()
-
-        # Selling stock may have pushed products under their reorder level.
-        try:
-            check_low_stock()
-        except Exception as check_error:
-            app.logger.warning(f"Low-stock check after billing failed: {check_error}")
-
-        return jsonify({
-            'bill_id': bill.id,
-            'bill_number': bill.bill_number,
-            'message': 'Bill generated successfully'
-        }), 201
     except Exception as e:
         db.session.rollback()
-        logging.error(f"Error creating bill: {str(e)}")
-        return jsonify({'error': 'Failed to generate bill'}), 500
+        done = _saved_bill(client_key) if isinstance(data, dict) and data.get('client_key') else None
+        if done:  # the same tap arrived twice at the same moment
+            return done
+        app.logger.error(f"Error creating bill: {type(e).__name__}: {e}")
+        return {'error': 'Failed to generate bill'}, 500
+
+    # Selling stock may have pushed products under their reorder level.
+    try:
+        check_low_stock([p.id for p in products if p is not None])
+    except Exception as check_error:
+        db.session.rollback()
+        app.logger.warning(f"Low-stock check after billing failed: {check_error}")
+    return {'bill_id': bill.id, 'bill_number': bill.bill_number, 'message': 'Bill generated successfully'}, 201
+
+def _put_back(item, units):
+    """Goods of a bill line go back into the stock of the SAME product."""
+    product = db.session.get(Product, item.product_id) if item.product_id else None
+    if product is None and item.stock_taken is None:  # bills from before Dec 2026 had no product id
+        product = Product.query.filter(db.func.lower(Product.name) == item.item_name.strip().lower()).first()
+    if product is not None and units > 0:
+        product.stock_quantity = round((product.stock_quantity or 0) + units, 3)
+        product.updated_at = datetime.utcnow()
+
+def _taken(item):
+    return item.stock_taken if item.stock_taken is not None else float(sold_quantity(item) or 0)
 
 @app.route('/api/customers/<int:customer_id>/ledger')
 def api_customer_ledger(customer_id):
-    """Get customer's ledger with bills and payments"""
-    customer = Customer.query.get_or_404(customer_id)
-    
-    bills = Bill.query.filter_by(customer_id=customer_id).order_by(Bill.created_at.desc()).all()
-    payments = Payment.query.filter_by(customer_id=customer_id).order_by(Payment.created_at.desc()).all()
-    
-    bill_data = []
-    for bill in bills:
-        bill_data.append({
-            'id': bill.id,
-            'bill_number': bill.bill_number,
-            'amount': bill.total_amount,
-            'payment_status': bill.payment_status,
-            'created_at': ist_str(bill.created_at, '%Y-%m-%d %H:%M'),
-            'items': [{'name': item.item_name, 'quantity': item.quantity, 'total': item.total_price} 
-                     for item in bill.items]
-        })
-    
-    payment_data = []
-    for payment in payments:
-        payment_data.append({
-            'id': payment.id,
-            'amount': payment.amount,
-            'payment_mode': payment.payment_mode,
-            'created_at': ist_str(payment.created_at, '%Y-%m-%d %H:%M'),
-            'reference_number': payment.reference_number
-        })
-    
-    return jsonify({
-        'customer': {
-            'id': customer.id,
-            'name': customer.name,
-            'phone': customer.phone,
-            'outstanding_balance': customer.outstanding_balance
-        },
-        'bills': bill_data,
-        'payments': payment_data
-    })
+    """The customer's udhar page: every entry, newest first, with the balance
+    after it. Wrong entries stay visible but count as zero."""
+    customer = db.session.get(Customer, customer_id)
+    if not customer:
+        return jsonify({'success': False, 'error': 'Customer not found'}), 404
+    rows = []
+    for e in UdharEntry.query.filter_by(customer_id=customer_id):
+        rows.append({'type': 'old', 'id': e.id, 'at': e.created_at, 'amount': e.amount, 'note': e.note,
+                     'void': bool(e.voided_at), 'effect': 0 if e.voided_at else e.amount})
+    for b in Bill.query.options(selectinload(Bill.items)).filter(
+            Bill.customer_id == customer_id, db.or_(Bill.credit_amount > 0, Bill.payment_mode.in_(('credit', 'split')))):
+        void = b.payment_status == 'cancelled'
+        names = ', '.join(i.item_name for i in b.items[:3]) + (' ...' if len(b.items) > 3 else '')
+        rows.append({'type': 'bill', 'id': b.id, 'bill_number': b.bill_number, 'at': b.created_at, 'note': names,
+                     'amount': b.total_amount if void else (b.credit_amount or 0), 'total': b.total_amount, 'status': b.payment_status,
+                     'due': bill_due(b), 'void': void, 'effect': 0 if void else (b.credit_amount or 0)})
+    for p in Payment.query.filter(Payment.customer_id == customer_id, db.or_(Payment.is_sale.is_(None), Payment.is_sale.is_(False))):
+        rows.append({'type': 'payment', 'id': p.id, 'at': p.created_at, 'amount': p.amount, 'mode': p.payment_mode,
+                     'note': p.notes or p.reference_number or '', 'void': bool(p.voided_at), 'effect': 0 if p.voided_at else -p.amount})
+    # Old udhar comes first whatever day it was typed in: it is the oldest debt.
+    rows.sort(key=lambda r: (r['type'] != 'old', r['at'] or datetime.min, r['id']))
+    balance = 0.0
+    for r in rows:
+        balance = round(balance + r.pop('effect'), 2)
+        r['balance'] = balance
+        r['at'] = utc_iso(r['at'])
+    rows.reverse()
+    return jsonify({'success': True, 'customer': _customer_dict(customer, balance), 'entries': rows})
+
+def _bill_dict(b):
+    """Money side of one bill, the same everywhere in the app."""
+    return {
+        'id': b.id,
+        'bill_number': b.bill_number,
+        'customer_id': b.customer_id,
+        'customer_name': b.customer.name if b.customer else (b.customer_name or 'Walk-in Customer'),
+        'customer_phone': (b.customer.phone or None) if b.customer else None,
+        'total_amount': b.total_amount,
+        'payment_mode': b.payment_mode,
+        'payment_status': b.payment_status,
+        'cash_amount': b.cash_amount or 0, 'online_amount': b.online_amount or 0,
+        'credit_amount': b.credit_amount or 0, 'due': bill_due(b),
+        'created_at': utc_iso(b.created_at)
+    }
 
 @app.route('/api/bills/<bill_number>')
 def api_get_bill(bill_number):
     """Get bill details by bill number"""
-    try:
-        bill = Bill.query.filter_by(bill_number=bill_number).first()
-        if not bill:
-            return jsonify({'success': False, 'error': 'Bill not found'}), 404
-        
-        # Get bill items
-        items = BillItem.query.filter_by(bill_id=bill.id).all()
-        
-        return jsonify({
-            'success': True,
-            'bill_number': bill.bill_number,
-            'customer_id': bill.customer_id,
-            'customer_name': bill.customer_name,
-            'subtotal': bill.subtotal,
-            'tax_amount': bill.tax_amount,
-            'discount_amount': bill.discount_amount,
-            'total_amount': bill.total_amount,
-            'payment_mode': bill.payment_mode,
-            'payment_status': bill.payment_status,
-            'generated_by': bill.generated_by,
-            'created_at': utc_iso(bill.created_at),
-            'include_dates': bill.include_dates,
-            'items': [{
-                'item_name': item.item_name,
-                'quantity': item.quantity,
-                'unit_price': item.unit_price,
-                'total_price': item.total_price,
-                'weight': item.weight,
-                'price_per_kg': item.price_per_kg,
-                'unit': item.unit,
-                'id': item.id,
-                'gst_rate': item.gst_rate,
-                'hsn_code': item.hsn_code
-            } for item in items]
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+    bill = Bill.query.filter_by(bill_number=bill_number).first()
+    if not bill:
+        return jsonify({'success': False, 'error': 'Bill not found'}), 404
+    returns = BillReturn.query.filter_by(bill_id=bill.id).order_by(BillReturn.created_at).all()
+    return jsonify(dict(
+        _bill_dict(bill), success=True, subtotal=bill.subtotal, tax_amount=bill.tax_amount,
+        discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive),
+        generated_by=bill.generated_by, include_dates=bill.include_dates,
+        returns=[{'amount': r.amount, 'mode': r.refund_mode, 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
+        items=[{
+            'id': item.id,
+            'product_id': item.product_id,
+            'item_name': item.item_name,
+            'quantity': item.quantity,
+            'unit_price': item.unit_price,
+            'total_price': item.total_price,
+            'weight': item.weight,
+            'price_per_kg': item.price_per_kg,
+            'unit': item.unit,
+            'gst_rate': item.gst_rate,
+            'hsn_code': item.hsn_code
+        } for item in bill.items]))
 
 @app.route('/api/bills', methods=['GET'])
 def list_bills():
     """Bills, newest first. Filters: status (paid | pending | cancelled |
     udhar), q (bill number, customer name or phone), day=today|YYYY-MM-DD,
     page/per_page (or limit for the old callers)."""
-    query = Bill.query.outerjoin(Customer, Bill.customer_id == Customer.id)
+    query = Bill.query.outerjoin(Customer, Bill.customer_id == Customer.id).options(
+        selectinload(Bill.items), selectinload(Bill.customer))
     status = request.args.get('status', '').strip()
     if status == 'udhar':
         query = query.filter(Bill.payment_status.in_(('pending', 'partial')))
@@ -2685,22 +2692,12 @@ def list_bills():
         rows, extra = pg.items, {'page': pg.page, 'pages': pg.pages, 'total': pg.total}
     else:
         rows, extra = query.limit(min(request.args.get('limit', 20, type=int), 100)).all(), {}
-    return jsonify(dict(extra, bills=[{
-        'id': b.id,
-        'bill_number': b.bill_number,
-        'customer_id': b.customer_id,
-        'customer_name': b.customer.name if b.customer else (b.customer_name or 'Walk-in Customer'),
-        'customer_phone': b.customer.phone if b.customer else None,
-        'total_amount': b.total_amount,
-        'payment_mode': b.payment_mode,
-        'payment_status': b.payment_status,
-        'item_count': len(b.items),
-        'created_at': utc_iso(b.created_at)
-    } for b in rows]))
+    return jsonify(dict(extra, bills=[dict(_bill_dict(b), item_count=len(b.items)) for b in rows]))
 
 @app.route('/api/bills/<bill_number>/cancel', methods=['POST'])
 def cancel_bill(bill_number):
-    """Cancel a wrong bill: stock goes back, it leaves sales and udhar.
+    """Cancel a wrong bill: stock goes back, it leaves sales and udhar, and
+    money already received is booked as given back today.
     The bill is kept (marked CANCELLED) so the record stays honest."""
     bill = Bill.query.filter_by(bill_number=bill_number).first()
     if not bill:
@@ -2709,13 +2706,27 @@ def cancel_bill(bill_number):
         return jsonify({'success': False, 'error': 'This bill is already cancelled'}), 400
     try:
         for item in bill.items:
-            product = Product.query.filter(Product.name.ilike(item.item_name.strip())).first()
-            if product is not None:
-                product.stock_quantity = (product.stock_quantity or 0) + float(sold_quantity(item) or 0)
-                product.updated_at = datetime.utcnow()
+            _put_back(item, _taken(item))
+            item.stock_taken = 0
+        back = {'cash': bill.cash_amount or 0, 'upi': bill.online_amount or 0}
+        for ret in BillReturn.query.filter_by(bill_id=bill.id):
+            if ret.refund_mode in back:
+                back[ret.refund_mode] -= ret.amount
+        # A cash bill refunded by UPI (or the other way round): net the two.
+        for a, b in (('cash', 'upi'), ('upi', 'cash')):
+            if back[a] < 0:
+                back[b] += back[a]
+                back[a] = 0
+        for refund_mode, amount in back.items():
+            if amount > 0.004:
+                db.session.add(BillReturn(bill_id=bill.id, amount=round(amount, 2), refund_mode=refund_mode, note='Bill cancelled'))
         bill.payment_status = 'cancelled'
+        bill.credit_amount = bill.credit_paid = 0
+        if bill.customer_id:
+            settle_udhar(bill.customer_id)
         db.session.commit()
-        return jsonify({'success': True, 'bill_number': bill.bill_number})
+        return jsonify({'success': True, 'bill_number': bill.bill_number,
+                        'cash_back': round(max(back['cash'], 0), 2), 'online_back': round(max(back['upi'], 0), 2)})
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Cancel bill failed: {e}")
@@ -2724,8 +2735,8 @@ def cancel_bill(bill_number):
 @app.route('/api/bills/<bill_number>/return', methods=['POST'])
 def return_bill_items(bill_number):
     """Customer brings back part of a bill. Stock goes back, the bill shrinks
-    (GST and discount in proportion) and the refund is recorded: cash/UPI for
-    a paid bill, or simply less udhar for a credit bill."""
+    (GST and discount in proportion). Udhar still due on the bill is reduced
+    first; only what was really paid is given back as cash/UPI."""
     bill = Bill.query.filter_by(bill_number=bill_number).first()
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
@@ -2744,17 +2755,16 @@ def return_bill_items(bill_number):
             plan.append((item, qty))
     except (TypeError, ValueError):
         return jsonify({'success': False, 'error': 'Return quantity is not valid'}), 400
-    if not plan:
+    if not plan or len({it.id for it, _ in plan}) != len(plan):
         return jsonify({'success': False, 'error': 'Choose at least one item to return'}), 400
-    old_total, old_sub = bill.total_amount, bill.subtotal or 0
+    old_total, old_sub, due = bill.total_amount, bill.subtotal or 0, bill_due(bill)
     try:
         for item, qty in plan:
             share = qty / item.quantity
-            product = Product.query.filter(Product.name.ilike(item.item_name.strip())).first()
-            back = (item.weight * share) if item.weight else qty
-            if product is not None:
-                product.stock_quantity = (product.stock_quantity or 0) + back
-                product.updated_at = datetime.utcnow()
+            back = _taken(item) * share
+            _put_back(item, round(back, 3))
+            if item.stock_taken is not None:
+                item.stock_taken = round(item.stock_taken - back, 3)
             lines.append(f"{item.item_name} x {qty:g}")
             item.total_price = round(item.total_price * (1 - share), 2)
             if item.weight:
@@ -2768,22 +2778,35 @@ def return_bill_items(bill_number):
         bill.subtotal = new_sub
         bill.tax_amount = round((bill.tax_amount or 0) * ratio, 2)
         bill.discount_amount = round((bill.discount_amount or 0) * ratio, 2)
-        bill.total_amount = round(new_sub + bill.tax_amount - bill.discount_amount, 2)
+        bill.total_amount = round(new_sub + (0 if bill.tax_inclusive else bill.tax_amount) - bill.discount_amount, 2)
         refund = round(old_total - bill.total_amount, 2)
-        was_paid = bill.payment_status == 'paid'
-        mode = (data.get('refund_mode') if data.get('refund_mode') in ('cash', 'upi') else 'cash') if was_paid else 'udhar'
+        note = '; '.join(lines)[:300]
+        less_udhar = min(refund, due)
+        rest = round(refund - less_udhar, 2)
+        wants = data.get('refund_mode')
+        if wants == 'udhar':  # keep the rest as an advance for this customer
+            extra = min(rest, max((bill.credit_amount or 0) - less_udhar, 0))
+            less_udhar, rest = less_udhar + extra, round(rest - extra, 2)
+        mode = wants if wants in ('cash', 'upi') else 'cash'
+        if less_udhar > 0.004:
+            bill.credit_amount = round((bill.credit_amount or 0) - less_udhar, 2)
+            db.session.add(BillReturn(bill_id=bill.id, amount=round(less_udhar, 2), refund_mode='udhar', note=note))
+        if rest > 0.004:
+            db.session.add(BillReturn(bill_id=bill.id, amount=rest, refund_mode=mode, note=note))
+        else:
+            rest = 0
         if new_sub <= 0:
             bill.payment_status = 'cancelled'
-        db.session.add(BillReturn(bill_id=bill.id, amount=refund, refund_mode=mode, note='; '.join(lines)[:300]))
+        if bill.customer_id:
+            settle_udhar(bill.customer_id)
         db.session.commit()
-        return jsonify({'success': True, 'refund_amount': refund, 'refund_mode': mode,
-                        'new_total': bill.total_amount, 'payment_status': bill.payment_status})
+        return jsonify({'success': True, 'refund_amount': refund, 'refund_mode': mode if rest else 'udhar', 'cash_back': rest,
+                        'udhar_less': round(less_udhar, 2), 'new_total': bill.total_amount, 'payment_status': bill.payment_status})
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Return failed: {e}")
         return jsonify({'success': False, 'error': 'Could not save the return'}), 500
 
-# --- Offers on items that are about to expire --------------------------------
 def _offer_pct(value):
     """Offer % for a product (1-90), or None to remove the offer."""
     try:
@@ -2830,8 +2853,8 @@ def export_gst():
     nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
     start, end = ist_day_start_utc(first), ist_day_start_utc(nxt)
     groups = {}
-    bills = Bill.query.filter(Bill.created_at >= start, Bill.created_at < end,
-                              Bill.payment_status != 'cancelled').all()
+    bills = Bill.query.options(selectinload(Bill.items)).filter(
+        Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
     for b in bills:
         keep = ((b.subtotal - (b.discount_amount or 0)) / b.subtotal) if b.subtotal else 0
         for it in b.items:
@@ -2839,6 +2862,8 @@ def export_gst():
             key = (it.hsn_code or '', rate)
             g = groups.setdefault(key, [0.0, 0.0])
             taxable = it.total_price * keep
+            if b.tax_inclusive:  # the price already contains the GST
+                taxable /= 1 + rate / 100
             g[0] += taxable
             g[1] += taxable * rate / 100
     rows = [[hsn or '(no HSN)', f'{rate:g}%', round(t, 2), round(g / 2, 2), round(g / 2, 2), round(g, 2), round(t + g, 2)]
@@ -2848,31 +2873,117 @@ def export_gst():
     return _csv_response(f"GST_Summary_{first.strftime('%b-%Y')}.csv",
                          ['HSN', 'GST rate', 'Taxable value (Rs)', 'CGST (Rs)', 'SGST (Rs)', 'Total GST (Rs)', 'Total (Rs)'], rows)
 
+# --- Backup and restore ---------------------------------------------------------
+# (name in the file, table, columns pointing at another table of the file).
+# Parents first: a restored row gets a new id and its children follow it.
+BACKUP_TABLES = (
+    ('products', Product, {}), ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
+    ('bills', Bill, {'customer_id': 'customers'}),
+    ('bill_items', BillItem, {'bill_id': 'bills', 'product_id': 'products'}),
+    ('payments', Payment, {'customer_id': 'customers', 'bill_id': 'bills'}),
+    ('udhar_entries', UdharEntry, {'customer_id': 'customers'}),
+    ('bill_returns', BillReturn, {'bill_id': 'bills'}),
+    ('expenses', Expense, {}), ('supplier_entries', SupplierEntry, {'supplier_id': 'suppliers'}),
+    ('day_closings', DayClose, {}))
+SHOP_SECRETS = ('password_hash', 'owner_pin_hash', 'recovery_hash')
+
 @app.route('/export/backup.json')
 def export_backup():
-    """Full copy of the shop's data in one file (keep it on the phone / Drive)."""
+    """Full copy of the shop's data in one file (kept on the phone / Drive).
+    /api/restore reads the same file back."""
     import json
     from flask import Response
     def rows(model, skip=()):
+        cols = [c.name for c in model.__table__.columns if c.name not in skip]
         out = []
-        for r in model.query.all():
-            d = {}
-            for c in model.__table__.columns:
-                if c.name in skip:
-                    continue
-                v = getattr(r, c.name)
-                d[c.name] = v.isoformat() if hasattr(v, 'isoformat') else v
-            out.append(d)
+        for r in model.query.order_by(model.id):
+            row = {}
+            for c in cols:
+                v = getattr(r, c)
+                row[c] = v.isoformat() if hasattr(v, 'isoformat') else v
+            out.append(row)
         return out
     dump = {'app': 'Kirana Konnect', 'version': APP_VERSION, 'exported_at_ist': ist_now().strftime('%d/%m/%Y %I:%M %p'),
-            'shop': [u for u in rows(User, skip=('password_hash', 'owner_pin_hash')) if u.get('id') == current_user.id],
-            'products': rows(Product), 'customers': rows(Customer, skip=('aadhar_number',)), 'bills': rows(Bill),
-            'bill_items': rows(BillItem), 'payments': rows(Payment), 'bill_returns': rows(BillReturn),
-            'expenses': rows(Expense), 'suppliers': rows(Supplier), 'supplier_entries': rows(SupplierEntry),
-            'day_closings': rows(DayClose), 'staff': rows(Staff)}
+            'shop': [u for u in rows(User, skip=SHOP_SECRETS) if u.get('id') == current_user.id]}
+    for name, model, _ in BACKUP_TABLES:
+        dump[name] = rows(model, skip=('aadhar_number',))
     name = f"KiranaKonnect_Backup_{ist_now().strftime('%d-%b-%Y')}.json"
-    return Response(json.dumps(dump, ensure_ascii=False, indent=1), mimetype='application/json',
+    return Response(json.dumps(dump, ensure_ascii=False), mimetype='application/json',
                     headers={'Content-Disposition': f'attachment; filename="{name}"'})
+
+def _from_backup(col, value):
+    """One value of the file in the type its column needs."""
+    if value is None:
+        return None
+    kind = col.type.python_type
+    if kind is datetime:
+        return datetime.fromisoformat(str(value))
+    if kind.__name__ == 'date':
+        return datetime.fromisoformat(str(value)[:10]).date()
+    if kind is bool:
+        return bool(value)
+    if kind in (int, float):
+        v = kind(value)
+        if v != v or abs(v) > 1e12:
+            raise ValueError('number out of range')
+        return v
+    return str(value)[:getattr(col.type, 'length', None)]
+
+@app.route('/api/restore', methods=['POST'])
+def restore_backup():
+    """Put a backup file back. It REPLACES this shop's data (the app saves a
+    fresh copy on the phone first). Everything happens in one transaction: if
+    any part of the file is damaged, nothing at all is changed."""
+    data = request.get_json(silent=True) or {}
+    if _rate_limited('restore', current_user.id, limit=5, window=900):
+        return jsonify({'success': False, 'error': 'Too many attempts. Please wait 15 minutes.'}), 429
+    if not current_user.check_password(data.get('password') or ''):
+        _rate_hit('restore', current_user.id)
+        return jsonify({'success': False, 'error': 'Password is wrong'}), 400
+    dump = data.get('backup')
+    if not isinstance(dump, dict) or dump.get('app') != 'Kirana Konnect' or not isinstance(dump.get('bills'), list) \
+            or not isinstance(dump.get('products'), list):
+        return jsonify({'success': False, 'error': 'This is not a Kirana Konnect backup file'}), 400
+    uid = current_user.id
+    try:
+        _erase_shop_rows(uid)
+        ids, counts = {}, {}
+        for name, model, links in BACKUP_TABLES:
+            cols = [c for c in model.__table__.columns if c.name not in ('id', 'shop_id', 'aadhar_number')]
+            made = []
+            for row in dump.get(name) or []:
+                values, lost = {}, False
+                for c in cols:
+                    if c.name not in row:
+                        continue
+                    v = _from_backup(c, row[c.name])
+                    if v is not None and c.name in links:
+                        v = ids[links[c.name]].get(v)
+                        lost = lost or (v is None and not c.nullable)
+                    if v is not None:
+                        values[c.name] = v
+                if not lost:
+                    made.append((row.get('id'), model(shop_id=uid, **values)))
+            db.session.add_all([m for _, m in made])
+            db.session.flush()
+            ids[name] = {old: m.id for old, m in made}
+            counts[name] = len(made)
+        # Never give out a bill number that is already used in the file.
+        own = _re.compile(rf'^KK{uid}-\d{{4}}-(\d+)$')
+        used = [int(m.group(1)) for m in (own.match(str(b.get('bill_number'))) for b in dump['bills']) if m]
+        current_user.bill_seq = max([current_user.bill_seq or 0] + used)
+        current_user.demo_at = None
+        old_shop = (dump.get('shop') or [{}])[0]
+        for field in ('shop_address', 'gst_number', 'upi_id'):  # only fill what is still empty here
+            if not getattr(current_user, field) and old_shop.get(field):
+                setattr(current_user, field, _from_backup(User.__table__.columns[field], old_shop[field]))
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"Restore refused: {type(e).__name__}")
+        return jsonify({'success': False, 'error': 'The backup file is damaged. Nothing was changed.'}), 400
+    _upgrade_old_bills()  # a file from before Dec 2026
+    return jsonify({'success': True, 'counts': counts})
 
 @app.route('/bills')
 def bills_page():
@@ -2882,11 +2993,13 @@ def bills_page():
 def _csv_response(filename, header, rows):
     import csv, io
     from flask import Response
+    # A name like "=1+1" must stay text in Excel, never become a formula.
+    safe = lambda v: "'" + v if isinstance(v, str) and v[:1] in ('=', '+', '-', '@', '\t') else v
     buf = io.StringIO()
-    buf.write('﻿')  # BOM so Excel shows ₹ and Hindi correctly
+    buf.write('\ufeff')  # BOM so Excel shows ₹ and Hindi correctly
     w = csv.writer(buf)
     w.writerow(header)
-    w.writerows(rows)
+    w.writerows([safe(v) for v in row] for row in rows)
     return Response(buf.getvalue(), mimetype='text/csv; charset=utf-8',
                     headers={'Content-Disposition': f'attachment; filename="{filename}"'})
 
@@ -2894,8 +3007,8 @@ def _csv_response(filename, header, rows):
 def export_csv(kind):
     stamp = ist_now().strftime('%d-%b-%Y')
     if kind == 'products':
-        rows = [[p.name, p.category or '', p.barcode or '', 'kg' if p.is_weight_based else 'piece',
-                 p.cost_price or 0, (p.price_per_kg or p.price) if p.is_weight_based else p.price,
+        rows = [[p.name, p.category or '', p.barcode or '', product_unit(p),
+                 round(p.cost_price or 0, 2), (p.price_per_kg or p.price) if p.is_weight_based else p.price,
                  p.stock_quantity, p.reorder_level, p.expiry_date.strftime('%d/%m/%Y') if p.expiry_date else '']
                 for p in Product.query.order_by(Product.name).all()]
         return _csv_response(f'Stock_{stamp}.csv', ['Product', 'Category', 'Barcode', 'Unit', 'Buy price (Rs)',
@@ -2904,16 +3017,17 @@ def export_csv(kind):
         rows = [[b.bill_number, ist_str(b.created_at, '%d/%m/%Y'), ist_str(b.created_at, '%I:%M %p'),
                  b.customer.name if b.customer else (b.customer_name or 'Walk-in Customer'),
                  b.customer.phone if b.customer else '', b.payment_mode, b.payment_status,
-                 b.subtotal, b.tax_amount or 0, b.discount_amount or 0, b.total_amount, len(b.items)]
-                for b in Bill.query.order_by(Bill.created_at.desc()).all()]
+                 b.subtotal, b.tax_amount or 0, b.discount_amount or 0, b.total_amount, len(b.items),
+                 b.cash_amount or 0, b.online_amount or 0, b.credit_amount or 0, bill_due(b)]
+                for b in Bill.query.options(selectinload(Bill.items), selectinload(Bill.customer))
+                .order_by(Bill.created_at.desc()).all()]
         return _csv_response(f'Bills_{stamp}.csv', ['Bill No', 'Date', 'Time', 'Customer', 'Phone', 'Payment mode',
-                             'Status', 'Subtotal (Rs)', 'GST (Rs)', 'Discount (Rs)', 'Total (Rs)', 'Items'], rows)
+                             'Status', 'Subtotal (Rs)', 'GST (Rs)', 'Discount (Rs)', 'Total (Rs)', 'Items',
+                             'Cash (Rs)', 'Online (Rs)', 'Udhar (Rs)', 'Still due (Rs)'], rows)
     if kind == 'udhar':
-        rows = []
-        for c in Customer.query.order_by(Customer.name).all():
-            bal = c.outstanding_balance
-            if bal > 0:
-                rows.append([c.name, c.phone, c.address or '', round(bal, 2)])
+        balances = udhar_balances()
+        rows = [[c.name, c.phone, c.address or '', balances[c.id]]
+                for c in Customer.query.order_by(Customer.name).all() if balances.get(c.id, 0) > 0]
         rows.sort(key=lambda r: -r[3])
         return _csv_response(f'Udhar_{stamp}.csv', ['Customer', 'Phone', 'Address', 'Udhar due (Rs)'], rows)
     return jsonify({'success': False, 'error': 'Unknown export'}), 404
@@ -2936,7 +3050,7 @@ def staff_api():
                                                        'role': member.role, 'phone': member.phone}}), 201
         except Exception as e:
             db.session.rollback()
-            app.logger.error(f"Staff create error: {e}")
+            app.logger.error(f"Staff create error: {type(e).__name__}")
             return jsonify({'success': False, 'error': 'Could not add staff member'}), 500
     members = Staff.query.filter_by(is_active=True).order_by(Staff.name).all()
     return jsonify({'staff': [{'id': s.id, 'name': s.name, 'role': s.role, 'phone': s.phone}
@@ -2945,7 +3059,7 @@ def staff_api():
 @app.route('/api/staff/<int:staff_id>', methods=['DELETE'])
 def staff_delete(staff_id):
     """Deactivate a staff member (kept in history, hidden from lists)."""
-    member = Staff.query.get(staff_id)
+    member = db.session.get(Staff, staff_id)
     if not member:
         return jsonify({'success': False, 'error': 'Staff member not found'}), 404
     member.is_active = False
@@ -2954,24 +3068,28 @@ def staff_delete(staff_id):
 
 @app.route('/api/customers/with-balance')
 def customers_with_balance():
-    """Customers who currently owe money (for the pending credits screen)."""
+    """Udhar list: who owes money, most first (?all=1 also lists customers who
+    are clear or have paid in advance)."""
+    everyone = request.args.get('all') == '1'
+    balances = udhar_balances()
+    last_udhar = dict(db.session.query(Bill.customer_id, db.func.max(Bill.created_at)).filter(
+        Bill.credit_amount > 0, Bill.payment_status != 'cancelled').group_by(Bill.customer_id).all())
+    oldest_due = dict(db.session.query(Bill.customer_id, db.func.min(Bill.created_at)).filter(
+        Bill.payment_status.in_(('pending', 'partial'))).group_by(Bill.customer_id).all())
+    last_paid = dict(db.session.query(Payment.customer_id, db.func.max(Payment.created_at)).filter(
+        _live_udhar_payment()).group_by(Payment.customer_id).all())
     result = []
     for c in Customer.query.all():
-        balance = c.outstanding_balance
-        if balance > 0:
-            last_credit = Bill.query.filter_by(customer_id=c.id, payment_status='pending') \
-                .order_by(Bill.created_at.desc()).first()
-            result.append({
-                'id': c.id,
-                'name': c.name,
-                'phone': c.phone,
-                'address': c.address,
-                'created_at': c.created_at.strftime('%Y-%m-%d') if c.created_at else None,
-                'outstanding_balance': balance,
-                'last_credit_at': utc_iso(last_credit.created_at) if last_credit else None
-            })
-    result.sort(key=lambda x: x['outstanding_balance'], reverse=True)
-    return jsonify({'customers': result})
+        balance = balances.get(c.id, 0.0)
+        if everyone or balance > 0.004:
+            result.append(dict(_customer_dict(c, balance), last_credit_at=utc_iso(last_udhar.get(c.id)),
+                               due_since=utc_iso(oldest_due.get(c.id)) if balance > 0 else None,
+                               last_payment_at=utc_iso(last_paid.get(c.id))))
+    result.sort(key=lambda x: (-x['balance'], x['name'].lower()))
+    return jsonify({'customers': result, 'total_due': round(sum(x['outstanding_balance'] for x in result), 2)})
+
+MODE_NAMES = {'credit': 'Udhar', 'online': 'UPI / online', 'upi': 'UPI', 'split': 'Part payment'}
+STATUS_NAMES = {'pending': 'UDHAR', 'partial': 'PART PAID'}
 
 @app.route('/api/bills/<bill_number>/pdf')
 def bill_pdf(bill_number):
@@ -2988,7 +3106,7 @@ def bill_pdf(bill_number):
     # Bundled Unicode font so the rupee sign renders on any host.
     register_pdf_fonts()
 
-    GREEN = colors.HexColor('#4CAF50')
+    GREEN = colors.HexColor('#2E7D32')
     DARK = colors.HexColor('#333333')
     LIGHT_ROW = colors.HexColor('#F3F9F3')
     GREY = colors.HexColor('#777777')
@@ -3028,14 +3146,14 @@ def bill_pdf(bill_number):
     label = ParagraphStyle('Lbl', parent=styles['Normal'], fontSize=8, textColor=GREY, fontName='DejaVu')
     value = ParagraphStyle('Val', parent=styles['Normal'], fontSize=11, textColor=DARK, fontName='DejaVu')
     customer_name = bill.customer.name if bill.customer else (bill.customer_name or 'Walk-in Customer')
-    customer_phone = f"+91 {bill.customer.phone}" if bill.customer else ''
+    customer_phone = f"+91 {bill.customer.phone}" if bill.customer and bill.customer.phone else ''
     meta = Table([
         [Paragraph('BILLED TO', label), Paragraph('DATE', label), Paragraph('PAYMENT', label)],
         [Paragraph(f"<b>{pdf_text(customer_name)}</b><br/>{pdf_text(customer_phone)}", value),
          Paragraph(ist_str(bill.created_at, '%d/%m/%Y, %I:%M %p'), value),
-         Paragraph(f"{bill.payment_mode.title()} &bull; "
-                   f"<font color='{'#4CAF50' if bill.payment_status == 'paid' else '#F44336'}'>"
-                   f"<b>{bill.payment_status.upper()}</b></font>", value)],
+         Paragraph(f"{MODE_NAMES.get(bill.payment_mode, bill.payment_mode.title())} &bull; "
+                   f"<font color='{'#2E7D32' if bill.payment_status == 'paid' else '#C62828'}'>"
+                   f"<b>{STATUS_NAMES.get(bill.payment_status, bill.payment_status.upper())}</b></font>", value)],
     ], colWidths=[3.0 * inch, 2.05 * inch, 2.05 * inch])
     meta.setStyle(TableStyle([
         ('BOTTOMPADDING', (0, 0), (-1, 0), 2),
@@ -3085,15 +3203,26 @@ def bill_pdf(bill_number):
     if bill.discount_amount:
         totals_rows.append([Paragraph('Discount', tot_lbl), Paragraph(f"- {inr(bill.discount_amount)}", tot_val)])
     if bill.tax_amount:
-        totals_rows.append([Paragraph('GST', tot_lbl), Paragraph(inr(bill.tax_amount), tot_val)])
+        inside = ' (included)' if bill.tax_inclusive else ''
+        for part in ('CGST', 'SGST'):
+            totals_rows.append([Paragraph(part + inside, tot_lbl), Paragraph(inr(bill.tax_amount / 2), tot_val)])
     totals_rows.append([Paragraph('TOTAL', grand_l), Paragraph(inr(bill.total_amount), grand_l)])
-    totals = Table(totals_rows, colWidths=[1.4 * inch, 2.0 * inch], hAlign='RIGHT')
+    grand_row = len(totals_rows) - 1
+    due = bill_due(bill)
+    if bill.payment_status != 'cancelled' and (due or bill.payment_mode == 'split'):
+        for name, amount in (('Paid in cash', bill.cash_amount), ('Paid by UPI / online', bill.online_amount),
+                             ('Udhar paid back', bill.credit_paid)):
+            if amount:
+                totals_rows.append([Paragraph(name, tot_lbl), Paragraph(inr(amount), tot_val)])
+        if due:
+            totals_rows.append([Paragraph('<b>Still to pay</b>', tot_lbl), Paragraph(f'<b>{inr(due)}</b>', tot_val)])
+    totals = Table(totals_rows, colWidths=[1.8 * inch, 1.7 * inch], hAlign='RIGHT')
     totals.setStyle(TableStyle([
-        ('BACKGROUND', (0, len(totals_rows) - 1), (-1, len(totals_rows) - 1), GREEN),
+        ('BACKGROUND', (0, grand_row), (-1, grand_row), GREEN),
         ('TOPPADDING', (0, 0), (-1, -1), 5),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ('TOPPADDING', (0, len(totals_rows) - 1), (-1, len(totals_rows) - 1), 9),
-        ('BOTTOMPADDING', (0, len(totals_rows) - 1), (-1, len(totals_rows) - 1), 9),
+        ('TOPPADDING', (0, grand_row), (-1, grand_row), 9),
+        ('BOTTOMPADDING', (0, grand_row), (-1, grand_row), 9),
         ('RIGHTPADDING', (0, 0), (-1, -1), 10),
     ]))
     story.append(totals)
@@ -3104,8 +3233,7 @@ def bill_pdf(bill_number):
     if bill.generated_by:
         story.append(Paragraph(f"Billed by: {pdf_text(bill.generated_by)}", foot))
     story.append(Spacer(1, 4))
-    story.append(Paragraph("Thank you for shopping with us! &nbsp;&bull;&nbsp; "
-                           "Goods once sold are not returnable.", foot))
+    story.append(Paragraph("Thank you for shopping with us!", foot))
 
     doc.build(story)
     buffer.seek(0)
@@ -3114,311 +3242,116 @@ def bill_pdf(bill_number):
 
 @app.route('/api/payments', methods=['POST'])
 def create_payment():
-    """Record a payment for a customer"""
+    """Udhar money received from a customer. More than the udhar is saved as an
+    advance only after the shopkeeper says so (allow_advance)."""
+    data = request.get_json(silent=True) or {}
+    amount = _amount(data.get('amount'), 1e9)
+    if not data.get('customer_id') or data.get('amount') in (None, '', 0):
+        return jsonify({'error': 'Customer ID and amount are required'}), 400
+    if amount is None:
+        return jsonify({'error': 'Amount must be more than ₹0'}), 400
+    mode = data.get('payment_mode')
+    if mode not in ('cash', 'online', 'upi', 'card'):
+        mode = 'cash'
     try:
-        data = request.get_json()
-        
-        customer_id = data.get('customer_id')
-        amount = data.get('amount')
-        payment_mode = data.get('payment_mode', 'cash')
-        reference_number = data.get('reference_number', '')
-        notes = data.get('notes', '')
-        
-        if not customer_id or not amount:
-            return jsonify({'error': 'Customer ID and amount are required'}), 400
-        try:
-            amount = round(float(amount), 2)
-        except (TypeError, ValueError):
-            return jsonify({'error': 'Amount must be a number'}), 400
-        if not (0 < amount <= 1e9):
-            return jsonify({'error': 'Amount must be more than ₹0'}), 400
-        if payment_mode not in ('cash', 'online', 'upi', 'card'):
-            payment_mode = 'cash'
-        if not db.session.get(Customer, int(customer_id)):
+        customer = db.session.get(Customer, int(data['customer_id']))
+        if not customer:
             return jsonify({'error': 'Customer not found'}), 404
-        
-        # Create new payment record
-        payment = Payment(
-            customer_id=customer_id,
-            amount=amount,
-            payment_mode=payment_mode,
-            reference_number=reference_number,
-            notes=notes,
-            created_at=datetime.utcnow()
-        )
-        
-        db.session.add(payment)
-        db.session.commit()
-        
-        # Send credit payment SMS if enabled
-        customer = Customer.query.get(customer_id)
-        if customer and customer.phone:
-            remaining_balance = customer.outstanding_balance - amount
-            send_credit_payment_sms(customer.phone, customer.name, amount, remaining_balance)
-        
-        return jsonify({'message': 'Payment recorded successfully', 'payment_id': payment.id}), 201
-        
+        key = str(data.get('client_key') or '')[:40] or None
+        payment = Payment.query.filter_by(client_key=key).first() if key else None
+        if payment is None:
+            balance = customer.balance
+            if amount > balance + 0.01 and not data.get('allow_advance'):
+                return jsonify({'error': 'This is more than the udhar', 'needs_confirm': True, 'balance': balance,
+                                'advance': round(amount - max(balance, 0), 2)}), 409
+            payment = Payment(customer_id=customer.id, amount=amount, payment_mode=mode, client_key=key, is_sale=False,
+                              reference_number=str(data.get('reference_number') or '')[:50],
+                              notes=str(data.get('notes') or '')[:300], created_at=datetime.utcnow())
+            db.session.add(payment)
+            settle_udhar(customer.id)
+            db.session.commit()
+        return jsonify({'message': 'Payment recorded successfully', 'payment_id': payment.id, 'balance': customer.balance}), 201
     except Exception as e:
         db.session.rollback()
-        logging.error(f"Error creating payment: {str(e)}")
+        app.logger.error(f"Error creating payment: {type(e).__name__}: {e}")
         return jsonify({'error': 'Failed to record payment'}), 500
+
+@app.route('/api/payments/<int:payment_id>/undo', methods=['POST'])
+def undo_payment(payment_id):
+    """Take back a wrong 'money received' entry. The row stays in the history,
+    crossed out, but no longer counts."""
+    payment = db.session.get(Payment, payment_id)
+    if not payment or payment.is_sale:
+        return jsonify({'success': False, 'error': 'Payment not found'}), 404
+    if not payment.voided_at:
+        payment.voided_at = datetime.utcnow()
+        settle_udhar(payment.customer_id)
+        db.session.commit()
+    return jsonify({'success': True, 'balance': udhar_balances([payment.customer_id]).get(payment.customer_id, 0.0)})
 
 @app.route('/api/notifications')
 def get_notifications():
-    """Get all notifications from database"""
+    """Unread alerts, most urgent first."""
     try:
-        # Initialize database tables if needed
-        ensure_db_initialized()
-        
-        # Run notification checks to ensure latest data
-        try:
-            # check_subscription_expiry() and check_backup_status() used to
-            # create fake alarms ("subscription expires in 3 days", "enable
-            # cloud backup") - there is no subscription or backup system, so
-            # they only scared shop owners. Re-enable once those exist.
-            check_low_stock()
-            check_expiring_products()
-        except Exception as check_error:
-            app.logger.warning(f"Error running notification checks: {check_error}")
-        
-        # Fetch all unread notifications, ordered by priority and creation time
-        notifications = Notification.query.filter_by(is_read=False).order_by(
-            Notification.created_at.desc()
-        ).all()
-        
-        notification_data = []
-        for notif in notifications:
-            try:
-                notification_data.append({
-                    'id': notif.id,
-                    'title': notif.title,
-                    'message': notif.message,
-                    'type': notif.type,
-                    'priority': notif.priority,
-                    'created_at': utc_iso(notif.created_at),
-                    'time_ago': get_time_ago(notif.created_at)
-                })
-            except Exception as item_error:
-                app.logger.warning(f"Error processing notification {notif.id}: {item_error}")
-                continue
-        
-        return jsonify({
-            'notifications': notification_data,
-            'count': len(notification_data),
-            'unread_count': len(notification_data)
-        })
-        
-    except Exception as e:
-        app.logger.error(f"Error fetching notifications: {e}")
-        # Return empty response instead of error to prevent frontend issues
-        return jsonify({
-            'notifications': [],
-            'count': 0
-        })
+        check_low_stock()
+        check_expiring_products()
+    except Exception as check_error:
+        db.session.rollback()
+        app.logger.warning(f"Alert checks failed: {type(check_error).__name__}: {check_error}")
+    rows = Notification.query.filter_by(is_read=False).all()
+    products = {p.id: p for p in Product.query.filter(Product.id.in_([n.product_id for n in rows if n.product_id]))}
+    rank = {'urgent': 0, 'high': 1}
+    rows.sort(key=lambda n: (rank.get(n.priority, 2), -(n.created_at or datetime.min).timestamp() if n.created_at else 0))
+    out = []
+    for n in rows:
+        p = products.get(n.product_id)
+        out.append({
+            'id': n.id, 'title': n.title, 'message': _qty_text(p) if p else n.message, 'type': n.type,
+            'priority': n.priority, 'created_at': utc_iso(n.created_at), 'time_ago': get_time_ago(n.created_at),
+            'product': {'id': p.id, 'name': p.name, 'stock': p.stock_quantity or 0, 'unit': product_unit(p)} if p else None})
+    return jsonify({'notifications': out, 'count': len(out), 'unread_count': len(out)})
 
 @app.route('/api/notifications/<int:notification_id>/mark-read', methods=['POST'])
 def mark_notification_read(notification_id):
     """Mark a notification as read"""
-    try:
-        notification = Notification.query.get_or_404(notification_id)
-        notification.is_read = True
-        db.session.commit()
-        
-        return jsonify({'success': True, 'message': 'Notification marked as read'})
-        
-    except Exception as e:
-        app.logger.error(f"Error marking notification as read: {e}")
-        return jsonify({'error': 'Failed to update notification'}), 500
+    notification = db.session.get(Notification, notification_id)
+    if not notification:
+        return jsonify({'success': False, 'error': 'Alert not found'}), 404
+    notification.is_read = True
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'Notification marked as read'})
 
 @app.route('/api/notifications/mark-all-read', methods=['POST'])
 def mark_all_notifications_read():
     """Mark all notifications as read"""
-    try:
-        # Mark all unread notifications as read
-        unread_notifications = Notification.query.filter_by(is_read=False).all()
-        
-        for notification in unread_notifications:
-            notification.is_read = True
-        
-        db.session.commit()
-        
-        return jsonify({
-            'success': True, 
-            'message': f'Marked {len(unread_notifications)} notifications as read',
-            'count': len(unread_notifications)
-        })
-    except Exception as e:
-        app.logger.error(f"Error marking all notifications as read: {e}")
-        return jsonify({'error': str(e)}), 500
+    n = Notification.query.filter_by(is_read=False).update({'is_read': True}, synchronize_session=False)
+    db.session.commit()
+    return jsonify({'success': True, 'message': f'Marked {n} notifications as read', 'count': n})
+
+# Alert switches the owner can change in Profile. (The SMS columns of older
+# versions stay in the table, but no SMS was ever sent, so they are not shown.)
+ALERT_SWITCHES = ('low_stock_alerts', 'expiry_alerts')
 
 @app.route('/api/notification-settings', methods=['GET'])
 def get_notification_settings_api():
     """Get current notification settings"""
-    try:
-        settings = get_notification_settings()
-        return jsonify({
-            'low_stock_alerts': settings.low_stock_alerts,
-            'expiry_alerts': settings.expiry_alerts,
-            'daily_summary': settings.daily_summary,
-            'credit_purchase_sms': settings.credit_purchase_sms,
-            'bill_payment_sms': settings.bill_payment_sms,
-            'credit_payment_sms': settings.credit_payment_sms,
-            'credit_balance_sms': settings.credit_balance_sms,
-            'payment_reminder_sms': settings.payment_reminder_sms,
-            'system_alerts': settings.system_alerts,
-            'backup_alerts': settings.backup_alerts,
-            'subscription_alerts': settings.subscription_alerts
-        })
-    except Exception as e:
-        app.logger.error(f"Error fetching notification settings: {e}")
-        return jsonify({'error': 'Failed to fetch settings'}), 500
+    settings = get_notification_settings()
+    return jsonify({k: bool(getattr(settings, k)) for k in ALERT_SWITCHES})
 
 @app.route('/api/notification-settings', methods=['POST'])
 def update_notification_settings_api():
     """Update notification settings"""
-    try:
-        data = request.get_json()
-        settings = get_notification_settings()
-        
-        # Update settings based on provided data
-        if 'low_stock_alerts' in data:
-            settings.low_stock_alerts = data['low_stock_alerts']
-        if 'expiry_alerts' in data:
-            settings.expiry_alerts = data['expiry_alerts']
-        if 'daily_summary' in data:
-            settings.daily_summary = data['daily_summary']
-        if 'credit_purchase_sms' in data:
-            settings.credit_purchase_sms = data['credit_purchase_sms']
-        if 'bill_payment_sms' in data:
-            settings.bill_payment_sms = data['bill_payment_sms']
-        if 'credit_payment_sms' in data:
-            settings.credit_payment_sms = data['credit_payment_sms']
-        if 'credit_balance_sms' in data:
-            settings.credit_balance_sms = data['credit_balance_sms']
-        if 'payment_reminder_sms' in data:
-            settings.payment_reminder_sms = data['payment_reminder_sms']
-        if 'system_alerts' in data:
-            settings.system_alerts = data['system_alerts']
-        if 'backup_alerts' in data:
-            settings.backup_alerts = data['backup_alerts']
-        if 'subscription_alerts' in data:
-            settings.subscription_alerts = data['subscription_alerts']
-            
-        settings.updated_at = datetime.utcnow()
-        db.session.commit()
-        
-        return jsonify({'message': 'Settings updated successfully'})
-        
-    except Exception as e:
-        app.logger.error(f"Error updating notification settings: {e}")
-        db.session.rollback()
-        return jsonify({'error': 'Failed to update settings'}), 500
-
-@app.route('/api/test-notifications', methods=['POST'])
-def test_notification_settings():
-    """Test endpoint to demonstrate how profile settings control notifications"""
-    try:
-        results = []
-        
-        # Test different notification types
-        test_cases = [
-            ("Low Stock Alert Test", "Testing inventory notifications", "inventory", "medium"),
-            ("Expiry Alert Test", "Testing expiry notifications", "expiry", "high"),
-            ("Backup Alert Test", "Testing backup notifications", "backup", "urgent"),
-            ("System Alert Test", "Testing system notifications", "system", "medium")
-        ]
-        
-        for title, message, notif_type, priority in test_cases:
-            result = create_notification(title, message, notif_type, priority)
-            results.append({
-                'type': notif_type,
-                'created': result is not None,
-                'message': f'{notif_type.title()} notification ' + ('created' if result else 'blocked by settings')
-            })
-        
-        # Test SMS settings
-        sms_results = []
-        sms_types = ['credit_purchase', 'bill_payment', 'credit_payment', 'payment_reminder']
-        
-        for sms_type in sms_types:
-            would_send = should_send_sms(sms_type)
-            sms_results.append({
-                'type': sms_type,
-                'would_send': would_send,
-                'message': f'{sms_type.replace("_", " ").title()} SMS ' + ('would be sent' if would_send else 'blocked by settings')
-            })
-        
-        return jsonify({
-            'notification_results': results,
-            'sms_results': sms_results,
-            'message': 'Test completed - settings properly control notifications'
-        })
-        
-    except Exception as e:
-        app.logger.error(f"Error testing notifications: {e}")
-        return jsonify({'error': str(e)}), 500
-
-# SMS notification functions
-def should_send_sms(sms_type):
-    """Check if SMS should be sent based on user settings"""
-    try:
-        settings = get_notification_settings()
-        
-        if sms_type == 'credit_purchase' and not settings.credit_purchase_sms:
-            return False
-        elif sms_type == 'bill_payment' and not settings.bill_payment_sms:
-            return False
-        elif sms_type == 'credit_payment' and not settings.credit_payment_sms:
-            return False
-        elif sms_type == 'credit_balance' and not settings.credit_balance_sms:
-            return False
-        elif sms_type == 'payment_reminder' and not settings.payment_reminder_sms:
-            return False
-        
-        return True
-    except Exception as e:
-        app.logger.error(f"Error checking SMS settings: {e}")
-        return False
-
-def send_credit_purchase_sms(customer_phone, customer_name, amount, balance):
-    """Send SMS for credit purchase if enabled"""
-    if not should_send_sms('credit_purchase'):
-        app.logger.info("Credit purchase SMS skipped due to user settings")
-        return False
-    
-    # In production, this would use Twilio or SMS service
-    app.logger.info(f"SMS: Credit purchase of ₹{amount} for {customer_name}. Balance: ₹{balance}")
-    return True
-
-def send_bill_payment_sms(customer_phone, customer_name, amount, bill_number):
-    """Send SMS for bill payment if enabled"""
-    if not should_send_sms('bill_payment'):
-        app.logger.info("Bill payment SMS skipped due to user settings")
-        return False
-    
-    # In production, this would use Twilio or SMS service
-    app.logger.info(f"SMS: Payment of ₹{amount} received for bill {bill_number}. Thank you {customer_name}!")
-    return True
-
-def send_credit_payment_sms(customer_phone, customer_name, amount, remaining_balance):
-    """Send SMS for credit payment if enabled"""
-    if not should_send_sms('credit_payment'):
-        app.logger.info("Credit payment SMS skipped due to user settings")
-        return False
-    
-    # In production, this would use Twilio or SMS service
-    app.logger.info(f"SMS: Credit payment of ₹{amount} received from {customer_name}. Remaining balance: ₹{remaining_balance}")
-    return True
-
-def send_payment_reminder_sms(customer_phone, customer_name, amount):
-    """Send SMS payment reminder if enabled"""
-    if not should_send_sms('payment_reminder'):
-        app.logger.info("Payment reminder SMS skipped due to user settings")
-        return False
-    
-    # In production, this would use Twilio or SMS service
-    app.logger.info(f"SMS: Payment reminder to {customer_name} for ₹{amount}")
-    return True
+    data = request.get_json(silent=True) or {}
+    settings = get_notification_settings()
+    for k in ALERT_SWITCHES:
+        if k in data:
+            setattr(settings, k, bool(data[k]))
+    settings.updated_at = datetime.utcnow()
+    for kind, on in (('inventory', settings.low_stock_alerts), ('expiry', settings.expiry_alerts)):
+        if not on:
+            Notification.query.filter_by(type=kind).delete()
+    db.session.commit()
+    return jsonify({'message': 'Settings updated successfully'})
 
 def get_time_ago(datetime_obj):
     """Calculate human-readable time difference"""
@@ -3436,613 +3369,153 @@ def get_time_ago(datetime_obj):
     else:
         return "Just now"
 
+def _report_period(period):
+    """(first IST day, last IST day) of a report choice."""
+    today = ist_today()
+    return {'daily': (today, today), 'yesterday': (today - timedelta(days=1),) * 2,
+            'monthly': (today - timedelta(days=29), today),
+            'month': (today.replace(day=1), today)}.get(period, (today - timedelta(days=6), today))
+
 @app.route('/api/sales-data')
 def api_sales_data():
-    """Get sales data with period filtering (daily/weekly/monthly)"""
-    try:
-        period = request.args.get('period', 'weekly')  # daily, weekly, monthly
-        from datetime import datetime, timedelta
-        
-        # Calculate date range based on period, in India time
-        today = ist_now()
-        if period == 'daily':
-            from_datetime = today.replace(hour=0, minute=0, second=0, microsecond=0)
-            to_datetime = today.replace(hour=23, minute=59, second=59, microsecond=999999)
-        elif period == 'weekly':
-            from_datetime = today - timedelta(days=6)
-            from_datetime = from_datetime.replace(hour=0, minute=0, second=0, microsecond=0)
-            to_datetime = today.replace(hour=23, minute=59, second=59, microsecond=999999)
-        elif period == 'monthly':
-            from_datetime = today - timedelta(days=29)
-            from_datetime = from_datetime.replace(hour=0, minute=0, second=0, microsecond=0)
-            to_datetime = today.replace(hour=23, minute=59, second=59, microsecond=999999)
+    """Sales report: daily | yesterday | weekly (7 days) | monthly (30 days) |
+    month (this calendar month), in India time. Every sale counts, udhar too;
+    money really received is reported separately."""
+    period = request.args.get('period', 'weekly')
+    first, last = _report_period(period)
+    start, end = ist_day_start_utc(first), ist_day_start_utc(last) + timedelta(days=1)
+    bills = db.session.query(Bill.id, Bill.created_at, Bill.total_amount, Bill.cash_amount, Bill.online_amount,
+                             Bill.credit_amount, Bill.discount_amount).filter(
+        Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
+    refunded = dict(db.session.query(BillReturn.bill_id, db.func.sum(BillReturn.amount)).filter(
+        BillReturn.bill_id == Bill.id, BillReturn.refund_mode != 'udhar', Bill.created_at >= start,
+        Bill.created_at < end).group_by(BillReturn.bill_id).all())
+    one_day = first == last
+    spot = (lambda at: to_ist(at).hour // 3) if one_day else (lambda at: (to_ist(at).date() - first).days)
+    labels = [f'{(h * 3) % 12 or 12} {"AM" if h < 4 else "PM"}' for h in range(8)] if one_day else \
+             [(first + timedelta(days=i)).strftime('%d/%m') for i in range((last - first).days + 1)]
+    sales, profits = [0.0] * len(labels), [0.0] * len(labels)
+    modes = {k: {'amount': 0.0, 'count': 0} for k in ('cash', 'online', 'credit')}
+    revenue = 0.0
+    for b in bills:
+        revenue += b.total_amount
+        sales[spot(b.created_at)] += b.total_amount
+        for key, got in (('cash', b.cash_amount), ('online', b.online_amount), ('credit', b.credit_amount)):
+            if got:
+                modes[key]['amount'] += got
+                modes[key]['count'] += 1
+    given_back = sum(float(v or 0) for v in refunded.values())
+    categories = {p.id: (p.category or 'general') for p in db.session.query(Product.id, Product.category)}
+    cats, items = {}, {}
+    profit = cost = unknown = 0.0
+    for row in sale_lines(start, end):
+        sale, gain = line_money(row)
+        qty = row.weight or row.quantity or 0
+        name = categories.get(row.product_id, 'general')
+        cats[name] = cats.get(name, 0) + sale
+        it = items.setdefault(row.item_name, {'name': row.item_name, 'amount': 0.0, 'quantity': 0.0, 'profit': 0.0,
+                                              'unit': row.unit or 'pcs', 'product_id': row.product_id, 'cost_known': True})
+        it['amount'] += sale
+        it['quantity'] += qty
+        if gain is None:
+            unknown += sale
+            it['cost_known'] = False
         else:
-            # Default to weekly
-            from_datetime = today - timedelta(days=6)
-            from_datetime = from_datetime.replace(hour=0, minute=0, second=0, microsecond=0)
-            to_datetime = today.replace(hour=23, minute=59, second=59, microsecond=999999)
-        
-        # Build query for the period (DB stores UTC)
-        # All sales made in the period, including udhar (credit) sales -
-        # those used to be left out entirely (audit D5). Money actually
-        # received is reported separately as cashReceived.
-        query = Bill.query.filter(
-            Bill.payment_status != 'cancelled',
-            Bill.created_at >= from_datetime - IST_OFFSET,
-            Bill.created_at <= to_datetime - IST_OFFSET
-        )
-        
-        bills = query.all()
-        
-        # Calculate statistics
-        total_revenue = sum(bill.total_amount for bill in bills)
-        total_bills = len(bills)
-        total_profit = 0
-        
-        # Payment mode distribution
-        payment_modes = {
-            'cash': {'amount': 0, 'count': 0},
-            'online': {'amount': 0, 'count': 0},
-            'credit': {'amount': 0, 'count': 0}
-        }
-        
-        for bill in bills:
-            mode = bill.payment_mode.lower()
-            if mode in ['cash']:
-                payment_modes['cash']['amount'] += bill.total_amount
-                payment_modes['cash']['count'] += 1
-            elif mode in ['online', 'upi', 'card']:
-                payment_modes['online']['amount'] += bill.total_amount
-                payment_modes['online']['count'] += 1
-            elif mode in ['credit']:
-                payment_modes['credit']['amount'] += bill.total_amount
-                payment_modes['credit']['count'] += 1
-        
-        # Category performance and top selling items with investment tracking
-        category_performance = {}
-        top_selling_items = {}
-        total_investment = 0
-        daily_data = []
-        
-        # Pre-fetch all products to avoid repeated queries
-        all_products = {p.name.lower(): p for p in Product.query.all()}
-        
-        for bill in bills:
-            bill_items = BillItem.query.filter_by(bill_id=bill.id).all()
-            bill_investment = 0
-            bill_profit = 0
-            
-            for item in bill_items:
-                # Quick lookup for exact match
-                product = all_products.get(item.item_name.lower())
-                
-                # If no exact match, try partial matching
-                if not product:
-                    for product_name, p in all_products.items():
-                        if item.item_name.lower() in product_name or product_name in item.item_name.lower():
-                            product = p
-                            break
-                
-                if product:
-                    # Calculate investment and profit for this item
-                    item_investment = (product.cost_price or 0) * sold_quantity(item)
-                    item_profit = item.total_price - item_investment
-                    
-                    bill_investment += item_investment
-                    bill_profit += item_profit
-                    
-                    # Category performance
-                    category = product.category or 'Others'
-                    if category not in category_performance:
-                        category_performance[category] = {'amount': 0, 'items': 0, 'investment': 0, 'profit': 0}
-                    category_performance[category]['amount'] += item.total_price
-                    category_performance[category]['items'] += 1
-                    category_performance[category]['investment'] += item_investment
-                    category_performance[category]['profit'] += item_profit
-                    
-                    # Top selling items
-                    item_name = item.item_name
-                    if item_name not in top_selling_items:
-                        top_selling_items[item_name] = {
-                            'amount': 0, 
-                            'quantity': 0, 
-                            'investment': 0, 
-                            'profit': 0,
-                            'product_id': product.id
-                        }
-                    top_selling_items[item_name]['amount'] += item.total_price
-                    top_selling_items[item_name]['quantity'] += sold_quantity(item)
-                    top_selling_items[item_name]['investment'] += item_investment
-                    top_selling_items[item_name]['profit'] += item_profit
-            
-            # Add daily data for chart
-            local_dt = to_ist(bill.created_at)
-            daily_data.append({
-                'date': local_dt.strftime('%Y-%m-%d'),
-                'hour_bucket': local_dt.strftime('%Y-%m-%d ') + f"{local_dt.hour // 4 * 4:02d}:00",
-                'investment': bill_investment,
-                'profit': bill_profit,
-                'revenue': bill.total_amount
-            })
-            
-            total_investment += bill_investment
-            total_profit += bill_profit
-        
-        # Generate chart data based on period
-        from collections import defaultdict
-        
-        # Generate chart dates based on period
-        chart_dates = []
-        if period == 'daily':
-            # Show hourly data for current day
-            base_date = today.replace(hour=0, minute=0, second=0, microsecond=0)
-            for hour in range(0, 24, 4):  # Every 4 hours
-                chart_dates.append((base_date + timedelta(hours=hour)).strftime('%Y-%m-%d %H:00'))
-        elif period == 'weekly':
-            # Show daily data for past 7 days
-            for i in range(6, -1, -1):
-                date = (today - timedelta(days=i)).strftime('%Y-%m-%d')
-                chart_dates.append(date)
-        elif period == 'monthly':
-            # Show weekly data for past 30 days
-            for i in range(4, -1, -1):  # Past 5 weeks
-                date = (today - timedelta(weeks=i)).strftime('%Y-%m-%d')
-                chart_dates.append(date)
-        else:
-            # Default to weekly
-            for i in range(6, -1, -1):
-                date = (today - timedelta(days=i)).strftime('%Y-%m-%d')
-                chart_dates.append(date)
-        
-        # Initialize chart data
-        chart_data = {}
-        for date in chart_dates:
-            chart_data[date] = {'investment': 0, 'profit': 0, 'revenue': 0}
-        
-        # Fill with real data
-        for data in daily_data:
-            date_key = data['hour_bucket'] if period == 'daily' else data['date']
-            if period == 'monthly':
-                # Bucket into the latest weekly chart date on/before the sale
-                earlier = [d for d in chart_dates if d <= data['date']]
-                date_key = earlier[-1] if earlier else chart_dates[0]
-            if date_key in chart_data:
-                chart_data[date_key]['investment'] += data['investment']
-                chart_data[date_key]['profit'] += data['profit']
-                chart_data[date_key]['revenue'] += data['revenue']
-        
-        # Convert to arrays for chart
-        investment_data = []
-        profit_data = []
-        cumulative_investment = 0
-        cumulative_profit = 0
-        
-        for date in chart_dates:
-            cumulative_investment += chart_data[date]['investment']
-            cumulative_profit += chart_data[date]['profit']
-            investment_data.append(cumulative_investment)
-            profit_data.append(cumulative_profit)
-        
-        # Sort categories by amount
-        sorted_categories = sorted(category_performance.items(), key=lambda x: x[1]['amount'], reverse=True)
-        categories = [{'name': cat[0], 'amount': cat[1]['amount'], 'percentage': round((cat[1]['amount'] / total_revenue) * 100) if total_revenue > 0 else 0} for cat in sorted_categories[:5]]
-        
-        # Sort top selling items
-        sorted_items = sorted(top_selling_items.items(), key=lambda x: x[1]['amount'], reverse=True)
-        top_items = [{'name': item[0], 'amount': item[1]['amount'], 'quantity': item[1]['quantity'], 'investment': item[1]['investment'], 'profit': item[1]['profit'], 'product_id': item[1]['product_id']} for item in sorted_items[:5]]
-        
-        # Recent sales (last 10)
-        recent_bills = Bill.query.order_by(Bill.created_at.desc()).limit(10).all()
-        recent_sales = []
-        
-        for bill in recent_bills:
-            customer_name = bill.customer_name if bill.customer_name else "Walk-in Customer"
-            if bill.customer_id:
-                customer = Customer.query.get(bill.customer_id)
-                if customer:
-                    customer_name = customer.name
-            
-            recent_sales.append({
-                'bill_number': bill.bill_number,
-                'customer_name': customer_name,
-                'amount': bill.total_amount,
-                'payment_mode': bill.payment_mode,
-                'payment_status': bill.payment_status,
-                'created_at': ist_str(bill.created_at, '%Y-%m-%d %H:%M:%S')
-            })
-        
-        # Calculate dynamic total combined investment 
-        # This includes: 1) Initial inventory, 2) Refilling of existing products, 3) New products added
-        total_combined_investment = 0
-        products = Product.query.all()
-        
-        for product in products:
-            if product.cost_price:
-                # Current stock represents total investment:
-                # - Initial stock when product was first added
-                # - All refilling amounts added over time
-                # - Any new products added to inventory
-                current_stock = product.stock_quantity or 0
-                total_product_investment = product.cost_price * current_stock
-                total_combined_investment += total_product_investment
-        
-        # Calculate period-specific sold amount (changes with daily/weekly/monthly)
-        period_sold_amount = 0
-        for bill in bills:
-            bill_items = BillItem.query.filter_by(bill_id=bill.id).all()
-            for item in bill_items:
-                # Find matching product to get cost price
-                product = Product.query.filter_by(name=item.item_name).first()
-                if not product:
-                    product = Product.query.filter(Product.name.ilike(f'%{item.item_name}%')).first()
-                
-                if product and product.cost_price:
-                    # Add cost price of sold quantity for this period
-                    period_sold_amount += (product.cost_price * sold_quantity(item))
-
-        # Calculate remaining investment (simplified calculation)
-        remaining_investment = max(0, total_combined_investment - period_sold_amount)
-        
-        # Shop expenses (rent, bijli, salary...) in the same period -> true profit
-        period_expenses = round(sum(e.amount for e in Expense.query.filter(
-            Expense.created_at >= from_datetime - IST_OFFSET,
-            Expense.created_at <= to_datetime - IST_OFFSET).all()), 2)
-
-        return jsonify({
-            'success': True,
-            'data': {
-                'period': period,
-                'totalRevenue': total_revenue,  # Period-based sales
-                'totalBills': total_bills,      # Period-based bill count
-                'totalProfit': total_profit,    # Period-based profit
-                'totalInvestment': total_investment,  # Period-based investment
-                'totalCombinedInvestment': total_combined_investment,  # Static - Initial + Refilling
-                'periodSoldAmount': period_sold_amount,  # Period-based sold amount
-                'remainingInvestment': remaining_investment,  # Static - Amount still to recover
-                'profitPercentage': round((total_profit / total_revenue) * 100) if total_revenue > 0 else 0,
-                'avgBillValue': total_revenue / total_bills if total_bills > 0 else 0,
-                'paymentModes': payment_modes,
-                'expenses': period_expenses,
-                'netProfit': round(total_profit - period_expenses, 2),
-                'udharSales': payment_modes['credit']['amount'],
-                'cashReceived': total_revenue - payment_modes['credit']['amount'],
-                'categories': categories,
-                'topItems': top_items,  # Period-based top items
-                'chartData': {
-                    'dates': chart_dates,
-                    'investment': investment_data,
-                    'profit': profit_data
-                },
-                'recentSales': recent_sales
-            }
-        })
-        
-    except Exception as e:
-        app.logger.error(f"Error fetching sales data: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+            profit += gain
+            cost += row.cost_price * qty
+            it['profit'] += gain
+            profits[spot(row.created_at)] += gain
+    r = lambda v: round(v, 2)
+    top = sorted(items.values(), key=lambda x: -x['amount'])[:10]
+    for it in top:
+        it.update(amount=r(it['amount']), quantity=round(it['quantity'], 3), profit=r(it['profit']))
+    expenses = float(db.session.query(db.func.sum(Expense.amount)).filter(
+        Expense.created_at >= start, Expense.created_at < end).scalar() or 0)
+    stock_value = float(db.session.query(db.func.sum(Product.cost_price * Product.stock_quantity)).filter(
+        Product.stock_quantity > 0).scalar() or 0)
+    return jsonify({'success': True, 'data': {
+        'period': period, 'from': first.strftime('%d/%m/%Y'), 'to': last.strftime('%d/%m/%Y'),
+        'totalRevenue': r(revenue), 'totalBills': len(bills),
+        'avgBillValue': r(revenue / len(bills)) if bills else 0,
+        'totalProfit': r(profit), 'costOfGoods': r(cost), 'salesWithoutCost': r(unknown),
+        'expenses': r(expenses), 'netProfit': r(profit - expenses),
+        'discounts': r(sum(b.discount_amount or 0 for b in bills)),
+        'paymentModes': {k: {'amount': r(v['amount']), 'count': v['count']} for k, v in modes.items()},
+        'udharSales': r(modes['credit']['amount']),
+        'cashReceived': r(modes['cash']['amount'] + modes['online']['amount'] - given_back),
+        'stockValue': r(stock_value),
+        'categories': [{'name': k, 'amount': r(v), 'percentage': round(v / revenue * 100) if revenue else 0}
+                       for k, v in sorted(cats.items(), key=lambda x: -x[1])[:6]],
+        'topItems': top,
+        'chart': {'labels': labels, 'sales': [r(v) for v in sales], 'profit': [r(v) for v in profits]}}})
 
 @app.route('/export-business-data')
 def export_business_data():
-    """Export comprehensive business data as PDF"""
+    """This month's business on paper: totals, udhar list, stock to order and
+    the latest bills."""
     try:
         register_pdf_fonts()
-        # Name cells go through Paragraph so Hindi names use the Devanagari
-        # font and odd characters (&, <) are escaped.
-        _name_style = ParagraphStyle('NameCell', fontName='DejaVu', fontSize=9, leading=11, alignment=1)
-        def name_cell(text):
-            return Paragraph(pdf_text(text), _name_style)
-        # Create PDF buffer
+        green, dark, line = colors.HexColor('#2E7D32'), colors.HexColor('#1F2933'), colors.HexColor('#CBD2D9')
+        text = ParagraphStyle('t', fontName='DejaVu', fontSize=9.5, leading=13, textColor=dark)
+        right = ParagraphStyle('r', parent=text, alignment=2)
+        head, head_r = (ParagraphStyle(n, parent=s, fontName='DejaVu-Bold', textColor=colors.white) for n, s in (('h', text), ('hr', right)))
+        title = ParagraphStyle('ti', parent=text, fontName='DejaVu-Bold', fontSize=17, leading=22, textColor=green)
+        section = ParagraphStyle('se', parent=text, fontName='DejaVu-Bold', fontSize=12.5, leading=17, spaceBefore=16, spaceAfter=6)
+
+        def grid(header, rows, widths, numeric):
+            """Table with a green head row; `numeric` = right-aligned columns."""
+            pick = lambda i, a, b: b if i in numeric else a
+            body = [[Paragraph(pdf_text(h), pick(i, head, head_r)) for i, h in enumerate(header)]]
+            body += [[Paragraph(pdf_text(str(v)), pick(i, text, right)) for i, v in enumerate(row)] for row in rows]
+            t = Table(body, colWidths=[w * inch for w in widths], repeatRows=1)
+            t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), green), ('LINEBELOW', (0, 0), (-1, -1), 0.5, line),
+                                   ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('TOPPADDING', (0, 0), (-1, -1), 5),
+                                   ('BOTTOMPADDING', (0, 0), (-1, -1), 5)]))
+            return t
+
+        today = ist_today()
+        first = today.replace(day=1)
+        start, end = ist_day_start_utc(first), ist_day_start_utc(today) + timedelta(days=1)
+        month = db.session.query(db.func.count(Bill.id), db.func.sum(Bill.total_amount), db.func.sum(Bill.credit_amount)).filter(
+            Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
+        profit, unknown = _profit_between(start, end)
+        spent = db.session.query(db.func.sum(Expense.amount)).filter(Expense.created_at >= start, Expense.created_at < end).scalar() or 0
+        products = Product.query.order_by(Product.name).all()
+        balances = udhar_balances()
+        owing = sorted(((c, balances[c.id]) for c in Customer.query.all() if balances.get(c.id, 0) > 0.004), key=lambda x: -x[1])
+        low = [p for p in products if (p.stock_quantity or 0) <= (p.reorder_level or 0)]
+
+        story = [Paragraph(pdf_text(current_user.shop_name), title),
+                 Paragraph(f"Business report · {first.strftime('%d/%m/%Y')} to {today.strftime('%d/%m/%Y')}", text),
+                 Paragraph('This month', section)]
+        rows = [['Bills made', month[0]], ['Total sales', inr(month[1] or 0)], ['Sold on udhar', inr(month[2] or 0)],
+                ['Profit on goods', inr(profit)], ['Shop expenses', inr(spent)], ['Net profit', inr(profit - spent)]]
+        if unknown > 0.5:
+            rows.append(['Sales without a buying price (not in profit)', inr(unknown)])
+        rows += [['Udhar to collect (all customers)', inr(sum(b for _, b in owing))],
+                 ['Goods in stock (at buying price)', inr(sum((p.cost_price or 0) * max(p.stock_quantity or 0, 0) for p in products))]]
+        story.append(grid(['', 'Amount'], rows, (4.6, 2.2), {1}))
+        story.append(Paragraph(f'Udhar to collect ({len(owing)})', section))
+        story.append(grid(['Customer', 'Phone', 'Due'], [[c.name, c.phone or '-', inr(b)] for c, b in owing], (3.4, 1.7, 1.7), {2})
+                     if owing else Paragraph('Nobody owes money.', text))
+        story.append(Paragraph(f'Stock to order ({len(low)})', section))
+        story.append(grid(['Product', 'Left', 'Alert at'], [[p.name, _qty_text(p), f'{p.reorder_level or 0:g}'] for p in low],
+                          (4.2, 1.5, 1.1), {1, 2}) if low else Paragraph('Everything is in stock.', text))
+        latest = Bill.query.options(selectinload(Bill.customer)).filter(Bill.payment_status != 'cancelled') \
+            .order_by(Bill.created_at.desc()).limit(30).all()
+        story.append(Paragraph(f'Latest bills ({len(latest)})', section))
+        story.append(grid(['Bill', 'Date', 'Customer', 'Amount', 'Due'],
+                          [[b.bill_number, ist_str(b.created_at, '%d/%m/%Y'), b.customer.name if b.customer else b.customer_name,
+                            inr(b.total_amount), inr(bill_due(b)) if bill_due(b) else '-'] for b in latest],
+                          (1.5, 1.0, 2.1, 1.2, 1.0), {3, 4}) if latest else Paragraph('No bills yet.', text))
         buffer = BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=0.75*inch, leftMargin=0.75*inch,
-                              topMargin=0.75*inch, bottomMargin=0.75*inch)
-        
-        # Define simple, clean styles
-        styles = getSampleStyleSheet()
-        
-        # Company header style with logo placeholder
-        company_style = ParagraphStyle(
-            'CompanyHeader',
-            parent=styles['Title'],
-            fontSize=20,
-            spaceAfter=5,
-            alignment=1,
-            textColor=colors.HexColor('#2563eb'),
-            fontName='DejaVu-Bold'
-        )
-        
-        # Simple title style
-        title_style = ParagraphStyle(
-            'ReportTitle',
-            parent=styles['Heading2'],
-            fontSize=14,
-            spaceAfter=15,
-            alignment=1,
-            textColor=colors.HexColor('#1f2937'),
-            fontName='DejaVu'
-        )
-        
-        # Clean section heading
-        heading_style = ParagraphStyle(
-            'SectionHeading',
-            parent=styles['Heading3'],
-            fontSize=12,
-            spaceAfter=10,
-            spaceBefore=20,
-            textColor=colors.HexColor('#1f2937'),
-            fontName='DejaVu-Bold',
-            backColor=colors.HexColor('#f8fafc'),
-            borderWidth=1,
-            borderColor=colors.HexColor('#e2e8f0'),
-            leftIndent=10,
-            rightIndent=10,
-            topPadding=6,
-            bottomPadding=6
-        )
-        
-        # Normal text style
-        normal_style = ParagraphStyle(
-            'Normal',
-            parent=styles['Normal'],
-            fontSize=10,
-            textColor=colors.HexColor('#374151'),
-            fontName='DejaVu'
-        )
-        
-        # Simple summary style
-        summary_style = ParagraphStyle(
-            'Summary',
-            parent=styles['Normal'],
-            fontSize=9,
-            textColor=colors.HexColor('#6b7280'),
-            fontName='DejaVu',
-            alignment=1
-        )
-        
-        # Story list to hold all content
-        story = []
-        
-        # Professional Header with branding
-        header_table = Table([
-            [((current_user.shop_name if current_user.is_authenticated else None) or 'Kirana Konnect').upper(), 'Business Report'],
-            ['Your Store Management Solution', f'Generated: {ist_now().strftime("%d/%m/%Y")}']
-        ], colWidths=[3*inch, 3*inch])
-        header_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#2563eb')),
-            ('TEXTCOLOR', (0, 0), (-1, -1), colors.white),
-            ('FONTNAME', (0, 0), (0, 0), 'DejaVu-Bold'),
-            ('FONTSIZE', (0, 0), (0, 0), 16),
-            ('FONTNAME', (1, 0), (1, 0), 'DejaVu-Bold'),
-            ('FONTSIZE', (1, 0), (1, 0), 14),
-            ('FONTNAME', (0, 1), (-1, 1), 'DejaVu'),
-            ('FONTSIZE', (0, 1), (-1, 1), 10),
-            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 10),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
-            ('LEFTPADDING', (0, 0), (-1, -1), 15),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 15)
-        ]))
-        story.append(header_table)
-        story.append(Spacer(1, 25))
-        
-        # Calculate summary metrics first
-        products = Product.query.all()
-        bills = Bill.query.filter(Bill.payment_status != 'cancelled').all()
-        customers = Customer.query.all()
-        payments = Payment.query.all()
-        
-        total_products = len(products)
-        total_investment = sum([(p.price * p.stock_quantity) for p in products if p.price])
-        total_sales = sum([b.total_amount for b in bills])
-        total_customers = len(customers)
-        total_outstanding = sum([c.outstanding_balance for c in customers])
-        
-        # Simple Business Summary
-        story.append(Paragraph("BUSINESS SUMMARY", heading_style))
-        
-        summary_data = [
-            ['Total Products in Store', str(total_products)],
-            ['Money Invested', inr(total_investment, 0)],
-            ['Total Sales Made', inr(total_sales, 0)],
-            ['Number of Customers', str(total_customers)],
-            ['Money to Collect', inr(total_outstanding, 0)]
-        ]
-        
-        summary_table = Table(summary_data, colWidths=[3*inch, 2*inch])
-        summary_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-            ('BACKGROUND', (0, 0), (-1, -1), colors.white),
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-            ('FONTSIZE', (0, 0), (-1, -1), 11),
-            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#d1d5db')),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 8),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-            ('LEFTPADDING', (0, 0), (-1, -1), 12),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 12)
-        ]))
-        
-        story.append(summary_table)
-        story.append(Spacer(1, 20))
-        
-        # 1. INVENTORY DATA
-        story.append(Paragraph("MY PRODUCTS", heading_style))
-        
-        if products:
-            inventory_data = [['Product Name', 'Buy Price', 'Sell Price', 'Stock']]
-            
-            for product in products[:20]:  # Show only first 20 products for simplicity
-                product_name = product.name[:25] + '...' if len(product.name) > 25 else product.name
-                buy_price = product.cost_price or 0
-                sell_price = product.price if product.price else 0
-                
-                inventory_data.append([
-                    name_cell(product_name),
-                    inr(buy_price, 0),
-                    inr(sell_price, 0),
-                    str(product.stock_quantity)
-                ])
-            
-            inventory_table = Table(inventory_data, colWidths=[3*inch, 1.2*inch, 1.2*inch, 1*inch])
-            inventory_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563eb')),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'DejaVu-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
-                ('FONTSIZE', (0, 1), (-1, -1), 9),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
-                ('TOPPADDING', (0, 0), (-1, 0), 8),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-                ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#d1d5db')),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 1), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 1), (-1, -1), 6)
-            ]))
-            story.append(inventory_table)
-            
-            if len(products) > 20:
-                story.append(Paragraph(f"Showing 20 out of {len(products)} products", summary_style))
-        else:
-            story.append(Paragraph("No products found", normal_style))
-        
-        story.append(PageBreak())
-        
-        # 2. SALES DATA
-        story.append(Paragraph("MY SALES", heading_style))
-        
-        if bills:
-            bills_data = [['Bill Number', 'Customer', 'Amount', 'Date']]
-            
-            for bill in bills[:15]:  # Show only recent 15 bills
-                customer_name = bill.customer_name or 'Cash Sale'
-                if len(customer_name) > 20:
-                    customer_name = customer_name[:17] + '...'
-                
-                bills_data.append([
-                    bill.bill_number,
-                    name_cell(customer_name),
-                    inr(bill.total_amount, 0),
-                    ist_str(bill.created_at, '%d/%m/%Y')
-                ])
-            
-            bills_table = Table(bills_data, colWidths=[1.8*inch, 2*inch, 1.2*inch, 1.4*inch])
-            bills_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563eb')),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'DejaVu-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
-                ('FONTSIZE', (0, 1), (-1, -1), 9),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
-                ('TOPPADDING', (0, 0), (-1, 0), 8),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-                ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#d1d5db')),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 1), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 1), (-1, -1), 6)
-            ]))
-            story.append(bills_table)
-            
-            if len(bills) > 15:
-                story.append(Paragraph(f"Showing recent 15 out of {len(bills)} total sales", summary_style))
-                
-            story.append(Spacer(1, 15))
-            story.append(Paragraph("Total Sales Made: " + inr(sum([b.total_amount for b in bills]), 0), normal_style))
-        else:
-            story.append(Paragraph("No sales found", normal_style))
-        
-        story.append(PageBreak())
-        
-        # 3. MY CUSTOMERS
-        story.append(Paragraph("MY CUSTOMERS", heading_style))
-        
-        if customers:
-            customer_data = [['Customer Name', 'Phone', 'Money to Collect']]
-            
-            for customer in customers[:15]:  # Show only first 15 customers
-                outstanding = customer.outstanding_balance
-                customer_name = customer.name[:25] + '...' if len(customer.name) > 25 else customer.name
-                
-                customer_data.append([
-                    name_cell(customer_name),
-                    customer.phone,
-                    inr(outstanding, 0) if outstanding > 0 else "Paid"
-                ])
-            
-            customer_table = Table(customer_data, colWidths=[2.5*inch, 1.8*inch, 1.5*inch])
-            customer_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2563eb')),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'DejaVu-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 10),
-                ('FONTSIZE', (0, 1), (-1, -1), 9),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
-                ('TOPPADDING', (0, 0), (-1, 0), 8),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.white),
-                ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#d1d5db')),
-                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('TOPPADDING', (0, 1), (-1, -1), 6),
-                ('BOTTOMPADDING', (0, 1), (-1, -1), 6)
-            ]))
-            story.append(customer_table)
-            
-            if len(customers) > 15:
-                story.append(Paragraph(f"Showing 15 out of {len(customers)} customers", summary_style))
-                
-            story.append(Spacer(1, 15))
-            story.append(Paragraph("Total Money to Collect: " + inr(sum([c.outstanding_balance for c in customers]), 0), normal_style))
-        else:
-            story.append(Paragraph("No customers found", normal_style))
-        
-        # Add branded footer
-        story.append(Spacer(1, 50))
-        
-        # Footer with company branding
-        footer_table = Table([
-            ['Thank you for using Kirana Konnect', 'Report End'],
-            ['© 2024 Kirana Konnect Inc.', f'Page Generated: {ist_now().strftime("%d/%m/%Y")}']
-        ], colWidths=[3*inch, 3*inch])
-        footer_table.setStyle(TableStyle([
-            ('FONTNAME', (0, 0), (-1, -1), 'DejaVu'),
-            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
-            ('TEXTCOLOR', (0, 0), (-1, -1), colors.HexColor('#374151')),
-            ('FONTNAME', (0, 0), (-1, 0), 'DejaVu-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 11),
-            ('FONTNAME', (0, 1), (-1, 1), 'DejaVu'),
-            ('FONTSIZE', (0, 1), (-1, 1), 8),
-            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
-            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 8),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-            ('LEFTPADDING', (0, 0), (-1, -1), 15),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 15),
-            ('GRID', (0, 0), (-1, -1), 1, colors.HexColor('#e5e7eb'))
-        ]))
-        story.append(footer_table)
-        
-        # Build PDF
-        doc.build(story)
+        SimpleDocTemplate(buffer, pagesize=A4, rightMargin=0.7 * inch, leftMargin=0.7 * inch, topMargin=0.6 * inch,
+                          bottomMargin=0.6 * inch, title='Business report').build(story)
         buffer.seek(0)
-        
-        return send_file(
-            buffer,
-            as_attachment=True,
-            download_name=f'Business_Report_{ist_now().strftime("%d-%b-%Y")}.pdf',
-            mimetype='application/pdf'
-        )
-        
+        return send_file(buffer, as_attachment=True, mimetype='application/pdf',
+                         download_name=f'Business_Report_{ist_now().strftime("%d-%b-%Y")}.pdf')
     except Exception as e:
-        logging.error(f"Error generating business data export: {str(e)}")
+        app.logger.error(f"Error generating business report: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to generate export'}), 500
 
 @app.route('/api/low-stock-products')
@@ -4052,7 +3525,7 @@ def api_low_stock_products():
         # Get products where stock is at or below reorder level
         low_stock_products = Product.query.filter(
             Product.stock_quantity <= Product.reorder_level
-        ).all()
+        ).order_by(Product.stock_quantity, Product.name).all()
         
         products_data = []
         for product in low_stock_products:
@@ -4100,16 +3573,14 @@ def api_low_stock_products():
             'total_count': len(products_data)
         })
     except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        app.logger.error(f"{request.path} failed: {type(e).__name__}: {e}")
+        return jsonify({'success': False, 'error': 'Could not load the list'}), 500
 
 @app.route('/api/expired-products')
 def api_expired_products():
     """Get products that are expired or expiring soon"""
     try:
-        from datetime import date, timedelta
+        from datetime import timedelta
         
         today = ist_today()
         try:
@@ -4120,13 +3591,13 @@ def api_expired_products():
         
         # Get expired products
         expired_products = Product.query.filter(
-            Product.expiry_date < today
-        ).all()
+            Product.expiry_date < today, Product.stock_quantity > 0
+        ).order_by(Product.expiry_date).all()
         
         # Get expiring soon products
         expiring_products = Product.query.filter(
-            Product.expiry_date.between(today, next_week)
-        ).all()
+            Product.expiry_date.between(today, next_week), Product.stock_quantity > 0
+        ).order_by(Product.expiry_date).all()
         
         products_data = []
         
@@ -4170,10 +3641,8 @@ def api_expired_products():
             'expiring_count': len(expiring_products)
         })
     except Exception as e:
-        return jsonify({
-            'success': False,
-            'error': str(e)
-        }), 500
+        app.logger.error(f"{request.path} failed: {type(e).__name__}: {e}")
+        return jsonify({'success': False, 'error': 'Could not load the list'}), 500
 
 @app.after_request
 def no_cache_html(response):
@@ -4191,6 +3660,27 @@ def no_cache_html(response):
         # when a page is restored that way.
         response.headers['Cache-Control'] = 'no-cache, private, max-age=0'
         response.headers['Pragma'] = 'no-cache'
+    return _squeeze(response)
+
+SQUEEZABLE = ('text/', 'application/json', 'application/javascript', 'image/svg')
+
+def _squeeze(response):
+    """gzip text answers: on a slow phone network a list of 1500 products is
+    then 30 KB instead of 500 KB."""
+    import gzip
+    if (response.status_code != 200 or 'gzip' not in request.headers.get('Accept-Encoding', '')
+            or 'Content-Encoding' in response.headers or not (response.mimetype or '').startswith(SQUEEZABLE)):
+        return response
+    response.direct_passthrough = False
+    body = response.get_data()
+    if len(body) < 1000:
+        return response
+    etag, _ = response.get_etag()
+    response.set_data(gzip.compress(body, 5))
+    response.headers['Content-Encoding'] = 'gzip'
+    response.headers['Vary'] = 'Accept-Encoding'
+    if etag:
+        response.set_etag(etag, weak=True)
     return response
 
 # Global error handlers: JSON for API calls, a redirect to the dashboard for

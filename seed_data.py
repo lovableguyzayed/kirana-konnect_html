@@ -264,6 +264,10 @@ def seed_demo(db, Product, Customer, Bill, BillItem, Payment, Staff=None, with_h
                     total_amount=round(subtotal, 2),
                     payment_mode=mode,
                     payment_status="pending" if mode == "credit" else "paid",
+                    cash_amount=round(subtotal, 2) if mode == "cash" else 0,
+                    online_amount=round(subtotal, 2) if mode == "online" else 0,
+                    credit_amount=round(subtotal, 2) if mode == "credit" else 0,
+                    credit_paid=0,
                     generated_by="Owner",
                     created_at=day.replace(hour=rng.randint(8, 21), minute=rng.randint(0, 59)),
                 )
@@ -275,11 +279,13 @@ def seed_demo(db, Product, Customer, Bill, BillItem, Payment, Staff=None, with_h
                         unit_price=p.price, total_price=line,
                         weight=qty if p.is_weight_based else None,
                         price_per_kg=p.price_per_kg,
+                        unit="kg" if p.is_weight_based else "pcs",
+                        product_id=p.id, cost_price=p.cost_price or None, stock_taken=0,
                     ))
                 if mode != "credit" and customer:
                     db.session.add(Payment(
                         customer_id=customer.id, bill_id=bill.id,
-                        amount=bill.total_amount, payment_mode=mode,
+                        amount=bill.total_amount, payment_mode=mode, is_sale=True,
                         created_at=bill.created_at,
                     ))
                     added["payments"] += 1
