@@ -359,3 +359,23 @@ def test_business_report_pdf(shop):
     r = shop.get('/export-business-data')
     text = ''.join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(r.data)).pages)
     assert 'Raju <b>' in text and '₹80.00' in text and '2024' not in text
+
+
+def test_bill_pdf_says_tax_invoice_only_with_gst(shop):
+    """The shop has a GSTIN, but only some of its bills are GST bills."""
+    pypdf = pytest.importorskip('pypdf')
+    import io
+    gstin = '27ABCDE1234F1Z5'
+    assert shop.put('/api/auth/profile', json={'owner_name': 'Test Owner', 'shop_name': 'GST Shop', 'phone': shop.phone,
+                                               'gst_number': gstin, 'gst_inclusive': True}).status_code == 200
+    p = product(shop, 'Shampoo', 118, 10, gst_rate=18)
+
+    def pdf(rate, **kw):
+        item = {'product_id': p['id'], 'name': 'Shampoo', 'quantity': 1, 'unit_price': 118, 'total_price': 118, 'gst_rate': rate}
+        number = shop.post('/api/bills', json={'payment_mode': 'cash', 'subtotal': 118, 'total_amount': 118,
+                                               'items': [item], **kw}).get_json()['bill_number']
+        return pypdf.PdfReader(io.BytesIO(shop.get(f'/api/bills/{number}/pdf').data)).pages[0].extract_text()
+
+    plain, with_gst = pdf(None), pdf(18, tax_inclusive=True)
+    assert 'INVOICE' in plain and 'TAX INVOICE' not in plain and gstin not in plain
+    assert 'TAX INVOICE' in with_gst and gstin in with_gst

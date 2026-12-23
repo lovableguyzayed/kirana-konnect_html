@@ -133,7 +133,7 @@
         const own = round(s.discount - s.offer), mark = (id, on, text) => { $(id + '-now').textContent = text; $(id + '-open').className = 'btn ' + (on ? 'picked' : 'line-b'); };
         mark('disc', own > 0.004, own > 0.004 ? t('Discount') + ' −\u2060' + inr(own) : t('Offer / Discount')); mark('gst', s.gstOn, s.gstOn ? 'GST ' + inr(s.gst) : 'GST');
         const row = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
-        $('sums').innerHTML = row(items.length === 1 ? '1 item' : t('{n} items', { n: items.length }), inr(s.sub)) + (s.offer ? row('Expiry offer', '− ' + inr(s.offer), 'in') : '') +
+        $('sums').innerHTML = row(items.length === 1 ? '1 item' : t('{n} items', { n: items.length }), inr(s.sub)) + (s.offer ? row('Offer', '− ' + inr(s.offer), 'in') : '') +
             (s.discount - s.offer > 0.004 ? row('Discount', '− ' + inr(s.discount - s.offer), 'in') : '') + (s.gstOn ? row(s.inside ? 'GST (in the price)' : 'GST', inr(s.gst)) : '') +
             `<p class="big"><span>${esc(t('Total'))}</span><span data-raw>${inr(s.total)}</span></p>`;
         $('total').textContent = inr(s.total);

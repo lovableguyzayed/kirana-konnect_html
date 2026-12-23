@@ -460,11 +460,17 @@
             if (st.staff_mode && /[?&]locked=1/.test(location.search)) toast('Owner PIN needed for that screen.', 'error');
         }).catch(function () {});
         // Keyboard open inside the Android app: the window gets short, so the
-        // bottom bars would sit on top of the box being typed in.
-        var tall = window.innerHeight;
+        // bottom bars would sit on top of the box being typed in. A window that
+        // is short for another reason (phone turned sideways, two apps on one
+        // screen) keeps its bars: there is no box being typed in then.
+        var tall = window.innerHeight, wide = window.innerWidth;
         window.addEventListener('resize', function () {
-            tall = Math.max(tall, window.innerHeight);
-            document.body.classList.toggle('typing', window.innerHeight < tall - 180);
+            var h = window.innerHeight, w = window.innerWidth, box = document.activeElement;
+            var writing = !!box && /^(INPUT|TEXTAREA)$/.test(box.tagName);
+            // Turned while typing: the old width is about the new full height.
+            if (w !== wide) { tall = writing && Math.abs(w - tall) < 150 ? wide : h; wide = w; }
+            tall = writing ? Math.max(tall, h) : h;
+            document.body.classList.toggle('typing', writing && h < tall - 180);
         });
     });
 })();

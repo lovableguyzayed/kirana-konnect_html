@@ -3262,7 +3262,8 @@ def bill_pdf(bill_number):
     shop = current_user if current_user.is_authenticated else None
     shop_name = shop.shop_name if shop else 'Kirana Konnect'
     owner_phone = shop.phone if shop else ''
-    gst = shop.gst_number if shop else None
+    # GSTIN and "TAX INVOICE" only when this bill has GST, as on the screen.
+    gst = shop.gst_number if shop and bill.tax_amount else None
 
     # Bundled Unicode font so the rupee sign renders on any host.
     register_pdf_fonts()
