@@ -1,0 +1,14 @@
+{# Same <head> for every screen. Files carry ?v=<app version>, so after an
+   update no phone mixes a new screen with an old script from its cache. #}
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2E7D32">
+<title>{{ title }} - Kirana Konnect</title>
+<link rel="stylesheet" href="{{ asset('css/kk.css') }}">
+<link rel="manifest" href="{{ asset('manifest.json') }}">
+<link rel="icon" href="{{ asset('icons/icon-192.png') }}">
+<script>window.KK_V = {{ version|tojson }}; window.KK_ICONS = {{ asset('img/icons.svg')|tojson }};</script>
+<script src="{{ asset('js/lang.js') }}"></script>
+<script src="{{ asset('js/app-ui.js') }}"></script>
+<script src="{{ asset('js/bill-cart.js') }}"></script>
+<script src="{{ asset('js/scanner.js') }}" defer></script>

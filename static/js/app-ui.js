@@ -1,174 +1,59 @@
 /*
- * Kirana Konnect - shared UI helpers loaded on every screen.
+ * Kirana Konnect - shared helpers loaded on every screen (after lang.js).
  *
- * 1. In-app messages: window.alert() is replaced by a short toast at the
- *    bottom of the screen (browser pop-ups made the app feel like a website
- *    and blocked the screen). If the page navigates right after the message,
- *    the toast is shown on the next screen instead of being lost.
- *    confirm() stays as it is, because callers rely on its yes/no answer.
- * 2. Offline banner: a clear "No internet" strip when the phone goes offline.
- * 3. Hindi: when the shop owner picks हिंदी, common buttons, headings, menu
- *    labels and messages are shown in Hindi. Data (product and customer
- *    names) is never changed.
+ *  - Language: screens are written in simple English; every text is shown in
+ *    Hinglish (default), Hindi or English while the page is still loading, so
+ *    nothing flashes. Names typed by the shopkeeper are never changed: put
+ *    them inside an element with the attribute data-raw.
+ *  - KK.api      server call that explains itself when something goes wrong
+ *  - KK.sheet    window that slides up from the bottom; KK.ask = yes / no
+ *  - KK.toast    short message at the top (window.alert shows the same)
+ *  - Phone copy: one backup a day is kept on this phone (last 3 days)
  */
 (function () {
     'use strict';
 
-    // ---------------------------------------------------------------- Hindi
-    var HI = {
-        // navigation & common
-        'Home': 'होम', 'Inventory': 'सामान', 'Cart': 'कार्ट', 'Profile': 'प्रोफ़ाइल',
-        'Settings': 'सेटिंग्स', 'Notifications': 'सूचनाएँ', 'Search': 'खोजें',
-        'Cancel': 'रद्द करें', 'Confirm': 'पक्का करें', 'Continue': 'आगे बढ़ें', 'Save': 'सेव करें',
-        'Save Changes': 'बदलाव सेव करें', 'Delete': 'हटाएँ', 'Remove': 'हटाएँ', 'Edit': 'बदलें',
-        'Close': 'बंद करें', 'Retry': 'फिर कोशिश करें', 'Loading...': 'लोड हो रहा है...',
-        'Loading…': 'लोड हो रहा है…', 'All': 'सभी', 'Total': 'कुल', 'Done': 'हो गया',
-        'Logout': 'लॉग आउट', 'Language': 'भाषा', 'Preferred Language': 'भाषा चुनें',
-        // sign in / sign up
-        'Sign In': 'साइन इन', 'Welcome Back!': 'फिर से स्वागत है!',
-        'Sign in to your Kirana Konnect account': 'अपने किराना कनेक्ट खाते में साइन इन करें',
-        'Phone Number or Email': 'मोबाइल नंबर या ईमेल', 'Password': 'पासवर्ड',
-        'Remember me': 'मुझे याद रखें', 'Forgot Password?': 'पासवर्ड भूल गए?',
-        'Create Account': 'नया खाता बनाएँ', 'Reset Password': 'पासवर्ड बदलें',
-        'Recovery Code': 'रिकवरी कोड', 'New Password': 'नया पासवर्ड',
-        'Login with OTP': 'OTP से लॉगिन', 'Send OTP': 'OTP भेजें', 'Verify OTP': 'OTP जाँचें',
-        'Full Name': 'पूरा नाम', 'Phone Number': 'मोबाइल नंबर', 'Email': 'ईमेल',
-        'Shop Name': 'दुकान का नाम', 'GST Number': 'GST नंबर',
-        // dashboard
-        'Quick Actions': 'तुरंत काम', 'Payment': 'भुगतान', 'Add Item': 'सामान जोड़ें',
-        'Total Sales': 'कुल बिक्री', "Today's Profit": 'आज का मुनाफ़ा', 'Daily Reports': 'रोज़ की रिपोर्ट',
-        'Sales, profit & loss analytics': 'बिक्री, मुनाफ़ा और घाटा',
-        'Udhar Ledger': 'उधार खाता', 'Customer credit management': 'ग्राहकों का उधार',
-        'Low Stock': 'कम स्टॉक', 'Expiring Soon': 'जल्द एक्सपायर', 'Pending Credits': 'बाकी उधार',
-        'Items that need restocking': 'जिनका स्टॉक भरना है', 'Recent Transactions': 'हाल के बिल',
-        // inventory & products
-        'In Stock': 'स्टॉक में', 'Out of Stock': 'स्टॉक ख़त्म', 'Available': 'उपलब्ध', 'Expired': 'एक्सपायर',
-        'Add to Cart': 'कार्ट में डालें', 'Add Cart': 'कार्ट में डालें', 'Refill': 'स्टॉक भरें',
-        'Refill Stock': 'स्टॉक भरें', 'Add Stock': 'स्टॉक जोड़ें', 'Add New Stock': 'नया स्टॉक जोड़ें',
-        'Current Stock': 'अभी का स्टॉक', 'New Total Stock': 'नया कुल स्टॉक',
-        'Low Stock Threshold': 'कम स्टॉक की सीमा', 'Additional Quantity': 'कितना और',
-        'Total Purchase Price': 'कुल ख़रीद मूल्य', 'Product Details': 'सामान की जानकारी',
-        'Purchase Price': 'ख़रीद मूल्य', 'Selling Price': 'बिक्री मूल्य', 'Quantity': 'मात्रा',
-        'Price': 'दाम', 'Barcode': 'बारकोड', 'Scan Barcode': 'बारकोड स्कैन करें',
-        'Enter Manually': 'ख़ुद लिखें', 'Enter Barcode': 'बारकोड लिखें', 'Expiry Date': 'एक्सपायरी तारीख़',
-        'Manufacturing Date': 'बनने की तारीख़', 'No products found': 'कोई सामान नहीं मिला',
-        'Unit-Based': 'गिनती वाला', 'Weight-Based': 'वज़न वाला',
-        // cart & billing
-        'Billing': 'बिल', 'Customer': 'ग्राहक', 'New Customer': 'नया ग्राहक', 'Cash': 'नकद',
-        'Online': 'ऑनलाइन', 'Udhar': 'उधार', 'Credit': 'उधार', 'Add Tax': 'GST जोड़ें',
-        'Add Offer': 'छूट जोड़ें', 'Subtotal': 'कुल (टैक्स से पहले)', 'Generate Bill': 'बिल बनाएँ',
-        'Cart is empty': 'कार्ट ख़ाली है', 'Add More Items to Cart': 'और सामान जोड़ें',
-        'Bill No:': 'बिल नंबर:', 'Given after the bill is saved': 'बिल सेव होने पर मिलेगा',
-        'Receipt': 'रसीद', 'Download PDF': 'PDF डाउनलोड', 'Share': 'शेयर करें', 'Print': 'प्रिंट',
-        // udhar
-        'Collect Payment': 'पैसे लें', 'Collect payment': 'पैसे लें', 'View Details': 'पूरा हिसाब',
-        'Record Payment': 'भुगतान दर्ज करें', 'Total Outstanding': 'कुल बाकी', 'Customers': 'ग्राहक',
-        'Overdue': 'देर हो गई', 'Due Soon': 'जल्द देना है', 'Call': 'कॉल करें', 'Remind': 'याद दिलाएँ',
-        'Outstanding Amount': 'बाकी रकम', 'Payment Amount': 'भुगतान रकम', 'History': 'हिसाब',
-        'No customers found': 'कोई ग्राहक नहीं मिला', 'Add New Customer': 'नया ग्राहक जोड़ें',
-        // reports, profile, settings
-        'Sales Report': 'बिक्री रिपोर्ट', 'Staff': 'कर्मचारी', 'Manage Staff': 'कर्मचारी संभालें',
-        'Edit Profile': 'प्रोफ़ाइल बदलें', 'Change Password': 'पासवर्ड बदलें',
-        'Current Password': 'अभी का पासवर्ड', 'Update Password': 'पासवर्ड अपडेट करें',
-        'Help & Support': 'मदद', 'Privacy Policy': 'प्राइवेसी नीति', 'Terms of Service': 'नियम व शर्तें',
-        'Delete my shop account': 'मेरा दुकान खाता हटाएँ', 'Export Data': 'डेटा डाउनलोड',
-        'Shop Information': 'दुकान की जानकारी', 'Personal Information': 'निजी जानकारी',
-        'Notification Settings': 'सूचना सेटिंग्स', 'App Settings': 'ऐप सेटिंग्स',
-        'Low Stock Alerts': 'कम स्टॉक की सूचना', 'Expiry Alerts': 'एक्सपायरी की सूचना',
-        // messages
-        'No internet. Changes may not be saved.': 'इंटरनेट नहीं है। बदलाव सेव नहीं होंगे।',
-        'Back online': 'इंटरनेट वापस आ गया',
-        'OK': 'ठीक है', 'Staff mode · Unlock': 'स्टाफ़ मोड · खोलें',
-        'Enter owner PIN to unlock': 'खोलने के लिए मालिक का PIN डालें',
-        'Choose a 4-6 digit owner PIN': '4-6 अंकों का मालिक PIN चुनें', 'Wrong PIN': 'PIN गलत है',
-        'Owner PIN needed for that screen.': 'इस स्क्रीन के लिए मालिक का PIN चाहिए।',
-        'Staff mode': 'स्टाफ़ मोड',
-        'Edit product': 'सामान बदलें', 'Name': 'नाम', 'Selling price': 'बिक्री मूल्य', 'Buying price': 'ख़रीद मूल्य',
-        'Low-stock alert at': 'कम स्टॉक की सीमा', 'Expiry date': 'एक्सपायरी तारीख़', 'Save changes': 'बदलाव सेव करें',
-        'Product saved.': 'सामान सेव हो गया।', 'Return items': 'माल वापसी', 'Save return': 'वापसी सेव करें',
-        'Discount': 'छूट', 'Download full backup': 'पूरा बैकअप डाउनलोड करें',
-        'Backup reminder: download a copy of your shop data (Profile → Download full backup).': 'बैकअप याद दिलाना: अपनी दुकान के डेटा की कॉपी डाउनलोड करें (प्रोफ़ाइल → पूरा बैकअप)।',
-        'Expiry offer': 'एक्सपायरी ऑफ़र', 'Set offer': 'ऑफ़र लगाएँ', 'Change offer': 'ऑफ़र बदलें', 'Remove offer': 'ऑफ़र हटाएँ',
-        'Offer on all': 'सब पर ऑफ़र', 'Send offers to customers': 'ग्राहकों को ऑफ़र भेजें', 'Offer + discount': 'ऑफ़र + छूट',
-        'Expiry Report': 'एक्सपायरी रिपोर्ट',
-        'Top Selling Today': 'आज सबसे ज़्यादा बिका', 'sold': 'बिका', 'No products yet': 'अभी कोई सामान नहीं',
-        'No products match': 'कोई सामान नहीं मिला', 'Add your first product, or scan its barcode.': 'अपना पहला सामान जोड़ें, या उसका बारकोड स्कैन करें।',
-        'Try another category or search.': 'दूसरी कैटेगरी या खोज आज़माएँ।', 'Create my shop account': 'मेरी दुकान का खाता बनाएँ',
-        'I already have an account': 'मेरा खाता पहले से है',
-        'Product not found': 'सामान नहीं मिला', 'It may have been deleted.': 'शायद यह हटा दिया गया है।',
-        'Go to Stock': 'स्टॉक पर जाएँ', 'Go to Home': 'होम पर जाएँ',
-        'Khata': 'खाता', 'Galla': 'गल्ला', 'Expenses': 'ख़र्चे', 'Suppliers': 'सप्लायर',
-        'Cash in the galla': 'गल्ले में नकद', 'Opening cash': 'शुरुआती नकद', 'Cash sales': 'नकद बिक्री',
-        'Udhar received (cash)': 'उधार वापस मिला (नकद)', 'Expenses (cash)': 'ख़र्चे (नकद)',
-        'Paid to suppliers (cash)': 'सप्लायर को दिया (नकद)', 'Should be in galla': 'गल्ले में होना चाहिए',
-        'Other money today': 'आज का बाकी हिसाब', 'UPI / online received': 'UPI / ऑनलाइन मिला', 'Udhar given': 'उधार दिया',
-        'Close the day': 'दिन बंद करें', 'Save closing': 'क्लोज़िंग सेव करें', 'Add expense': 'ख़र्चा जोड़ें',
-        'Save expense': 'ख़र्चा सेव करें', 'What for?': 'किस लिए?', 'Paid by': 'कैसे दिया', 'Rent': 'किराया',
-        'Electricity': 'बिजली', 'Salary': 'तनख़्वाह', 'Transport': 'भाड़ा', 'Tea / Snacks': 'चाय / नाश्ता',
-        'Packing': 'पैकिंग', 'Repair': 'मरम्मत', 'Other': 'अन्य', 'This month': 'इस महीने',
-        'You owe suppliers': 'सप्लायर को देना है', '+ Add supplier': '+ सप्लायर जोड़ें', 'Add supplier': 'सप्लायर जोड़ें',
-        'Save supplier': 'सप्लायर सेव करें', 'Maal liya (purchase)': 'माल लिया', 'Paisa diya (payment)': 'पैसा दिया',
-        'Remove supplier': 'सप्लायर हटाएँ', 'Net profit': 'शुद्ध मुनाफ़ा', 'Profit from sales': 'बिक्री से मुनाफ़ा',
-        'Send order list on WhatsApp': 'ऑर्डर लिस्ट WhatsApp पर भेजें', 'Save payment': 'भुगतान सेव करें',
-        'Closing saved.': 'क्लोज़िंग सेव हो गई।', 'Saved.': 'सेव हो गया।',
-        'Stock': 'स्टॉक', 'All Bills': 'सारे बिल', 'bills': 'बिल', 'Today': 'आज', 'Paid': 'भुगतान हुआ',
-        'Cancelled': 'रद्द', 'Part paid': 'आंशिक भुगतान', 'Load more': 'और दिखाएँ',
-        'No bills here yet': 'अभी कोई बिल नहीं', 'No bills match your search': 'खोज से कोई बिल नहीं मिला',
-        'Share on WhatsApp': 'WhatsApp पर भेजें', 'WhatsApp reminder': 'WhatsApp पर याद दिलाएँ',
-        'Scan to pay with any UPI app': 'किसी भी UPI ऐप से स्कैन करके भुगतान करें', 'Cancel bill': 'बिल रद्द करें',
-        'No internet. Please try again.': 'इंटरनेट नहीं है। फिर कोशिश करें।', 'Bill': 'बिल', 'Scan': 'स्कैन', 'Open': 'खोलें',
-        'Add to bill': 'बिल में जोड़ें', 'Add & scan next': 'जोड़ें और अगला स्कैन', 'Scan again': 'फिर स्कैन करें',
-        'Add new product': 'नया सामान जोड़ें', 'New barcode': 'नया बारकोड', 'added to bill': 'बिल में जुड़ गया',
-        'Point the camera at the barcode': 'कैमरा बारकोड की तरफ़ करें', 'Starting camera...': 'कैमरा चालू हो रहा है...',
-        'Or type the barcode': 'या बारकोड लिखें', 'Enter quantity': 'मात्रा लिखें',
-        'this product is not in your stock yet.': 'यह सामान अभी आपके स्टॉक में नहीं है।',
-        'Camera permission denied - type the barcode below': 'कैमरा की अनुमति नहीं मिली - नीचे बारकोड लिखें',
-        'Profile saved.': 'प्रोफ़ाइल सेव हो गई।',
-        'The cart is empty. Add items before generating a bill.': 'कार्ट ख़ाली है। बिल बनाने से पहले सामान जोड़ें।',
-        'Network error - the bill was not generated.': 'इंटरनेट नहीं है - बिल नहीं बना।',
-        'Search the customer, then tap "Collect Payment".': 'ग्राहक खोजें, फिर "पैसे लें" दबाएँ।'
-    };
-    var PH_HI = {
-        'Enter phone number or email': 'मोबाइल नंबर या ईमेल लिखें', 'Enter your password': 'पासवर्ड लिखें',
-        'Search customers...': 'ग्राहक खोजें...', 'Search customers by name or phone...': 'नाम या नंबर से ग्राहक खोजें...',
-        'Enter amount': 'रकम लिखें', 'Enter customer name for bill': 'बिल के लिए ग्राहक का नाम',
-        'Enter or scan barcode': 'बारकोड लिखें या स्कैन करें', 'Enter barcode manually': 'बारकोड लिखें'
-    };
-
+    // ---------------------------------------------------------------- language
+    var LANGS = { hinglish: 0, hi: 1 }, WORDS = window.KK_WORDS || {};
     function getLang() {
-        try { return localStorage.getItem('kk_lang') || 'en'; } catch (e) { return 'en'; }
+        var v = null;
+        try { v = localStorage.getItem('kk_lang'); } catch (e) {}
+        return v === 'hi' || v === 'en' ? v : 'hinglish';
     }
-    function t(text) {
-        return getLang() === 'hi' && HI[text] ? HI[text] : text;
+    var lang = getLang();
+    function t(text, values) {
+        var row = WORDS[text], out = lang !== 'en' && row ? row[LANGS[lang]] || text : text;
+        return values ? out.replace(/\{(\w+)\}/g, function (m, k) { return values[k] == null ? '' : values[k]; }) : out;
     }
-
-    var ORIGINAL = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
-    function translateNode(root) {
-        if (getLang() !== 'hi' || !root) return;
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-        var node;
-        while ((node = walker.nextNode())) {
-            var p = node.parentNode;
-            if (!p || /^(SCRIPT|STYLE|TEXTAREA|OPTION)$/.test(p.nodeName)) continue;
-            var raw = node.nodeValue, key = raw.trim();
-            if (key && HI[key]) {
-                if (ORIGINAL && !ORIGINAL.has(node)) ORIGINAL.set(node, raw);
-                node.nodeValue = raw.replace(key, HI[key]);
-            }
-        }
-        var inputs = (root.querySelectorAll ? root.querySelectorAll('[placeholder]') : []);
-        for (var i = 0; i < inputs.length; i++) {
-            var ph = inputs[i].getAttribute('placeholder');
-            if (PH_HI[ph]) inputs[i].setAttribute('placeholder', PH_HI[ph]);
+    var ATTRS = ['placeholder', 'aria-label', 'title'];
+    function translateText(node) {
+        var p = node.parentNode;
+        if (!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName) || (p.closest && p.closest('[data-raw]'))) return;
+        var raw = node.nodeValue, key = raw.replace(/\s+/g, ' ').trim();
+        if (key && Object.prototype.hasOwnProperty.call(WORDS, key)) {
+            var out = t(key);
+            if (out !== key) node.nodeValue = (/^\s/.test(raw) ? ' ' : '') + out + (/\s$/.test(raw) ? ' ' : '');
         }
     }
-
-    function setLang(lang) {
-        try { localStorage.setItem('kk_lang', lang === 'hi' ? 'hi' : 'en'); } catch (e) {}
-        document.documentElement.lang = lang === 'hi' ? 'hi' : 'en';
+    function translate(root) {
+        if (lang === 'en' || !root) return;
+        if (root.nodeType === 3) { translateText(root); return; }
+        if (root.nodeType !== 1) return;
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), node;
+        while ((node = walker.nextNode())) translateText(node);
+        var els = [root].concat([].slice.call(root.querySelectorAll('[placeholder],[aria-label],[title]')));
+        els.forEach(function (el) {
+            ATTRS.forEach(function (a) { var v = el.getAttribute && el.getAttribute(a); if (v && WORDS[v]) el.setAttribute(a, t(v)); });
+        });
+    }
+    document.documentElement.lang = lang === 'hi' ? 'hi' : lang === 'en' ? 'en' : 'hi-Latn';
+    if (lang !== 'en') new MutationObserver(function (list) {
+        list.forEach(function (m) { m.addedNodes.forEach(translate); });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+    function setLang(v) {
+        try { localStorage.setItem('kk_lang', v); } catch (e) {}
         location.reload();
     }
-
 
     // ---------------------------------------------------------------- native feel
     // Injected as early as possible (this script is in <head>).
@@ -199,7 +84,7 @@
                 var sr = document.createElement('script'); sr.type = 'speculationrules';
                 sr.textContent = JSON.stringify({ prefetch: [{ source: 'document', eagerness: 'moderate',
                     where: { and: [{ href_matches: '/*' },
-                                   { not: { href_matches: '/logout' } }, { not: { href_matches: '/api/*' } },
+                                   { not: { href_matches: '/logout' } }, { not: { href_matches: '/api/*' } }, { not: { href_matches: '/export/*' } },
                                    { not: { href_matches: '/export-business-data' } }, { not: { href_matches: '/account-deletion' } }] } }] });
                 (document.head || document.documentElement).appendChild(sr);
             }
@@ -236,36 +121,152 @@
             }).catch(function () {});
     });
 
+    // ---------------------------------------------------------------- small tools
+    function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function icon(name, extra) { return '<svg class="i" aria-hidden="true"' + (extra || '') + '><use href="' + (window.KK_ICONS || '/static/img/icons.svg') + '#' + name + '"/></svg>'; }
+    // A typed number: accepts "1,200", "₹50" and Hindi digits. NaN when empty.
+    function num(v) {
+        var s = String(v == null ? '' : v).replace(/[०-९]/g, function (d) { return '०१२३४५६७८९'.indexOf(d); }).replace(/[₹,\s]/g, '');
+        return s === '' || !/^\d*\.?\d*$/.test(s) ? NaN : parseFloat(s);
+    }
+    function round(v, d) { var f = Math.pow(10, d == null ? 2 : d); return Math.round((Number(v) || 0) * f + 1e-7) / f; }
+    // 0.25 kg -> 250 g, 1.5 Ltr -> 1.5 L, 3 Piece -> 3
+    function qty(n, unit) {
+        n = round(n, 3); var u = String(unit || '').toLowerCase();
+        if (u === 'kg') return n && Math.abs(n) < 1 ? round(n * 1000, 0) + ' g' : n + ' kg';
+        if (u === 'ltr' || u === 'l') return n && Math.abs(n) < 1 ? round(n * 1000, 0) + ' ml' : n + ' L';
+        if (u === 'gm' || u === 'g') return n + ' g';
+        if (u === 'ml') return n + ' ml';
+        return String(n);
+    }
+    function when(iso, dateOnly) {
+        if (!iso) return '';
+        var o = { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }, d = new Date(iso);
+        if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+        if (!dateOnly) { o.hour = 'numeric'; o.minute = '2-digit'; }
+        return d.toLocaleString(lang === 'hi' ? 'hi-IN' : 'en-IN', o);
+    }
+    function ago(iso) {
+        var n = Math.floor((Date.now() + 198e5) / 864e5) - Math.floor((new Date(iso).getTime() + 198e5) / 864e5);
+        return n <= 0 ? t('today') : n === 1 ? t('yesterday') : t('{n} days ago', { n: n });
+    }
+    // One key per tap: if the reply gets lost and the shopkeeper taps again,
+    // the server sees the same key and does not save a second time.
+    function key() { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+
+    // Server call. Resolves with the JSON; rejects with an Error whose message
+    // can be shown as it is (err.data = the server's answer, err.offline).
+    function api(url, method, body) {
+        var o = { method: method || 'GET', credentials: 'same-origin', cache: 'no-store', headers: {} };
+        if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+        return fetch(url, o).catch(function () {
+            var e = new Error(t(o.method === 'GET' ? 'No internet. Please try again.' : 'No internet. NOT saved - please try again.')); e.offline = true; throw e;
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) {
+                if (r.status === 401) { location.href = '/signin'; return new Promise(function () {}); }
+                if (r.ok && d.success !== false) return d;
+                var e = new Error(serverText(d.error || 'Something went wrong. Please try again.')); e.data = d; e.status = r.status; throw e;
+            });
+        });
+    }
+    // Server messages can start with a name ("Ramu is already in your list").
+    var NAMED = [' is already in your stock', ' already has this barcode', ' already uses this number', ' is already in your list'];
+    function serverText(m) {
+        for (var i = 0; i < NAMED.length; i++) {
+            var at = m.lastIndexOf(NAMED[i]);
+            if (at > 0 && at + NAMED[i].length === m.length) return t('{name}' + NAMED[i], { name: m.slice(0, at) });
+        }
+        return t(m);
+    }
+
+    // ---------------------------------------------------------------- sheets
+    // Closes with the X, a tap outside, Esc and (new phones) the Back button.
+    function sheet(html, options) {
+        var w = document.createElement('div'), o = options || {};
+        w.className = 'sheet-wrap';
+        w.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + (o.noX ? '' : '<button type="button" class="ib x" data-close aria-label="' + esc(t('Close')) + '">' + icon('close') + '</button>') + html + '</div>';
+        var from = document.activeElement, watcher = null, done = false;
+        w.close = function (value) {
+            if (done) return; done = true;
+            w.remove(); document.removeEventListener('keydown', onKey);
+            if (watcher) try { watcher.destroy(); } catch (e) {}
+            if (from && from.focus && document.contains(from)) try { from.focus({ preventScroll: true }); } catch (e) {}
+            if (o.onClose) o.onClose(value);
+        };
+        function onKey(e) { if (e.key === 'Escape' && w === document.querySelector('.sheet-wrap:last-of-type')) w.close(); }
+        w.addEventListener('click', function (e) { if (e.target === w || e.target.closest('[data-close]')) w.close(); });
+        document.addEventListener('keydown', onKey);
+        if ('CloseWatcher' in window) try { watcher = new window.CloseWatcher(); watcher.onclose = function () { w.close(); }; } catch (e) {}
+        document.body.appendChild(w);
+        w.q = function (sel) { return w.querySelector(sel); };
+        var f = w.q('[data-focus]'); if (f) setTimeout(function () { f.focus(); if (f.select) f.select(); }, 60);
+        return w;
+    }
+    // Yes / no question. Resolves true or false.
+    function ask(title, text, yes, danger) {
+        return new Promise(function (resolve) {
+            var w = sheet('<h3>' + esc(t(title)) + '</h3><p style="margin-top:6px;white-space:pre-line">' + esc(t(text || '')) + '</p>' +
+                '<div class="two" style="margin-top:8px"><button type="button" class="btn sec" data-close>' + esc(t('No')) + '</button>' +
+                '<button type="button" class="btn' + (danger ? ' red' : '') + '" data-yes>' + esc(t(yes || 'Yes')) + '</button></div>',
+                { noX: true, onClose: function (v) { resolve(v === true); } });
+            w.q('[data-yes]').onclick = function () { w.close(true); };
+        });
+    }
+    // Group of buttons of which one is pressed: segment(el, 'mode', fn) reads data-mode.
+    function segment(box, name, onChange) {
+        function current() { var b = box.querySelector('[aria-pressed=true]'); return b ? b.dataset[name] : null; }
+        current.set = function (v) { box.querySelectorAll('button[data-' + name + ']').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset[name] === String(v))); }); };
+        box.addEventListener('click', function (e) {
+            var b = e.target.closest('button[data-' + name + ']'); if (!b) return;
+            current.set(b.dataset[name]); if (onChange) onChange(b.dataset[name]);
+        });
+        return current;
+    }
+    // Saves a form once: button off while waiting, error text in .err.
+    function submit(form, work) {
+        var busy = false;
+        form.setAttribute('novalidate', '');
+        form.addEventListener('submit', function (e) {
+            e.preventDefault(); if (busy) return;
+            var err = form.querySelector('.err'), btn = form.querySelector('[type=submit]');
+            function fail(x) { if (err) { err.textContent = x.message; err.scrollIntoView({ block: 'nearest' }); } else toast(x.message, 'error'); }
+            if (err) err.textContent = '';
+            var p; try { p = work(); } catch (x) { fail(x); return; }
+            if (!p || !p.then) return;
+            busy = true; if (btn) btn.disabled = true;
+            p.catch(fail).then(function () { busy = false; if (btn) btn.disabled = false; });
+        });
+    }
+    function need(ok, message) { if (!ok) throw new Error(t(message)); }
+
     // ---------------------------------------------------------------- toasts
-    var ERROR_WORDS = /(error|could not|couldn't|not |wrong|failed|invalid|please|no internet|too many|required|must|नहीं)/i;
     function ensureToastHost() {
         var host = document.getElementById('kk-toast-host');
         if (!host) {
             host = document.createElement('div');
-            host.id = 'kk-toast-host';
-            host.setAttribute('role', 'status');
-            host.setAttribute('aria-live', 'polite');
-            host.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom, 0px));' +
+            host.id = 'kk-toast-host'; host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite');
+            // At the top: at the bottom it covered the "Make bill" button.
+            host.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top, 0px));' +
                 'z-index:2147483000;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none';
             (document.body || document.documentElement).appendChild(host);
         }
         return host;
     }
+    var ERROR_WORDS = /(error|could not|couldn't|not |wrong|failed|invalid|please|no internet|too many|required|must)/i;
     function toast(message, kind, restored) {
-        message = t(String(message == null ? '' : message));
-        if (!document.body) {
-            document.addEventListener('DOMContentLoaded', function () { toast(message, kind); });
-            return;
-        }
-        var isError = kind ? kind === 'error' : ERROR_WORDS.test(message);
-        var el = document.createElement('div');
-        el.style.cssText = 'max-width:520px;width:100%;box-sizing:border-box;padding:14px 16px;border-radius:12px;' +
-            'font:500 16px/1.4 Inter,system-ui,sans-serif;color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.25);' +
-            'pointer-events:auto;white-space:pre-line;overflow-wrap:anywhere;background:' +
-            (isError ? '#B71C1C' : '#1B5E20');
+        var source = String(message == null ? '' : message);
+        message = t(source);
+        if (!document.body) { document.addEventListener('DOMContentLoaded', function () { toast(source, kind); }); return; }
+        var isError = kind ? kind === 'error' : ERROR_WORDS.test(source), el = document.createElement('div');
+        el.style.cssText = 'max-width:520px;width:100%;box-sizing:border-box;padding:14px 16px;border-radius:12px;font-weight:600;font-size:16px;line-height:1.4;color:#fff;' +
+            'box-shadow:0 6px 20px rgba(0,0,0,.25);pointer-events:auto;white-space:pre-line;overflow-wrap:anywhere;background:' + (isError ? '#B71C1C' : '#1B5E20');
+        el.setAttribute('data-raw', '');
         el.textContent = message;
         el.addEventListener('click', function () { el.remove(); });
-        ensureToastHost().appendChild(el);
+        var host = ensureToastHost();
+        [].forEach.call(host.children, function (x) { if (x.dataset.ok) x.remove(); });  // never a pile of messages
+        if (!isError) el.dataset.ok = '1';
+        host.appendChild(el);
         setTimeout(function () { el.remove(); }, Math.min(7000, 2500 + message.length * 40));
         if (!restored) try {  // survive an immediate page change (once)
             sessionStorage.setItem('kk_toast', JSON.stringify({ m: message, e: isError, at: Date.now() }));
@@ -281,7 +282,10 @@
         var d = String(phone || '').replace(/\D/g, '');
         if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2);
         var to = /^[6-9]\d{9}$/.test(d) ? '91' + d : '';
-        location.href = 'https://wa.me/' + to + '?text=' + encodeURIComponent(text);
+        var url = 'https://wa.me/' + to + '?text=' + encodeURIComponent(text);
+        // On a phone the link opens the WhatsApp app and this screen stays; a
+        // computer would leave the shop, so it gets its own tab there.
+        if (/Android|iPhone|iPad/i.test(navigator.userAgent) || !window.open(url, '_blank')) location.href = url;
     }
     // UPI deep link understood by GPay, PhonePe, Paytm, BHIM and bank apps.
     function upiLink(upiId, payeeName, amount, note) {
@@ -301,7 +305,7 @@
         var sc = document.createElement('script'); sc.src = '/static/vendor/js/qrcode.js'; sc.onload = draw;
         document.head.appendChild(sc);
     }
-    function inrText(n) { var v = Number(n || 0); return (v < 0 ? '− ' : '') + '₹' + Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
+    function inrText(n) { var v = Math.round(Number(n || 0) * 100) / 100; return (v < 0 ? '− ' : '') + '₹' + Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
     function udharReminder(shop, name, amount, upiId) {
         return 'Namaste ' + name + ' ji 🙏\n' + (shop || 'Hamari dukaan') + ' par aapka ' + inrText(amount) + ' baaki hai.\n' +
                'Kripya jaldi bhugtan karein.' + (upiId ? '\nUPI: ' + upiId : '') + '\nDhanyavaad!';
@@ -312,38 +316,79 @@
         var w = document.createElement('div');
         w.id = 'kk-notfound';
         w.setAttribute('role', 'alert');
-        w.style.cssText = 'position:fixed;inset:0;z-index:2147482990;background:#F5F7F5;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font:16px/1.5 Inter,system-ui,sans-serif;color:#1F2933';
-        w.innerHTML = '<div style="max-width:340px"><div style="font-size:44px">📦</div><h2 style="font-size:20px;margin:8px 0 4px"></h2><p style="color:#52606D;margin:0 0 18px"></p>' +
+        w.style.cssText = 'position:fixed;inset:0;z-index:2147482990;background:#F5F7F5;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-size:16px;line-height:1.5;color:#1F2933';
+        w.innerHTML = '<div style="max-width:340px"><div style="font-size:44px">' + icon('box') + '</div><h2 style="font-size:20px;margin:8px 0 4px"></h2><p style="color:#52606D;margin:0 0 18px"></p>' +
             '<a style="display:block;min-height:52px;line-height:52px;border-radius:12px;background:#2E7D32;color:#fff;font-weight:700;text-decoration:none"></a></div>';
         w.querySelector('h2').textContent = t(title);
         w.querySelector('p').textContent = t(text);
         var a = w.querySelector('a'); a.href = href || '/dashboard'; a.textContent = t(label || 'Go to Home');
         (document.body || document.documentElement).appendChild(w);
     }
-    window.KK = { notFound: notFound, toast: toast, setLang: setLang, lang: getLang, t: t, whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder };
+    // ---------------------------------------------------------------- phone copy
+    // The server can fail or be deleted; this phone then still has the books.
+    // Copies stay after sign-out (that is when they are needed) but are only
+    // offered to a shop with the same mobile number.
+    var copies = {
+        db: function () {
+            return new Promise(function (ok, no) {
+                if (!window.indexedDB) return no(new Error('no storage'));
+                var r = indexedDB.open('kk-copies', 1);
+                r.onupgradeneeded = function () { r.result.createObjectStore('copies', { keyPath: 'id' }); };
+                r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); };
+            });
+        },
+        run: function (mode, fn) {
+            return copies.db().then(function (db) {
+                return new Promise(function (ok, no) {
+                    var tx = db.transaction('copies', mode), req = fn(tx.objectStore('copies'));
+                    tx.oncomplete = function () { db.close(); ok(req && req.result); }; tx.onerror = tx.onabort = function () { db.close(); no(tx.error); };
+                });
+            });
+        },
+        list: function (phone) {
+            return copies.run('readonly', function (st) { return st.getAll(); }).then(function (all) {
+                return (all || []).filter(function (c) { return !phone || c.phone === phone; }).sort(function (a, b) { return b.at - a.at; });
+            }).catch(function () { return []; });
+        },
+        remove: function (phone) {
+            return copies.list(phone).then(function (all) { return copies.run('readwrite', function (st) { all.forEach(function (c) { st.delete(c.id); }); }); });
+        },
+        // Called by the screens a shopkeeper stays on (Home, a new bill, Udhar):
+        // at most every 6 hours, one copy per day, the last 3 days are kept.
+        auto: function () {
+            setTimeout(function () {
+                window.KK.me.then(function (me) { if (!me.staff_mode && !me.demo) return copies.save(me); }).catch(function () {});
+            }, 800);
+        },
+        save: function (shop, always) {
+            return copies.list(shop.phone).then(function (have) {
+                if (!always && have[0] && Date.now() - have[0].at < 6 * 36e5) return have[0];
+                return fetch('/export/backup.json', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+                    if (!r.ok) throw new Error('backup ' + r.status);
+                    return r.text();
+                }).then(function (text) {
+                    JSON.parse(text);  // never replace a good copy by half a file
+                    var c = { id: shop.phone + '-' + new Date(Date.now() + 198e5).toISOString().slice(0, always ? 19 : 10), phone: shop.phone, shop: shop.shop_name, at: Date.now(), text: text };
+                    return copies.run('readwrite', function (st) { st.put(c); have.filter(function (x) { return x.id !== c.id; }).slice(2).forEach(function (x) { st.delete(x.id); }); }).then(function () { return c; });
+                });
+            });
+        }
+    };
+
+    window.KK = { t: t, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
+                  api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies,
+                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder };
 
 
     // ---------------------------------------------------------------- staff mode
     function pinSheet(title, onSubmit) {
-        var wrap = document.createElement('div');
-        wrap.setAttribute('role', 'dialog');
-        wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:2147483002;display:flex;align-items:flex-end';
-        wrap.innerHTML = '<form style="background:#fff;width:100%;border-radius:16px 16px 0 0;padding:20px 16px calc(20px + env(safe-area-inset-bottom,0px));font:16px Inter,system-ui,sans-serif">' +
-            '<h3 style="margin:0 0 12px;font-size:18px"></h3>' +
-            '<input type="password" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="PIN" style="width:100%;box-sizing:border-box;font-size:26px;letter-spacing:.5em;text-align:center;padding:12px;border:1px solid #9AA5B1;border-radius:12px">' +
-            '<p class="kk-pin-err" role="alert" style="color:#B71C1C;min-height:20px;margin:8px 0"></p>' +
-            '<button type="submit" style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2E7D32;color:#fff;font-weight:700;font-size:17px">' + t('OK') + '</button>' +
-            '<button type="button" class="kk-pin-cancel" style="width:100%;min-height:48px;margin-top:8px;border:0;background:none;font-size:16px">' + t('Cancel') + '</button></form>';
-        wrap.querySelector('h3').textContent = t(title);
-        var input = wrap.querySelector('input'), err = wrap.querySelector('.kk-pin-err');
-        wrap.querySelector('.kk-pin-cancel').onclick = function () { wrap.remove(); };
-        wrap.querySelector('form').onsubmit = function (e) {
+        var w = sheet('<form><h3>' + esc(t(title)) + '</h3><input class="amt" type="password" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="PIN" data-focus style="margin-top:12px;letter-spacing:.4em">' +
+            '<p class="err" role="alert"></p><button type="submit" class="btn">' + esc(t('OK')) + '</button></form>');
+        var input = w.q('input');
+        w.q('form').onsubmit = function (e) {
             e.preventDefault();
-            onSubmit(input.value.replace(/\D/g, ''), function (msg) { err.textContent = t(msg || ''); input.value = ''; input.focus(); },
-                     function () { wrap.remove(); });
+            onSubmit(input.value.replace(/\D/g, ''), function (msg) { w.q('.err').textContent = t(msg || ''); input.value = ''; input.focus(); }, function () { w.close(); });
         };
-        document.body.appendChild(wrap);
-        input.focus();
     }
     function postJSON(url, body) {
         return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
@@ -374,9 +419,9 @@
         var b = document.createElement('button');
         b.type = 'button';
         b.id = 'kk-staff-banner';
-        b.style.cssText = 'position:fixed;left:12px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:2147482999;white-space:nowrap;' +
-            'background:#263238;color:#fff;border:0;border-radius:999px;padding:8px 14px;min-height:40px;font:600 14px Inter,system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)';
-        b.textContent = '🔒 ' + t('Staff mode · Unlock');
+        b.style.cssText = 'position:fixed;left:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:29;white-space:nowrap;' +
+            'background:#263238;color:#fff;border:0;border-radius:999px;padding:8px 14px;min-height:40px;font-weight:600;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)';
+        b.setAttribute('data-raw', ''); b.innerHTML = icon('lock') + ' ' + esc(t('Staff mode · Unlock'));
         b.onclick = unlockStaffMode;
         document.body.appendChild(b);
     }
@@ -391,7 +436,7 @@
             b.id = 'kk-offline';
             b.setAttribute('role', 'alert');
             b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:2147483001;background:#B71C1C;color:#fff;' +
-                'text-align:center;padding:calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;font:600 15px/1.3 Inter,system-ui,sans-serif';
+                'text-align:center;padding:calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;font-weight:600;font-size:15px;line-height:1.3';
             b.textContent = t('No internet. Changes may not be saved.');
             document.body.appendChild(b);
         } else if (!show && b) {
@@ -401,44 +446,31 @@
     }
 
     // ---------------------------------------------------------------- start
+    var PUBLIC = /^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash|pricing)?$/;
+    // Who is signed in; asked once per screen and shared (KK.me.then(...)).
+    window.KK.me = PUBLIC.test(location.pathname) ? new Promise(function () {}) :
+        fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.json(); });
+    window.KK.me.catch(function () {});
     document.addEventListener('DOMContentLoaded', function () {
         try {
             var saved = JSON.parse(sessionStorage.getItem('kk_toast') || 'null');
             sessionStorage.removeItem('kk_toast');
             if (saved && Date.now() - saved.at < 6000) toast(saved.m, saved.e ? 'error' : 'ok', true);
         } catch (e) {}
-        if (getLang() === 'hi') {
-            document.documentElement.lang = 'hi';
-            translateNode(document.body);
-            var pending = false;
-            new MutationObserver(function (muts) {
-                if (pending) return;
-                pending = true;
-                setTimeout(function () {
-                    pending = false;
-                    muts.forEach(function (m) {
-                        m.addedNodes.forEach(function (n) {
-                            if (n.nodeType === 1) translateNode(n);
-                            else if (n.nodeType === 3 && n.parentNode) translateNode(n.parentNode);
-                        });
-                    });
-                }, 50);
-            }).observe(document.body, { childList: true, subtree: true });
-        }
         var picker = document.getElementById('kk-lang-select');
-        if (picker) {
-            picker.value = getLang();
-            picker.addEventListener('change', function () { setLang(picker.value); });
-        }
+        if (picker) { picker.value = lang; picker.addEventListener('change', function () { setLang(picker.value); }); }
         if (navigator.onLine === false) offlineBanner(true);
-        if (!/^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash)?$/.test(location.pathname)) {
-            fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
-                .then(function (r) { return r.json(); })
-                .then(function (st) {
-                    if (st.staff_mode) staffBanner();
-                    if (st.staff_mode && /[?&]locked=1/.test(location.search)) toast('Owner PIN needed for that screen.', 'error');
-                }).catch(function () {});
-        }
+        window.KK.me.then(function (st) {
+            if (st.staff_mode) staffBanner();
+            if (st.staff_mode && /[?&]locked=1/.test(location.search)) toast('Owner PIN needed for that screen.', 'error');
+        }).catch(function () {});
+        // Keyboard open inside the Android app: the window gets short, so the
+        // bottom bars would sit on top of the box being typed in.
+        var tall = window.innerHeight;
+        window.addEventListener('resize', function () {
+            tall = Math.max(tall, window.innerHeight);
+            document.body.classList.toggle('typing', window.innerHeight < tall - 180);
+        });
         window.addEventListener('offline', function () { offlineBanner(true); });
         window.addEventListener('online', function () { offlineBanner(false); });
     });

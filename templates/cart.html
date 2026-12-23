@@ -1,1197 +1,302 @@
-<!DOCTYPE html>
+{% set title = 'New bill' %}<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cart - Kirana Konnect</title>
-    <link rel="stylesheet" href="/static/css/tailwind.css">
-    <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
-    <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#4CAF50">
-    <style>::-webkit-scrollbar { display: none;}</style>
-    
-<style>
-      body {
-        font-family: 'Inter', sans-serif !important;
-      }
-      
-      /* Preserve Font Awesome icons */
-      .fa, .fas, .far, .fal, .fab {
-        font-family: "Font Awesome 6 Free", "Font Awesome 6 Brands" !important;
-      }
-      
-      .edit-button {
-        position: absolute;
-        z-index: 10; /* must stay below the z-50 modal overlays */
-        top: 8px;
-        right: 40px;
-        background: rgba(255, 255, 255, 0.9);
-        border: 1px solid #e5e7eb;
-        border-radius: 6px;
-        padding: 4px 8px;
-        font-size: 11px;
-        color: #4CAF50;
-        cursor: pointer;
-        transition: all 0.2s;
-      }
-      
-      .edit-button:hover {
-        background: #4CAF50;
-        color: white;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-      }
-    </style>
+    {% include '_head.html' %}
+    <script src="{{ asset('js/udhar.js') }}"></script>
     <style>
-      ::-webkit-scrollbar {
-        display: none;
-      }
-
-      html, body {
-        -ms-overflow-style: none;
-        scrollbar-width: none;
-      }
+        .ln { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; padding: 8px 12px; border-top: 1px solid #EEF1EE; }
+        .ln:first-child { border-top: 0; }
+        .ln .open { grid-column: 1 / -1; display: flex; gap: 12px; justify-content: space-between; border: 0; background: none; text-align: left; padding: 4px 0; min-height: 40px; }
+        .ln .t { font-weight: 700; line-height: 1.3; } .ln .sum { font-weight: 800; white-space: nowrap; }
+        .ln .st { display: flex; align-items: center; } .ln .st button { width: 48px; height: 48px; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; font-size: 22px; font-weight: 700; }
+        .ln .st span { min-width: 64px; text-align: center; font-weight: 700; }
+        .find { position: absolute; left: 0; right: 0; top: 54px; z-index: 15; box-shadow: 0 10px 28px rgba(0,0,0,.18); max-height: 56vh; overflow: auto; margin: 0; }
     </style>
-    <script src="/static/js/app-ui.js"></script>
-    <script src="/static/js/scanner.js" defer></script>
 </head>
-<body class="font-poppins bg-gray-50">
-    <!-- Header Section -->
-    <header id="header" class="bg-white shadow-sm fixed top-0 left-0 right-0 z-20">
-        <div class="flex items-center justify-between p-4">
-            <button class="p-2 rounded-full hover:bg-gray-100" onclick="goBack()">
-                <i class="fa-solid fa-arrow-left text-dark text-lg"></i>
-            </button>
-            <h1 class="text-lg font-bold text-dark">Cart</h1>
-            <div class="w-10"></div>
-        </div>
-    </header>
-
-    <!-- Shop Info Section -->
-    <div id="shop-info" class="bg-white shadow-sm mt-16 p-3 border-b">
-        <div class="text-center">
-            <h2 class="text-base font-bold text-dark">Kirana Konnect</h2>
-            <h3 class="text-sm font-semibold text-dark mt-1"></h3>
-            <p class="text-xs text-gray-600 mt-1"></p>
-            <p class="text-xs text-gray-600"></p>
-        </div>
+<body class="dock">
+<header class="top"><div class="bar">
+    <a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a>
+    <h1>New bill</h1>
+    <button type="button" class="ib" id="clear" aria-label="Empty the bill" hidden>{{ icon('trash') }}</button>
+    <a class="ib" href="/bills" aria-label="Old bills">{{ icon('bill') }}</a>
+</div></header>
+<main>
+    <div class="with" style="margin-bottom:10px" id="finder">
+        {{ icon('search') }}
+        <input id="q" type="search" autocomplete="off" placeholder="Type item name" aria-label="Search item">
+        <button type="button" class="ib" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button>
+        <div class="list find" id="found" hidden></div>
     </div>
+    <div class="list" id="lines" hidden></div>
+    <div class="empty" id="none" hidden>{{ icon('basket') }}<p><b>The bill is empty</b></p><p>Search an item above or scan its barcode.</p></div>
+    <button type="button" class="btn line-b" id="loose" style="margin-top:0">{{ icon('plus') }}Add without item name (only ₹)</button>
 
-    <!-- Bill Type Selection -->
-    <div id="bill-type-section" class="px-4 py-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="flex justify-center">
-                <div class="flex bg-gray-100 rounded-full p-1 w-full max-w-md">
-                    <button id="billing-tab" class="flex-1 py-2 px-2 rounded-full bg-primary text-white font-medium text-xs text-center" onclick="showBillingTab()">
-                        Billing
-                    </button>
-                    <button id="customer-tab" class="flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs text-center" onclick="showCustomerTab()">
-                        Customer
-                    </button>
-                    <button id="new-customer-tab" class="flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs text-center" onclick="showNewCustomerTab()">
-                        New Customer
-                    </button>
-                </div>
-            </div>
-            
-            <!-- Bill Number Section -->
-            <div id="bill-section" class="mt-3">
-                <div class="text-center mb-3">
-                    <p class="text-xs text-gray-600">Bill No:</p>
-                    <p class="text-sm font-medium text-gray-500">Given after the bill is saved</p>
-                </div>
-                <div class="border-t pt-3">
-                    <p class="text-xs text-gray-600 mb-2">Add name to bill (optional):</p>
-                    <input type="text" id="bill-customer-name" placeholder="Enter customer name for bill" class="w-full p-2 border border-gray-200 rounded-lg text-sm">
-                </div>
-            </div>
-
-            <!-- Customer Search Section -->
-            <div id="customer-section" class="mt-3 hidden">
-                <div class="relative">
-                    <input type="text" placeholder="Search customer..." class="w-full p-2 border border-gray-200 rounded-lg pr-10 text-sm" onclick="openSearch()">
-                    <i class="fa-solid fa-search absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
-                </div>
-                <div id="selected-customer" class="mt-2 hidden">
-                    <div class="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center justify-between">
-                        <div>
-                            <p id="selected-customer-name" class="font-medium text-dark text-sm"></p>
-                            <p id="selected-customer-info" class="text-xs text-gray-600"></p>
-                        </div>
-                        <button onclick="clearSelectedCustomer()" class="text-gray-400 hover:text-danger p-1">
-                            <i class="fa-solid fa-times"></i>
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- New Customer Section -->
-            <div id="new-customer-section" class="mt-3 hidden">
-                <div class="space-y-2">
-                    <input type="text" id="new-customer-name" placeholder="Customer Name" class="w-full p-2 border border-gray-200 rounded-lg text-sm">
-                    <input type="tel" id="new-customer-phone" placeholder="Contact Number" class="w-full p-2 border border-gray-200 rounded-lg text-sm">
-                    <button class="w-full bg-primary text-white py-2 rounded-lg font-medium text-sm" onclick="saveNewCustomer()">Save Customer</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Cart Items List -->
-    <div id="cart-items" class="px-4 space-y-2 mb-4">
-        <!-- Cart items will be rendered here dynamically -->
-    </div>
-
-    <!-- Add More Items Section -->
-    <div id="add-items-section" class="px-4 mb-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="flex justify-center">
-                <button id="add-items-btn" class="flex items-center justify-center bg-secondary text-white rounded-full px-6 py-3 font-medium text-sm hover:bg-blue-600 transition-colors" onclick="addMoreItems()">
-                    <i class="fa-solid fa-plus mr-2"></i>
-                    Add More Items to Cart
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Tax & Offer Section -->
-    <div id="tax-offer-section" class="px-4 mb-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="grid grid-cols-2 gap-3">
-                <button id="tax-btn" class="p-3 border-2 border-gray-200 rounded-xl text-center hover:border-primary hover:bg-primary/10" onclick="toggleTax()">
-                    <i class="fa-solid fa-percentage text-primary text-lg mb-1"></i>
-                    <p class="text-xs font-medium text-primary">Add Tax</p>
-                </button>
-                <button id="offer-btn" class="p-3 border-2 border-gray-200 rounded-xl text-center hover:border-accent hover:bg-accent/10" onclick="toggleOffer()">
-                    <i class="fa-solid fa-tag text-gray-600 text-lg mb-1"></i>
-                    <p class="text-xs font-medium text-gray-600">Add Offer</p>
-                </button>
-            </div>
-            
-            <!-- Tax Section -->
-            <div id="tax-section" class="mt-3">
-                <div class="space-y-1">
-                    <div class="flex justify-between">
-                        <span class="text-gray-600 text-sm">Subtotal</span>
-                        <span class="font-medium text-sm" id="subtotal">₹955</span>
-                    </div>
-                    <div id="disc-row" class="flex justify-between hidden">
-                        <span class="text-gray-600 text-sm">Discount</span>
-                        <span class="font-medium text-sm" id="disc-amt" style="color:#C62828">− ₹0</span>
-                    </div>
-                    <div id="gst-row" class="flex justify-between items-center hidden">
-                        <label for="gst-rate" class="text-gray-600 text-sm" title="Used for items that have no GST % of their own">GST
-                            <select id="gst-rate" onchange="calculateTotals()" class="ml-1 border border-gray-300 rounded-md px-2 py-1 text-sm">
-                                <option value="5">5%</option>
-                                <option value="12">12%</option>
-                                <option value="18">18%</option>
-                            </select>
-                        </label>
-                        <span class="font-medium text-sm" id="gst">₹0.00</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Offer Section -->
-            <div id="offer-section" class="mt-3 hidden">
-                <!-- Bill discount: type rupees OR percent (the other box clears). -->
-                <div class="grid grid-cols-2 gap-2">
-                    <div><label for="disc-rs" class="text-xs text-gray-600">Discount ₹</label>
-                        <input type="text" inputmode="decimal" id="disc-rs" placeholder="e.g. 20" class="w-full p-2 border border-gray-200 rounded-lg text-sm" oninput="document.getElementById('disc-pct').value='';calculateTotals()"></div>
-                    <div><label for="disc-pct" class="text-xs text-gray-600">Discount %</label>
-                        <input type="text" inputmode="decimal" id="disc-pct" placeholder="e.g. 5" class="w-full p-2 border border-gray-200 rounded-lg text-sm" oninput="document.getElementById('disc-rs').value='';calculateTotals()"></div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Total Amount -->
-    <div id="total-section" class="px-4 mb-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="flex justify-between items-center">
-                <span class="text-lg font-bold text-dark">Total Amount</span>
-                <span class="text-xl font-bold text-primary" id="total">₹1,126.90</span>
-            </div>
-        </div>
-    </div>
-
-    <!-- Bill Generated By -->
-    <div id="generated-by-section" class="px-4 mb-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="flex items-center justify-between">
-                <span class="text-gray-600 font-medium text-sm">Bill Generated By:</span>
-                <select id="bill-generator" class="p-2 border border-gray-200 rounded-lg bg-white text-sm min-w-0 flex-1 ml-2">
-                    <option>Anil Kumar (Cashier)</option>
-                    <option>Rajesh Sharma (Owner)</option>
-                    <option>Priya Singh (Manager)</option>
-                </select>
-            </div>
-        </div>
-    </div>
-
-    <!-- Payment Method -->
-    <div id="payment-section" class="px-4 mb-3">
-        <div class="bg-white rounded-xl shadow-sm p-3">
-            <div class="flex justify-center mb-3">
-                <div class="flex bg-gray-100 rounded-full p-1 w-full max-w-xs">
-                    <button id="credit-payment" class="flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs" onclick="selectPayment('credit')">
-                        Udhar
-                    </button>
-                    <button id="cash-payment" class="flex-1 py-2 px-2 rounded-full bg-primary text-white font-medium text-xs" onclick="selectPayment('cash')">
-                        Cash
-                    </button>
-                    <button id="online-payment" class="flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs" onclick="selectPayment('online')">
-                        Online
-                    </button>
-                    <button id="split-payment" class="flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs" onclick="selectPayment('split')">
-                        Split
-                    </button>
-                </div>
-            </div>
-
-            <!-- Online Payment Section -->
-            <div id="online-payment-section" class="hidden">
-                <div class="space-y-2">
-                    <!-- Customer scans this with GPay / PhonePe / Paytm; amount is filled in. -->
-                    <div id="cart-upi" style="text-align:center">
-                        <div id="cart-upi-qr" style="display:flex;justify-content:center"></div>
-                        <p id="cart-upi-text" class="text-sm text-gray-600" style="margin-top:6px"></p>
-                    </div>
-                    <label for="payment-ref" class="text-sm text-gray-700">UPI / transaction reference (optional)</label>
-                    <input type="text" id="payment-ref" maxlength="40" autocomplete="off" placeholder="e.g. last 4-6 digits of UPI Ref No." class="w-full p-2 border border-gray-200 rounded-lg text-sm">
-                </div>
-            </div>
-
-            <!-- Split Payment Section -->
-            <div id="split-payment-section" class="hidden">
-                <div class="space-y-2">
-                    <div class="flex items-center space-x-2">
-                        <input type="number" id="split-amount" placeholder="Enter amount" class="flex-1 p-2 border border-gray-200 rounded-lg text-sm">
-                        <button id="apply-split" class="bg-primary text-white px-3 py-2 rounded-lg text-xs font-medium" onclick="applySplit()">Apply</button>
-                    </div>
-                    <div id="remaining-amount" class="hidden">
-                        <p class="text-sm text-gray-600 mb-2">Remaining: <span id="remaining-value" class="font-bold">₹0</span></p>
-                        <div class="grid grid-cols-3 gap-2">
-                            <button id="remaining-cash" class="py-2 px-3 border border-gray-300 rounded-lg text-xs" onclick="selectRemaining('cash')">Cash</button>
-                            <button id="remaining-online" class="py-2 px-3 border border-gray-300 rounded-lg text-xs" onclick="selectRemaining('online')">Online</button>
-                            <button id="remaining-credit" class="py-2 px-3 border border-gray-300 rounded-lg text-xs" onclick="selectRemaining('credit')">Credit</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Generate Bill Button -->
-    <div id="generate-bill-section" class="px-4 pb-24">
-        <button class="w-full bg-primary text-white py-3 rounded-xl font-bold text-base shadow-md" onclick="generateBill()">
-            Generate Bill
+    <div id="rest" hidden>
+        <button type="button" class="list it" id="who" style="margin-top:12px">
+            <span class="pic">{{ icon('user') }}</span>
+            <span class="mid"><span class="t" id="who-name"></span><span class="muted" id="who-info"></span></span>
+            <span id="who-end">{{ icon('right') }}</span>
         </button>
-    </div>
 
-    <!-- Edit Item Modal -->
-    <!-- Edit Item Modal: mirrors the Add-to-Cart floating window -->
-    <div id="edit-modal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden">
-        <div class="flex items-center justify-center min-h-screen p-4 pb-24">
-            <div class="bg-white rounded-lg w-full max-w-sm mx-auto max-h-screen overflow-y-auto">
-                <div class="flex items-center justify-between p-4 border-b border-gray-200">
-                    <h3 class="text-lg font-bold text-dark">Edit Item</h3>
-                    <button onclick="closeEditModal()" class="p-1 hover:bg-gray-100 rounded">
-                        <i class="fa-solid fa-times text-gray-600"></i>
-                    </button>
-                </div>
-
-                <div class="p-4">
-                    <!-- Product Info -->
-                    <div class="flex items-center space-x-3 mb-4 p-3 bg-gray-50 rounded-lg">
-                        <div class="w-12 h-12 rounded bg-gray-200 flex items-center justify-center">
-                            <i class="fa-solid fa-box text-gray-500"></i>
-                        </div>
-                        <div class="flex-1">
-                            <h4 id="edit-product-name" class="font-medium text-dark"></h4>
-                            <p id="edit-product-rate" class="text-sm text-gray-600"></p>
-                        </div>
-                    </div>
-
-                    <!-- Input Method Selection (weight-based items) -->
-                    <div id="edit-input-method" class="mb-4 hidden">
-                        <label class="block text-sm font-medium text-dark mb-3">Select Input Method</label>
-                        <div class="space-y-2">
-                            <label class="flex items-center space-x-3 cursor-pointer p-3 bg-gray-50 rounded-lg hover:bg-gray-100">
-                                <input type="radio" name="editInputMethod" value="quantity" class="text-orange-500 focus:ring-orange-500" checked>
-                                <span class="text-sm font-medium text-dark">Enter Quantity</span>
-                            </label>
-                            <label class="flex items-center space-x-3 cursor-pointer p-3 bg-gray-50 rounded-lg hover:bg-gray-100">
-                                <input type="radio" name="editInputMethod" value="price" class="text-orange-500 focus:ring-orange-500">
-                                <span class="text-sm font-medium text-dark">Enter Price</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Quantity Section -->
-                    <div id="edit-quantity-section" class="mb-4">
-                        <label class="block text-sm font-medium text-dark mb-3">Quantity</label>
-                        <div id="edit-unit-input" class="flex items-center justify-center space-x-2">
-                            <button onclick="editAdjustQty(-1)" class="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center hover:bg-gray-200">
-                                <i class="fa-solid fa-minus text-gray-600 text-sm"></i>
-                            </button>
-                            <input type="number" id="edit-qty-input" value="1" min="1" class="w-20 px-2 py-2 border border-gray-300 rounded-lg text-center font-medium text-base">
-                            <button onclick="editAdjustQty(1)" class="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center hover:bg-gray-200">
-                                <i class="fa-solid fa-plus text-gray-600 text-sm"></i>
-                            </button>
-                        </div>
-                        <div id="edit-weight-input" class="flex items-center justify-center space-x-2 hidden">
-                            <input type="number" id="edit-weight-qty" value="1" min="0" step="0.001" class="w-24 px-2 py-2 border border-gray-300 rounded-lg text-center font-medium text-base">
-                            <select id="edit-weight-unit" class="w-20 px-1 py-2 border border-gray-300 rounded-lg font-medium text-sm">
-                                <option value="kg">Kg</option>
-                                <option value="gm">Gm</option>
-                            </select>
-                        </div>
-                        <p class="text-xs text-gray-500 mt-2 text-center">Tap + or - to adjust quantity</p>
-                    </div>
-
-                    <!-- Price Section (weight-based, Enter Price mode) -->
-                    <div id="edit-price-section" class="mb-4 hidden">
-                        <label class="block text-sm font-medium text-dark mb-3">Price</label>
-                        <div class="flex items-center space-x-2">
-                            <span class="text-lg font-medium text-gray-600 flex-shrink-0">₹</span>
-                            <input type="number" id="edit-price-input" value="0" min="0" step="0.01" class="flex-1 px-3 py-3 border-2 border-orange-300 rounded-lg text-center font-medium text-lg min-w-0">
-                        </div>
-                    </div>
-
-                    <!-- Live Calculation -->
-                    <div class="mb-4 p-4 bg-blue-50 rounded-lg">
-                        <div class="flex justify-between items-center mb-2">
-                            <span class="text-sm text-gray-600">Quantity:</span>
-                            <span id="edit-calc-qty" class="text-sm font-medium text-dark">1 Unit</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm text-gray-600">Total Price:</span>
-                            <span id="edit-calc-price" class="text-lg font-bold text-green-600">₹0</span>
-                        </div>
-                    </div>
-
-                    <!-- Dates (optional) -->
-                    <div class="grid grid-cols-2 gap-2 mb-4">
-                        <div>
-                            <label class="block text-xs font-medium text-gray-700 mb-1">MFG Date</label>
-                            <input type="date" id="edit-item-mfg" class="w-full p-2 border border-gray-200 rounded-lg text-xs">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-medium text-gray-700 mb-1">EXP Date</label>
-                            <input type="date" id="edit-item-exp" class="w-full p-2 border border-gray-200 rounded-lg text-xs">
-                        </div>
-                    </div>
-
-                    <div class="flex space-x-3">
-                        <button onclick="closeEditModal()" class="flex-1 py-3 px-4 bg-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-300 transition-colors">
-                            Cancel
-                        </button>
-                        <button onclick="saveEditedItem()" class="flex-1 py-3 px-4 bg-orange-500 text-white rounded-lg font-medium hover:bg-orange-600 transition-colors">
-                            Update Item
-                        </button>
-                    </div>
-                </div>
+        <section class="card">
+            <h2>How is it paid?</h2>
+            <div class="seg" id="mode">
+                <button type="button" data-m="cash" aria-pressed="true">Cash</button>
+                <button type="button" data-m="online" aria-pressed="false">UPI</button>
+                <button type="button" data-m="credit" aria-pressed="false">Udhar</button>
+                <button type="button" data-m="split" aria-pressed="false">Mixed</button>
             </div>
-        </div>
+            <div id="m-online" hidden>
+                <div id="qr" style="display:flex;justify-content:center;margin-top:12px"></div>
+                <p class="muted" id="qr-text" style="text-align:center"></p>
+                <label for="ref">UPI number / note <span class="muted">(optional)</span></label><input id="ref" maxlength="50" autocomplete="off">
+            </div>
+            <div id="m-split" hidden>
+                <p class="hint">Type what you got now. The rest goes to udhar.</p>
+                <div class="two"><div><label for="s-cash">Cash (₹)</label><input id="s-cash" inputmode="decimal" autocomplete="off"></div>
+                <div><label for="s-online">UPI (₹)</label><input id="s-online" inputmode="decimal" autocomplete="off"></div></div>
+                <p class="line" style="margin-top:8px;border:0"><span>Udhar</span><span id="s-credit" data-raw class="out"></span></p>
+            </div>
+        </section>
+
+        <section class="card">
+            <button type="button" class="it" id="disc-open" style="padding:0;min-height:48px;border:0"><span class="mid"><b>Discount</b></span><span class="end" id="disc-now" data-raw></span>{{ icon('down') }}</button>
+            <div id="disc" hidden><div class="two"><div><label for="d-rs">In rupees (₹)</label><input id="d-rs" inputmode="decimal" autocomplete="off"></div>
+                <div><label for="d-pct">In percent (%)</label><input id="d-pct" inputmode="decimal" autocomplete="off"></div></div></div>
+            <div id="gst-box" hidden style="border-top:1px solid #EEF1EE;margin-top:8px">
+                <label class="tick"><input type="checkbox" id="gst"> <span>GST bill</span></label>
+                <div class="seg" id="gst-kind" hidden><button type="button" data-g="in" aria-pressed="true">GST is in the price</button><button type="button" data-g="out" aria-pressed="false">Add GST on top</button></div>
+                <p class="hint" id="gst-miss" hidden></p>
+            </div>
+            <div id="by-box" hidden style="border-top:1px solid #EEF1EE;margin-top:8px"><label for="by">Who is billing?</label><select id="by"></select></div>
+        </section>
+
+        <section class="card" id="sums"></section>
     </div>
+</main>
+<div class="dockbar no-print" id="dock" hidden><div class="two" style="align-items:center">
+    <div style="flex:0 1 auto"><span class="muted">Total</span><br><b data-raw id="total" style="font-size:24px;line-height:1.1;white-space:nowrap"></b></div>
+    <button type="button" class="btn" id="make">{{ icon('check') }}Make bill</button>
+</div></div>
+{% include '_nav.html' %}
+<script>
+(function () {
+    const $ = id => document.getElementById(id), { t, esc, inr, qty, num, round } = KK;
+    let items = KKCart.read(), stock = {}, all = [], shop = {}, customer = null, saving = false;
+    try { customer = JSON.parse(sessionStorage.getItem('kk_bill_customer') || 'null'); } catch (e) {}
 
-    <script>
-        // Cart items storage
-        // Cart starts EMPTY. (It used to start with 6 hard-coded demo items, which
-        // reappeared every time the cart was emptied and could be billed for real.)
-        let cartItems = [];
+    // ---------------------------------------------------------------- sums
+    // The server works all of this out again; it must agree within 1 rupee.
+    const offerOf = x => (!x.custom && !x.own_rate && (stock[x.product_id] || {}).offer_percent) || 0;
+    const rateOf = x => { const r = (stock[x.product_id] || {}).gst_rate; return r == null ? 0 : r; };
+    function sums() {
+        const sub = round(items.reduce((s, x) => s + x.price, 0));
+        const offer = round(items.reduce((s, x) => s + x.price * offerOf(x) / 100, 0));
+        const rs = num($('d-rs').value) || 0, pct = Math.min(num($('d-pct').value) || 0, 100);
+        const own = rs > 0 ? rs : (sub - offer) * pct / 100;
+        const discount = round(Math.min(offer + own, sub)), keep = sub ? (sub - discount) / sub : 0;
+        const inside = gstKind() !== 'out', gstOn = $('gst').checked && !!shop.gst_number;
+        const gst = gstOn ? round(items.reduce((s, x) => s + x.price * keep * rateOf(x) / (inside ? 100 + rateOf(x) : 100), 0)) : 0;
+        return { sub, offer: Math.min(offer, discount), discount, gst, gstOn, inside, total: round(sub - discount + (inside ? 0 : gst)) };
+    }
+    const mode = KK.segment($('mode'), 'm', m => {
+        paintPay();
+        if (m === 'credit' && !(customer && customer.id)) chooseCustomer('Who is taking udhar?');
+    });
+    const gstKind = KK.segment($('gst-kind'), 'g', () => paint());
+    function split() {
+        const total = sums().total, cash = num($('s-cash').value) || 0, online = num($('s-online').value) || 0;
+        return { cash, online, credit: round(total - cash - online) };
+    }
 
-        let currentTab = 'billing';
-        // GST is OFF by default and can only be switched on when the shop has
-        // saved a GSTIN: unregistered shops must not charge GST, and most
-        // kirana goods are 0/5/12% - not a flat 18%.
-        let taxEnabled = false;
-        let shopGstin = null;
-        let shopUpi = null, shopName = '';
-        function gstRate() {
-            const el = document.getElementById('gst-rate');
-            return el ? (parseFloat(el.value) || 0) / 100 : 0;
+    // ---------------------------------------------------------------- paint
+    function paint() {
+        const any = items.length > 0, s = sums();
+        $('lines').hidden = $('rest').hidden = $('dock').hidden = $('clear').hidden = !any; $('none').hidden = any;
+        $('lines').innerHTML = items.map((x, i) => {
+            const loose = KKCart.loose(x), unit = x.unit === 'Ltr' ? 'L' : loose ? 'kg' : '';
+            return `<div class="ln"><button type="button" class="open" data-edit="${i}" aria-label="${esc(t('Change'))} ${esc(x.name)}"><span class="t" data-raw>${esc(x.custom && x.name === 'Saaman' ? t('Goods') : x.name)}</span><span class="sum" data-raw>${inr(x.price)}</span></button>
+                <span class="muted" data-raw>${x.custom ? '' : inr(x.unit_price) + (unit ? '/' + unit : '')}${offerOf(x) ? ' · <b class="in">' + esc(t('offer')) + ' ' + offerOf(x) + '%</b>' : ''}</span>
+                ${x.custom ? `<button type="button" class="ib" data-del="${i}" aria-label="${esc(t('Remove'))}">${KK.icon('trash')}</button>` :
+                `<div class="st"><button type="button" data-less="${i}" aria-label="${esc(t('Less'))}">${(loose ? x.quantity <= 0.25 : x.quantity <= 1) ? KK.icon('trash', ' style="width:17px"') : '−'}</button><span data-raw>${qty(x.quantity, unit)}</span><button type="button" data-more="${i}" aria-label="${esc(t('More'))}">+</button></div>`}</div>`;
+        }).join('');
+        $('who-name').textContent = customer ? customer.name : t('Customer name'); $('who-name').toggleAttribute('data-raw', !!customer);
+        $('who-info').innerHTML = customer ? (customer.id ? '<span data-raw>' + esc(customer.phone || '') + (customer.balance > 0 ? (customer.phone ? ' · ' : '') + esc(t('Old udhar')) + ' ' + inr(customer.balance) : '') + '</span>' : esc(t('Only the name on the bill'))) : esc(t('Needed only for udhar'));
+        $('who-end').innerHTML = customer ? KK.icon('close') : KK.icon('right');
+        $('gst-box').hidden = !shop.gst_number; $('gst-kind').hidden = !s.gstOn;
+        const miss = items.filter(x => (stock[x.product_id] || {}).gst_rate == null).length;
+        $('gst-miss').hidden = !s.gstOn || !miss; $('gst-miss').textContent = t('{n} items have no GST % set, so 0% is used.', { n: miss });
+        $('disc-now').textContent = s.discount ? '− ' + inr(s.discount) : t('Add');
+        const row = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
+        $('sums').innerHTML = row(items.length === 1 ? '1 item' : t('{n} items', { n: items.length }), inr(s.sub)) + (s.offer ? row('Expiry offer', '− ' + inr(s.offer), 'in') : '') +
+            (s.discount - s.offer > 0.004 ? row('Discount', '− ' + inr(s.discount - s.offer), 'in') : '') + (s.gstOn ? row(s.inside ? 'GST (in the price)' : 'GST', inr(s.gst)) : '') +
+            `<p class="big"><span>${esc(t('Total'))}</span><span data-raw>${inr(s.total)}</span></p>`;
+        $('total').textContent = inr(s.total);
+        paintPay();
+    }
+    let qrFor = '';
+    function paintPay() {
+        const m = mode(), s = sums();
+        $('m-online').hidden = m !== 'online'; $('m-split').hidden = m !== 'split';
+        if (m === 'split') { const c = split().credit; $('s-credit').textContent = c >= 0 ? inr(c) : t('Too much by {amount}', { amount: inr(-c) }); }
+        if (m === 'online') {
+            const link = shop.upi_id ? KK.upiLink(shop.upi_id, shop.shop_name, s.total, 'Bill') : '';
+            if (link !== qrFor) { qrFor = link; $('qr').innerHTML = ''; if (link && s.total > 0) KK.qr($('qr'), link, 190); }
+            $('qr-text').textContent = shop.upi_id ? shop.upi_id : t('Save your UPI ID in Shop settings to show a payment QR here.');
         }
-        let offerEnabled = false;
-        let editingItemIndex = -1;
+    }
+    function save() { KKCart.write(items); paint(); }
 
-        // Load cart from localStorage
-        function loadCart() {
-            try {
-                const saved = localStorage.getItem('kiranakonnect_persistent_cart');
-                if (saved) {
-                    const items = JSON.parse(saved);
-                    if (Array.isArray(items)) {
-                        cartItems = items;
-                    }
-                }
-            } catch (error) {
-                console.error('Error loading cart:', error);
-            }
-        }
-
-        // Save cart to localStorage
-        function saveCart() {
-            try {
-                localStorage.setItem('kiranakonnect_persistent_cart', JSON.stringify(cartItems));
-            } catch (error) {
-                console.error('Error saving cart:', error);
-            }
-        }
-
-        // Check for new items from inventory
-        function checkNewItems() {
-            try {
-                const newItems = localStorage.getItem('kiranakonnect_cart');
-                if (newItems) {
-                    const items = JSON.parse(newItems);
-                    if (items.length > 0) {
-                        items.forEach(item => {
-                            cartItems.push({
-                                id: Date.now() + Math.random(),
-                                product_id: item.product_id || item.id || null,
-                                name: item.name,
-                                quantity: item.quantity || 1,
-                                unit: item.unit || 'Piece',
-                                price: parseFloat(item.price || item.totalPrice || 0),
-                                mfgDate: item.mfgDate || '',
-                                expDate: item.expDate || '',
-                                showDates: !!(item.mfgDate && item.expDate)
-                            });
-                        });
-                        localStorage.removeItem('kiranakonnect_cart');
-                        saveCart();
-                        renderCart();
-                    }
-                }
-            } catch (error) {
-                console.error('Error processing new items:', error);
-                localStorage.removeItem('kiranakonnect_cart');
-            }
-        }
-
-        // Render cart items
-        function renderCart() {
-            const container = document.getElementById('cart-items');
-            container.innerHTML = '';
-
-            if (cartItems.length === 0) {
-                container.innerHTML = `
-                    <div class="bg-white rounded-xl shadow-sm p-6 text-center">
-                        <i class="fa-solid fa-cart-shopping text-gray-300 text-4xl mb-3"></i>
-                        <p class="font-semibold text-dark">Cart is empty</p>
-                        <p class="text-sm text-gray-600 mt-1">Tap "Add More Items to Cart" below or scan a barcode.</p>
-                    </div>`;
-            }
-
-            cartItems.forEach((item, index) => {
-                const itemDiv = document.createElement('div');
-                itemDiv.className = 'bg-white rounded-xl shadow-sm p-3 relative';
-                itemDiv.id = `cart-item-${item.id}`;
-                
-                let html = `
-                    <button class="edit-button" onclick="editItem(${index})">
-                        <i class="fa-solid fa-edit mr-1"></i>Edit
-                    </button>
-                    <div class="flex items-start justify-between">
-                        <div class="flex-1 pr-20">
-                            <h3 class="font-semibold text-dark text-sm">${item.name}</h3>
-                            <div class="flex justify-between items-center mt-1">
-                                <span class="text-sm text-gray-700 font-medium">${item.quantity} ${item.unit}</span>
-                                <span class="text-lg font-bold text-primary">₹${item.price}</span>
-                            </div>
-                            ${((typeof productTax !== 'undefined' && productTax[String(item.product_id)]) || {}).offer ? `<span style="display:inline-block;margin-top:4px;font-size:12px;font-weight:700;padding:2px 8px;border-radius:10px;background:#FFF3E0;color:#E65100">Expiry offer ${productTax[String(item.product_id)].offer}% OFF</span>` : ''}
-                `;
-                
-                if (item.showDates && item.mfgDate && item.expDate) {
-                    html += `
-                            <div class="mt-2 space-y-1">
-                                <div class="flex items-center text-xs text-gray-500">
-                                    <i class="fa-solid fa-calendar mr-1"></i>
-                                    <span>MFG: ${item.mfgDate}</span>
-                                </div>
-                                <div class="flex items-center text-xs text-gray-500">
-                                    <i class="fa-solid fa-clock mr-1"></i>
-                                    <span>EXP: ${item.expDate}</span>
-                                </div>
-                                <button class="text-xs text-danger hover:underline flex items-center mt-1" onclick="removeDates(${index})">
-                                    <i class="fa-solid fa-times mr-1"></i>
-                                    Remove Dates
-                                </button>
-                            </div>
-                    `;
-                }
-
-                html += `
-                        </div>
-                        <button class="text-danger text-sm ml-3 p-1" onclick="removeItem(${index})">
-                            <i class="fa-solid fa-trash"></i>
-                        </button>
-                    </div>
-                `;
-
-                itemDiv.innerHTML = html;
-                container.appendChild(itemDiv);
-            });
-
-            calculateTotals();
-        }
-
-        // Calculate totals
-        // One place for the bill maths (screen and saved bill use the same numbers).
-        // Discount comes off first; GST is charged on what is left. Each item
-        // uses its own GST % when the product has one, else the rate chosen here.
-        let productTax = {};   // product id -> { gst_rate, hsn_code }
-        fetch('/api/products', { credentials: 'same-origin' }).then(r => r.json()).then(d => {
-            (d.products || []).forEach(p => { productTax[String(p.id)] = { gst_rate: p.gst_rate, hsn_code: p.hsn_code, offer: p.offer_percent || 0 }; });
-            if (typeof renderCart === 'function') renderCart();
-            calculateTotals();
-        }).catch(() => {});
-        function itemTax(item) {
-            const t = productTax[String(item.product_id)] || {};
-            const rate = (t.gst_rate === null || t.gst_rate === undefined) ? gstRate() * 100 : t.gst_rate;
-            return { rate: rate, hsn: t.hsn_code || null };
-        }
-        function billMaths() {
-            const r2 = v => Math.round(v * 100) / 100;
-            const subtotal = r2(cartItems.reduce((sum, item) => sum + item.price, 0));
-            let discount = 0;
-            if (offerEnabled) {
-                const rs = parseFloat((document.getElementById('disc-rs') || {}).value);
-                const pct = parseFloat((document.getElementById('disc-pct') || {}).value);
-                if (rs > 0) discount = rs; else if (pct > 0) discount = subtotal * Math.min(pct, 100) / 100;
-            }
-            // Near-expiry offers set on the Expiry screen come off automatically.
-            let offer = 0;
-            cartItems.forEach(item => { offer += item.price * ((productTax[String(item.product_id)] || {}).offer || 0) / 100; });
-            offer = r2(offer);
-            discount = r2(Math.min(Math.max(discount + offer, 0), subtotal));
-            const keep = subtotal > 0 ? (subtotal - discount) / subtotal : 0;
-            let gst = 0;
-            if (taxEnabled) cartItems.forEach(item => { gst += item.price * keep * itemTax(item).rate / 100; });
-            gst = r2(gst);
-            return { subtotal, discount, offer: Math.min(offer, discount), gst, total: r2(subtotal - discount + gst) };
-        }
-        function calculateTotals() {
-            const m = billMaths();
-            document.getElementById('subtotal').textContent = KK.inr(m.subtotal);
-            document.getElementById('gst').textContent = KK.inr(m.gst);
-            document.getElementById('total').textContent = KK.inr(m.total);
-            document.getElementById('disc-row').classList.toggle('hidden', !(m.discount > 0));
-            document.getElementById('disc-amt').textContent = '− ' + KK.inr(m.discount);
-            document.getElementById('disc-row').firstElementChild.textContent = m.offer > 0 ? (m.discount > m.offer ? 'Offer + discount' : 'Expiry offer') : 'Discount';
-            if (selectedPaymentType === 'online') drawCartUpi(m.total);
-        }
-        function drawCartUpi(total) {
-            const box = document.getElementById('cart-upi-qr'), txt = document.getElementById('cart-upi-text');
-            if (!box) return;
-            if (!shopUpi) {
-                box.innerHTML = '';
-                txt.innerHTML = 'Add your shop\'s UPI ID in <a href="/profile" style="color:#2E7D32;text-decoration:underline">Profile</a> to show a payment QR here.';
-                return;
-            }
-            if (!(total > 0)) { box.innerHTML = ''; txt.textContent = ''; return; }
-            KK.qr(box, KK.upiLink(shopUpi, shopName, total, 'Kirana bill'), 190);
-            txt.textContent = `UPI: ${shopUpi} · ${KK.inr(total)}`;
-        }
-
-        // Tab functions
-        function showBillingTab() {
-            currentTab = 'billing';
-            updateTabs();
-            document.getElementById('bill-section').classList.remove('hidden');
-            document.getElementById('customer-section').classList.add('hidden');
-            document.getElementById('new-customer-section').classList.add('hidden');
-        }
-
-        function showCustomerTab() {
-            currentTab = 'customer';
-            updateTabs();
-            document.getElementById('bill-section').classList.add('hidden');
-            document.getElementById('customer-section').classList.remove('hidden');
-            document.getElementById('new-customer-section').classList.add('hidden');
-        }
-
-        function showNewCustomerTab() {
-            currentTab = 'new-customer';
-            updateTabs();
-            document.getElementById('bill-section').classList.add('hidden');
-            document.getElementById('customer-section').classList.add('hidden');
-            document.getElementById('new-customer-section').classList.remove('hidden');
-        }
-
-        function updateTabs() {
-            const tabs = ['billing-tab', 'customer-tab', 'new-customer-tab'];
-            tabs.forEach(tab => {
-                const element = document.getElementById(tab);
-                if (tab === `${currentTab}-tab`) {
-                    element.className = 'flex-1 py-2 px-2 rounded-full bg-primary text-white font-medium text-xs text-center';
-                } else {
-                    element.className = 'flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs text-center';
-                }
-            });
-        }
-
-        // Payment functions
-        let selectedPaymentType = 'cash';
-
-        function selectPayment(type) {
-            selectedPaymentType = type;
-            if (type === 'online') setTimeout(calculateTotals, 0);
-            const buttons = ['credit-payment', 'cash-payment', 'online-payment', 'split-payment'];
-            buttons.forEach(btn => {
-                const element = document.getElementById(btn);
-                if (!element) return;
-                if (btn === `${type}-payment`) {
-                    element.className = 'flex-1 py-2 px-2 rounded-full bg-primary text-white font-medium text-xs';
-                } else {
-                    element.className = 'flex-1 py-2 px-2 rounded-full text-gray-600 font-medium text-xs';
-                }
-            });
-
-            // Show/hide payment sections
-            document.getElementById('online-payment-section').classList.toggle('hidden', type !== 'online');
-            document.getElementById('split-payment-section').classList.toggle('hidden', type !== 'split');
-
-            // Udhar needs a customer account to book the credit against
-            if (type === 'credit' && !selectedCustomer) {
-                showCustomerTab();
-                openSearch();
-            }
-        }
-
-        // Tax and offer functions
-        function toggleTax() {
-            if (!taxEnabled && !shopGstin) {
-                alert('GST can only be added after you save your GSTIN in Profile. Shops without GST registration should not charge GST.');
-                return;
-            }
-            taxEnabled = !taxEnabled;
-            const gstRow = document.getElementById('gst-row');
-            if (gstRow) gstRow.classList.toggle('hidden', !taxEnabled);
-            const btn = document.getElementById('tax-btn');
-            if (taxEnabled) {
-                btn.className = 'p-3 border-2 border-primary bg-primary/10 rounded-xl text-center';
-            } else {
-                btn.className = 'p-3 border-2 border-gray-200 rounded-xl text-center hover:border-primary hover:bg-primary/10';
-            }
-            calculateTotals();
-        }
-
-        function toggleOffer() {
-            offerEnabled = !offerEnabled;
-            const section = document.getElementById('offer-section');
-            section.classList.toggle('hidden', !offerEnabled);
-            calculateTotals();
-        }
-
-        // Other functions
-        function goBack() {
-            window.location.href = '/dashboard';
-        }
-
-        function addMoreItems() {
-            window.location.href = '/inventory';
-        }
-
-        function removeItem(index) {
-            cartItems.splice(index, 1);
-            saveCart();
-            renderCart();
-        }
-
-        function removeDates(index) {
-            cartItems[index].showDates = false;
-            saveCart();
-            renderCart();
-        }
-
-        let selectedCustomer = null;
-
-        function setSelectedCustomer(customer) {
-            selectedCustomer = customer;
-            const box = document.getElementById('selected-customer');
-            if (customer) {
-                document.getElementById('selected-customer-name').textContent = customer.name;
-                const balance = customer.outstanding_balance || 0;
-                document.getElementById('selected-customer-info').textContent =
-                    `+91 ${customer.phone}` + (balance > 0 ? ` • Udhar: ₹${balance.toFixed(2)}` : '');
-                box.classList.remove('hidden');
-            } else {
-                box.classList.add('hidden');
-            }
-        }
-
-        function clearSelectedCustomer() {
-            setSelectedCustomer(null);
-            if (selectedPaymentType === 'credit') selectPayment('cash');
-        }
-
-        function saveNewCustomer() {
-            const name = document.getElementById('new-customer-name').value.trim();
-            const phone = document.getElementById('new-customer-phone').value.trim();
-            if (!name || !phone) {
-                alert('Please enter the customer name and phone number.');
-                return;
-            }
-            fetch('/api/customers', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, phone })
-            })
-            .then(response => response.json().then(data => ({ ok: response.ok, data })))
-            .then(({ ok, data }) => {
-                if (ok && data.id) {
-                    setSelectedCustomer({ id: data.id, name: data.name, phone: data.phone, outstanding_balance: 0 });
-                    document.getElementById('new-customer-name').value = '';
-                    document.getElementById('new-customer-phone').value = '';
-                    showCustomerTab();
-                } else {
-                    alert(data.error || 'Could not save the customer.');
-                }
-            })
-            .catch(() => alert('Network error - customer not saved.'));
-        }
-
-        function applySplit() {
-            const amount = document.getElementById('split-amount').value;
-            const total = cartItems.reduce((sum, item) => sum + item.price, 0);
-            const remaining = total - parseFloat(amount || 0);
-            
-            document.getElementById('remaining-value').textContent = `₹${remaining.toFixed(2)}`;
-            document.getElementById('remaining-amount').classList.remove('hidden');
-        }
-
-        function selectRemaining(type) {
-            const buttons = ['remaining-cash', 'remaining-online', 'remaining-credit'];
-            buttons.forEach(btn => {
-                const element = document.getElementById(btn);
-                if (btn === `remaining-${type}`) {
-                    element.className = 'py-2 px-3 border border-primary bg-primary text-white rounded-lg text-xs';
-                } else {
-                    element.className = 'py-2 px-3 border border-gray-300 rounded-lg text-xs';
-                }
-            });
-        }
-
-        function generateBill() {
-            if (cartItems.length === 0) {
-                alert('The cart is empty. Add items before generating a bill.');
-                return;
-            }
-            if (selectedPaymentType === 'credit' && !selectedCustomer) {
-                alert('Udhar sales need a customer. Please select one from the Customer tab.');
-                showCustomerTab();
-                openSearch();
-                return;
-            }
-
-            const items = cartItems.map(item => {
-                const unitLower = (item.unit || '').toLowerCase();
-                const isWeight = WEIGHT_UNITS.includes(unitLower) || !!item.isWeightBased;
-                const qtyInKg = isWeight ? (unitLower === 'gm' ? item.quantity / 1000 : item.quantity) : null;
-                const unitPrice = isWeight
-                    ? (item.unit_price_per_kg || (qtyInKg > 0 ? item.price / qtyInKg : item.price))
-                    : (item.unit_price || (item.quantity > 0 ? item.price / item.quantity : item.price));
-                return {
-                    product_id: item.product_id || null,
-                    name: item.name,
-                    quantity: item.quantity,
-                    unit_price: parseFloat(unitPrice.toFixed(2)),
-                    total_price: item.price,
-                    weight: isWeight ? qtyInKg : null,
-                    price_per_kg: isWeight ? parseFloat(unitPrice.toFixed(2)) : null,
-                    unit: item.unit || null,
-                    gst_rate: taxEnabled ? itemTax(item).rate : null,
-                    hsn_code: itemTax(item).hsn
-                };
-            });
-
-            const subtotal = cartItems.reduce((sum, item) => sum + item.price, 0);
-            const maths = billMaths();
-            const gst = maths.gst;
-            const generatorSelect = document.getElementById('bill-generator');
-            const billButton = document.querySelector('[onclick="generateBill()"]');
-            if (billButton) { billButton.disabled = true; billButton.textContent = 'Generating...'; }
-
-            fetch('/api/bills', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    customer_id: selectedCustomer ? selectedCustomer.id : null,
-                    customer_name: selectedCustomer ? selectedCustomer.name : 'Walk-in Customer',
-                    subtotal: maths.subtotal,
-                    tax_amount: gst,
-                    discount_amount: maths.discount,
-                    total_amount: maths.total,
-                    payment_mode: selectedPaymentType,
-                    reference_number: (document.getElementById('payment-ref') || {}).value || null,
-                    generated_by: generatorSelect ? generatorSelect.options[generatorSelect.selectedIndex].text : 'Owner',
-                    items: items
-                })
-            })
-            .then(response => response.json().then(data => ({ ok: response.ok, data })))
-            .then(({ ok, data }) => {
-                if (ok && data.bill_number) {
-                    // Clear the cart and show the receipt
-                    cartItems = [];
-                    saveCart();
-                    window.location.href = `/receipt?bill=${data.bill_number}`;
-                } else {
-                    alert(data.error || 'Could not generate the bill. Please try again.');
-                    if (billButton) { billButton.disabled = false; billButton.textContent = 'Generate Bill'; }
-                }
-            })
-            .catch(() => {
-                alert('Network error - the bill was not generated.');
-                if (billButton) { billButton.disabled = false; billButton.textContent = 'Generate Bill'; }
-            });
-        }
-
-        function calculateDiscount() {
-            calculateTotals();
-        }
-
-        // Edit item functions
-        // ---- Edit modal (same behavior as the Add-to-Cart floating window) ----
-        const WEIGHT_UNITS = ['kg', 'gm', 'g', 'litre', 'ltr', 'l'];
-        let editState = { isWeight: false, unitPrice: 0 };
-        let editListenersAttached = false;
-
-        function attachEditListeners() {
-            if (editListenersAttached) return;
-            editListenersAttached = true;
-            document.getElementById('edit-qty-input').addEventListener('input', editRecalc);
-            document.getElementById('edit-weight-qty').addEventListener('input', editRecalc);
-            document.getElementById('edit-weight-unit').addEventListener('change', editRecalc);
-            document.getElementById('edit-price-input').addEventListener('input', editRecalc);
-            document.querySelectorAll('input[name="editInputMethod"]').forEach(radio =>
-                radio.addEventListener('change', () => { editSwitchMode(radio.value); editRecalc(); }));
-        }
-
-        function editSwitchMode(mode) {
-            const qtySection = document.getElementById('edit-quantity-section');
-            const priceSection = document.getElementById('edit-price-section');
-            if (mode === 'price') {
-                qtySection.classList.add('hidden');
-                priceSection.classList.remove('hidden');
-            } else {
-                qtySection.classList.remove('hidden');
-                priceSection.classList.add('hidden');
-            }
-        }
-
-        function editAdjustQty(delta) {
-            const input = document.getElementById('edit-qty-input');
-            input.value = Math.max(1, (parseInt(input.value) || 1) + delta);
-            editRecalc();
-        }
-
-        function editRecalc() {
-            const mode = (document.querySelector('input[name="editInputMethod"]:checked') || {value: 'quantity'}).value;
-            let qtyDisplay, total;
-            if (editState.isWeight) {
-                if (mode === 'price') {
-                    total = parseFloat(document.getElementById('edit-price-input').value) || 0;
-                    const kg = editState.unitPrice > 0 ? total / editState.unitPrice : 0;
-                    qtyDisplay = kg >= 1 ? `${kg.toFixed(3).replace(/\.?0+$/, '')} Kg` : `${Math.round(kg * 1000)} Gm`;
-                } else {
-                    const qty = parseFloat(document.getElementById('edit-weight-qty').value) || 0;
-                    const unit = document.getElementById('edit-weight-unit').value;
-                    const kg = unit === 'gm' ? qty / 1000 : qty;
-                    total = kg * editState.unitPrice;
-                    qtyDisplay = `${qty} ${unit === 'gm' ? 'Gm' : 'Kg'}`;
-                }
-            } else {
-                const qty = parseInt(document.getElementById('edit-qty-input').value) || 1;
-                total = qty * editState.unitPrice;
-                qtyDisplay = `${qty} ${cartItems[editingItemIndex] ? cartItems[editingItemIndex].unit : 'Unit'}`;
-            }
-            document.getElementById('edit-calc-qty').textContent = qtyDisplay;
-            document.getElementById('edit-calc-price').textContent = `₹${total.toFixed(2)}`;
-        }
-
-        function editItem(index) {
-            editingItemIndex = index;
-            const item = cartItems[index];
-            attachEditListeners();
-
-            editState.isWeight = WEIGHT_UNITS.includes((item.unit || '').toLowerCase()) || !!item.isWeightBased;
-
-            // Per-unit rate: prefer the stored rate, else derive it from the line total.
-            if (editState.isWeight) {
-                const qtyInKg = (item.unit || '').toLowerCase() === 'gm' ? item.quantity / 1000 : item.quantity;
-                editState.unitPrice = item.unit_price_per_kg || (qtyInKg > 0 ? item.price / qtyInKg : item.price);
-            } else {
-                editState.unitPrice = item.unit_price || (item.quantity > 0 ? item.price / item.quantity : item.price);
-            }
-
-            // Product info card
-            document.getElementById('edit-product-name').textContent = item.name;
-            document.getElementById('edit-product-rate').textContent = editState.isWeight
-                ? `₹${editState.unitPrice.toFixed(2)}/Kg`
-                : `₹${editState.unitPrice.toFixed(2)}/${item.unit || 'Piece'}`;
-
-            // Configure sections for the item type
-            document.getElementById('edit-input-method').classList.toggle('hidden', !editState.isWeight);
-            document.getElementById('edit-unit-input').classList.toggle('hidden', editState.isWeight);
-            document.getElementById('edit-weight-input').classList.toggle('hidden', !editState.isWeight);
-            document.querySelector('input[name="editInputMethod"][value="quantity"]').checked = true;
-            editSwitchMode('quantity');
-
-            // Prefill current values
-            if (editState.isWeight) {
-                document.getElementById('edit-weight-qty').value = item.quantity;
-                document.getElementById('edit-weight-unit').value =
-                    (item.unit || '').toLowerCase() === 'gm' ? 'gm' : 'kg';
-                document.getElementById('edit-price-input').value = (item.price || 0).toFixed(2);
-            } else {
-                document.getElementById('edit-qty-input').value = Math.max(1, Math.round(item.quantity || 1));
-            }
-
-            // Dates (DD/MM/YYYY -> YYYY-MM-DD for the date inputs)
-            const toIso = d => {
-                const parts = (d || '').split('/');
-                return parts.length === 3 ? `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}` : '';
-            };
-            document.getElementById('edit-item-mfg').value = toIso(item.mfgDate);
-            document.getElementById('edit-item-exp').value = toIso(item.expDate);
-
-            editRecalc();
-            document.getElementById('edit-modal').classList.remove('hidden');
-        }
-
-        function closeEditModal() {
-            document.getElementById('edit-modal').classList.add('hidden');
-            editingItemIndex = -1;
-        }
-
-        function saveEditedItem() {
-            if (editingItemIndex === -1) return;
-
-            const item = cartItems[editingItemIndex];
-            const mode = (document.querySelector('input[name="editInputMethod"]:checked') || {value: 'quantity'}).value;
-
-            if (editState.isWeight) {
-                if (mode === 'price') {
-                    // Shopkeeper entered a rupee amount; derive the weight.
-                    const total = parseFloat(document.getElementById('edit-price-input').value) || 0;
-                    if (total <= 0) { alert('Please enter a valid price.'); return; }
-                    const kg = editState.unitPrice > 0 ? total / editState.unitPrice : 0;
-                    if (kg >= 1) { item.quantity = parseFloat(kg.toFixed(3)); item.unit = 'kg'; }
-                    else { item.quantity = Math.round(kg * 1000); item.unit = 'gm'; }
-                    item.price = total;
-                } else {
-                    const qty = parseFloat(document.getElementById('edit-weight-qty').value) || 0;
-                    if (qty <= 0) { alert('Please enter a valid quantity.'); return; }
-                    const unit = document.getElementById('edit-weight-unit').value;
-                    const kg = unit === 'gm' ? qty / 1000 : qty;
-                    item.quantity = qty;
-                    item.unit = unit;
-                    item.price = parseFloat((kg * editState.unitPrice).toFixed(2));
-                }
-                item.unit_price_per_kg = editState.unitPrice;
-            } else {
-                const qty = parseInt(document.getElementById('edit-qty-input').value) || 0;
-                if (qty <= 0) { alert('Please enter a valid quantity.'); return; }
-                item.quantity = qty;
-                item.price = parseFloat((qty * editState.unitPrice).toFixed(2));
-                item.unit_price = editState.unitPrice;
-            }
-            
-            // Update dates if provided
-            const mfgDate = document.getElementById('edit-item-mfg').value;
-            const expDate = document.getElementById('edit-item-exp').value;
-            
-            if (mfgDate) {
-                const mfgFormatted = new Date(mfgDate);
-                item.mfgDate = `${mfgFormatted.getDate().toString().padStart(2, '0')}/${(mfgFormatted.getMonth() + 1).toString().padStart(2, '0')}/${mfgFormatted.getFullYear()}`;
-                item.showDates = true;
-            }
-            
-            if (expDate) {
-                const expFormatted = new Date(expDate);
-                item.expDate = `${expFormatted.getDate().toString().padStart(2, '0')}/${(expFormatted.getMonth() + 1).toString().padStart(2, '0')}/${expFormatted.getFullYear()}`;
-                item.showDates = true;
-            }
-            
-            // If both dates are provided, show dates
-            if (mfgDate && expDate) {
-                item.showDates = true;
-            }
-            
-            // Save and re-render
-            saveCart();
-            renderCart();
-            closeEditModal();
-        }
-
-        // Initialize
-        document.addEventListener('DOMContentLoaded', function() {
-            loadCart();
-            checkNewItems();
-            renderCart();
-            
-            // Check for new items periodically
-            setInterval(() => {
-                checkNewItems();
-            }, 2000);
+    // ---------------------------------------------------------------- lines
+    $('lines').addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        const i = Number(b.dataset.edit ?? b.dataset.less ?? b.dataset.more ?? b.dataset.del), x = items[i], step = KKCart.loose(x) ? 0.25 : 1;
+        if ('edit' in b.dataset) return edit(i);
+        if ('del' in b.dataset) { items.splice(i, 1); return save(); }
+        const q = round(x.quantity + ('more' in b.dataset ? step : -step), 3);
+        if (q <= 0) items.splice(i, 1); else { x.quantity = q; x.price = round(q * x.unit_price); x.own_total = false; }
+        save();
+    });
+    function edit(i) {
+        const x = items[i];
+        if (x.custom) return onlyAmount(i);
+        const loose = KKCart.loose(x), unit = x.unit === 'Ltr' ? 'L' : loose ? 'kg' : '';
+        const w = KK.sheet(`<form><h3 data-raw>${esc(x.name)}</h3><div data-form style="margin-top:10px"></div>
+            <label for="er">${t('Rate for this bill')} (₹${unit ? ' / ' + unit : ''})</label><input id="er" inputmode="decimal" autocomplete="off" value="${x.unit_price}">
+            <p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button><button type="button" class="btn redtext" data-out>${t('Remove from bill')}</button></form>`);
+        const st = KKQuantity(w.q('[data-form]'), { loose, ltr: x.unit === 'Ltr', rate: x.unit_price, quantity: x.quantity, offer: offerOf(x) });
+        w.q('#er').addEventListener('input', () => { st.rate = num(w.q('#er').value) || 0; st.offer = st.rate === x.unit_price ? offerOf(x) : 0; st.refresh(); });
+        w.q('[data-out]').onclick = () => { items.splice(i, 1); save(); w.close(); };
+        KK.submit(w.q('form'), () => {
+            KK.need(st.quantity > 0, 'Enter the quantity.'); KK.need(st.rate > 0, 'Enter the rate.');
+            if (Math.abs(st.rate - x.unit_price) > 0.001) x.own_rate = true;
+            x.quantity = st.quantity; x.unit_price = st.rate; x.price = round(st.amount == null ? st.rate * st.quantity : st.amount);
+            x.own_total = st.amount != null;
+            save(); w.close();
         });
-
-        // Search functionality (same as inventory)
-        function openSearch() {
-            const modal = document.getElementById('search-modal');
-            const input = document.getElementById('search-input');
-            
-            modal.classList.remove('hidden');
-            input.focus();
-            document.body.style.overflow = 'hidden';
-            
-            input.addEventListener('input', performSearch);
-        }
-
-        function closeSearch() {
-            const modal = document.getElementById('search-modal');
-            const input = document.getElementById('search-input');
-            
-            modal.classList.add('hidden');
-            input.value = '';
-            document.getElementById('search-results').innerHTML = '';
-            document.getElementById('search-empty').classList.add('hidden');
-            document.body.style.overflow = 'auto';
-            
-            input.removeEventListener('input', performSearch);
-        }
-
-        function clearSearch() {
-            document.getElementById('search-input').value = '';
-            document.getElementById('search-results').innerHTML = '';
-            document.getElementById('search-empty').classList.add('hidden');
-        }
-
-        function performSearch() {
-            const query = document.getElementById('search-input').value.trim();
-            const resultsContainer = document.getElementById('search-results');
-            const emptyState = document.getElementById('search-empty');
-            
-            if (query.length < 2) {
-                resultsContainer.innerHTML = '';
-                emptyState.classList.add('hidden');
-                return;
-            }
-            
-            fetch(`/api/search-customers?q=${encodeURIComponent(query)}`)
-                .then(response => response.json())
-                .then(data => {
-                    if (data.customers && data.customers.length > 0) {
-                        emptyState.classList.add('hidden');
-                        resultsContainer.innerHTML = data.customers.map(customer => `
-                            <div class="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer" onclick="selectCustomerFromSearch(${customer.id})">
-                                <div class="w-12 h-12 rounded-lg bg-gray-200 flex items-center justify-center mr-3">
-                                    <i class="fa-solid fa-user text-gray-500"></i>
-                                </div>
-                                <div class="flex-1">
-                                    <h3 class="font-semibold text-dark text-sm">${customer.name}</h3>
-                                    <p class="text-xs text-gray-600">${customer.phone}</p>
-                                </div>
-                                <div class="text-right">
-                                    <p class="font-bold text-primary text-sm">₹${Math.abs(customer.outstanding_balance)}</p>
-                                </div>
-                            </div>
-                        `).join('');
-                    } else {
-                        resultsContainer.innerHTML = '';
-                        emptyState.classList.remove('hidden');
-                    }
-                })
-                .catch(error => {
-                    console.error('Search error:', error);
-                    resultsContainer.innerHTML = '<p class="text-red-500 text-center py-4">Search failed</p>';
-                });
-        }
-
-        function selectCustomerFromSearch(customerId) {
-            closeSearch();
-            // Set the customer for billing
-            fetch(`/api/customer/${customerId}`)
-                .then(response => response.json())
-                .then(customer => {
-                    setSelectedCustomer(customer);
-                    showCustomerTab();
-                })
-                .catch(() => alert('Could not load the customer.'));
-        }
-
-        function createNewCustomer() {
-            closeSearch();
-            showNewCustomerTab();
-        }
-    </script>
-
-    <!-- Search Modal -->
-    <div id="search-modal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden">
-        <div class="fixed inset-0 flex flex-col">
-            <div class="bg-white p-4">
-                <div class="flex items-center space-x-3">
-                    <button onclick="closeSearch()" class="p-2 hover:bg-gray-100 rounded-lg">
-                        <i class="fa-solid fa-arrow-left text-gray-600"></i>
-                    </button>
-                    <div class="flex-1 relative">
-                        <input type="text" id="search-input" placeholder="Search customers by name or phone..." class="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm">
-                        <button onclick="clearSearch()" class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                            <i class="fa-solid fa-times"></i>
-                        </button>
-                    </div>
-                    <button onclick="createNewCustomer()" class="p-2 bg-primary text-white rounded-lg hover:bg-primary-dark">
-                        <i class="fa-solid fa-user-plus"></i>
-                    </button>
-                </div>
-            </div>
-            <div class="flex-1 bg-white px-4 pb-4 overflow-y-auto">
-                <div id="search-results" class="space-y-3">
-                    <!-- Search results will appear here -->
-                </div>
-                <div id="search-empty" class="text-center py-12 hidden">
-                    <i class="fa-solid fa-search text-gray-300 text-4xl mb-4"></i>
-                    <p class="text-gray-500">No customers found</p>
-                    <button onclick="createNewCustomer()" class="mt-4 bg-primary text-white px-4 py-2 rounded-lg text-sm">
-                        Add New Customer
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script>
-        // Fill the "Bill Generated By" dropdown with the real team.
-        Promise.all([
-            fetch('/api/staff').then(r => r.json()).catch(() => ({staff: []})),
-            fetch('/api/auth/status').then(r => r.json()).catch(() => ({}))
-        ]).then(([staffData, info]) => {
-            const select = document.getElementById('bill-generator');
-            if (!select) return;
-            const options = [];
-            if (info.authenticated && info.owner_name) options.push(`${info.owner_name} (Owner)`);
-            (staffData.staff || []).forEach(s => options.push(`${s.name} (${s.role})`));
-            if (options.length) {
-                select.innerHTML = options.map(o => `<option>${o}</option>`).join('');
-            }
-            // Real shop identity on the bill header
-            if (info.authenticated) {
-                const shopInfo = document.getElementById('shop-info');
-                if (shopInfo) {
-                    const h3 = shopInfo.querySelector('h3');
-                    if (h3) h3.textContent = info.shop_name;
-                    const ps = shopInfo.querySelectorAll('p');
-                    if (ps[0]) ps[0].textContent = info.gst_number ? `GSTIN: ${info.gst_number}` : '';
-                    shopGstin = info.gst_number || null;
-                    shopUpi = info.upi_id || null;
-                    shopName = info.shop_name || '';
-                    if (ps[1]) ps[1].textContent = '';
-                }
-            }
+    }
+    function onlyAmount(i) {
+        const x = i == null ? null : items[i];
+        const w = KK.sheet(`<form><h3>${t('Add without item name (only ₹)')}</h3><label for="oa">${t('How much? (₹)')}</label><input id="oa" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹" value="${x ? x.price : ''}" data-focus>
+            <label for="on">${t('What is it?')} <span class="muted">${t('(optional)')}</span></label><input id="on" maxlength="100" autocomplete="off" value="${esc(x && x.name !== 'Saaman' ? x.name : '')}">
+            <p class="hint">${t('Stock and profit are not counted for this line.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t(x ? 'Save' : 'Add to bill')}</button></form>`);
+        KK.submit(w.q('form'), () => {
+            const a = num(w.q('#oa').value); KK.need(a > 0, 'Enter the amount.');
+            const line = { product_id: null, name: w.q('#on').value.trim() || 'Saaman', quantity: 1, unit: 'Piece', unit_price: round(a), price: round(a), custom: true };
+            if (x) items[i] = line; else items.push(line);
+            save(); w.close();
         });
-    </script>
-    {% include '_nav.html' %}
+    }
+    $('loose').onclick = () => onlyAmount();
+    $('clear').onclick = async () => { if (await KK.ask('Empty this bill?', 'All items will be removed from this bill.', 'Empty it', true)) { items = []; setCustomer(null); save(); } };
+
+    // ---------------------------------------------------------------- find an item
+    const words = v => String(v || '').toLowerCase().split(/\s+/).filter(Boolean);
+    function find() {
+        const q = words($('q').value), box = $('found');
+        box.hidden = !q.length; if (!q.length) return;
+        const hits = all.map(p => { const n = p.name.toLowerCase(); return { p, r: q.every(w => n.includes(w)) ? (n.startsWith(q[0]) ? 0 : 1) : (p.barcode === q[0] ? 0 : p.category.includes(q[0]) ? 2 : 9) }; })
+            .filter(x => x.r < 9).sort((a, b) => a.r - b.r).slice(0, 12);
+        box.innerHTML = hits.map(({ p }) => { const u = p.is_weight_based ? (p.measure === 'ltr' ? 'L' : 'kg') : '';
+            return `<button type="button" class="it" data-id="${p.id}" data-raw><span class="mid"><span class="t">${esc(p.name)}</span><span class="muted">${esc(t('Stock'))}: ${qty(p.stock_quantity, u)}</span></span><span class="end">${inr(p.sell_price)}${u ? '/' + u : ''}</span>${KK.icon('plus')}</button>`; }).join('') ||
+            `<p class="empty" style="padding:18px"><span>${esc(t(all.length ? 'No item with this name' : 'Loading...'))}</span></p><a class="btn sec" style="margin:0 12px 12px;width:auto" href="/add-item?name=${encodeURIComponent($('q').value.trim())}">${KK.icon('plus')}${esc(t('Add new item'))}</a>`;
+    }
+    $('q').addEventListener('input', find); $('q').addEventListener('focus', find);
+    document.addEventListener('click', e => { if (!e.target.closest('#finder')) $('found').hidden = true; });
+    $('found').addEventListener('click', e => {
+        const b = e.target.closest('[data-id]'); if (!b) return;
+        KKSell(stock[b.dataset.id], { links: false, done: () => { items = KKCart.read(); $('q').value = ''; $('found').hidden = true; paint(); } });
+    });
+    $('scan').onclick = () => KKScan.open();
+
+    // ---------------------------------------------------------------- customer
+    function setCustomer(c) { customer = c; try { sessionStorage.setItem('kk_bill_customer', JSON.stringify(c)); } catch (e) {} paint(); }
+    async function chooseCustomer(title) {
+        const c = await KKUdhar.pick(title || 'Which customer?', { typedName: mode() !== 'credit' && mode() !== 'split' });
+        if (c) setCustomer({ id: c.id, name: c.name, phone: c.phone, balance: c.balance || 0 });
+        else if (!(customer && customer.id) && mode() === 'credit') { mode.set('cash'); paint(); }
+    }
+    $('who').onclick = e => {
+        if (customer && e.target.closest('#who-end')) { setCustomer(null); if (mode() === 'credit') { mode.set('cash'); paint(); } } else chooseCustomer();
+    };
+    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, name: c.name, phone: c.phone, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
+
+    // ---------------------------------------------------------------- discount, GST, staff
+    $('disc-open').onclick = () => { $('disc').hidden = !$('disc').hidden; if (!$('disc').hidden) $('d-rs').focus(); };
+    $('d-rs').addEventListener('input', () => { $('d-pct').value = ''; paint(); }); $('d-pct').addEventListener('input', () => { $('d-rs').value = ''; paint(); });
+    ['s-cash', 's-online'].forEach(id => $(id).addEventListener('input', paintPay));
+    $('gst').addEventListener('change', () => { try { localStorage.setItem('kk_gst_bill', $('gst').checked ? '1' : ''); } catch (e) {} paint(); });
+    KK.me.then(st => {
+        shop = st;
+        if (st.gst_number) { gstKind.set(st.gst_inclusive === false ? 'out' : 'in'); try { $('gst').checked = localStorage.getItem('kk_gst_bill') === '1'; } catch (e) {} }
+        paint();
+    }).catch(() => {});
+    KK.api('/api/staff').then(d => {
+        if (!d.staff.length) return;
+        let last = ''; try { last = localStorage.getItem('kk_bill_by') || ''; } catch (e) {}
+        $('by-box').hidden = false;
+        $('by').innerHTML = `<option value="Owner">${esc(t('Owner'))}</option>` + d.staff.map(s => `<option${s.name === last ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+        $('by').onchange = () => { try { localStorage.setItem('kk_bill_by', $('by').value); } catch (e) {} };
+    }).catch(() => {});
+
+    // Prices follow the stock list until the shopkeeper changes a line by hand.
+    KK.api('/api/products').then(d => {
+        all = d.products; all.forEach(p => { stock[p.id] = p; });
+        let gone = 0;
+        items = items.filter(x => { if (x.custom || !x.product_id || stock[x.product_id]) return true; gone++; return false; });
+        items.forEach(x => { const p = stock[x.product_id]; if (p && !x.own_rate && !x.own_total) { x.name = p.name; x.unit_price = p.sell_price; x.price = round(p.sell_price * x.quantity); } });
+        if (gone) KK.toast('An item was removed because it is no longer in your stock.', 'error');
+        save(); find();
+    }).catch(e => KK.toast(e.message, 'error'));
+
+    // ---------------------------------------------------------------- save the bill
+    // The same bill keeps the same key until it is saved: a second tap, or a
+    // retry after the internet broke, can never make two bills.
+    function keyFor(body) {
+        const sig = JSON.stringify(body);
+        try {
+            const old = JSON.parse(localStorage.getItem('kk_bill_key') || 'null');
+            if (old && old.sig === sig) return old.key;
+            const k = KK.key(); localStorage.setItem('kk_bill_key', JSON.stringify({ sig, key: k })); return k;
+        } catch (e) { return KK.key(); }
+    }
+    function problemText(p) {
+        const u = p.unit === 'Ltr' ? 'L' : p.unit === 'kg' ? 'kg' : '';
+        return p.kind === 'expired' ? t('{name}: expired on {date}', p) : t('{name}: only {stock} in stock, you are selling {wanted}', { name: p.name, stock: qty(p.stock, u), wanted: qty(p.wanted, u) });
+    }
+    $('make').onclick = async () => {
+        if (saving) return;
+        const m = mode(), s = sums(), parts = m === 'split' ? split() : null;
+        if (!items.length) return;
+        if (parts && parts.credit < -0.004) { KK.toast('Cash + UPI is more than the total.', 'error'); $('s-cash').focus(); return; }
+        if ((m === 'credit' || (parts && parts.credit > 0)) && !(customer && customer.id)) { chooseCustomer('Who is taking udhar?'); return; }
+        const body = {
+            customer_id: customer ? customer.id : null, customer_name: customer ? customer.name : null, payment_mode: m,
+            subtotal: s.sub, discount_amount: s.discount, tax_amount: s.gst, tax_inclusive: s.gstOn && s.inside, total_amount: s.total,
+            split: parts, reference_number: m === 'online' ? $('ref').value.trim() || null : null, generated_by: $('by-box').hidden ? 'Owner' : $('by').value,
+            items: items.map(x => ({ product_id: x.product_id, name: x.name, quantity: x.quantity, unit: x.unit, unit_price: x.unit_price, total_price: x.price, custom: x.custom,
+                weight: KKCart.loose(x) ? x.quantity : null, price_per_kg: KKCart.loose(x) ? x.unit_price : null,
+                gst_rate: s.gstOn ? rateOf(x) : null, hsn_code: (stock[x.product_id] || {}).hsn_code || null }))
+        };
+        body.client_key = keyFor(body);
+        saving = true; $('make').disabled = true;
+        try {
+            let d;
+            try { d = await KK.api('/api/bills', 'POST', body); }
+            catch (e) {
+                if (!(e.data && e.data.needs_confirm)) throw e;
+                if (!await KK.ask('Please check', e.data.problems.map(problemText).join('\n'), 'Make bill anyway')) return;
+                d = await KK.api('/api/bills', 'POST', Object.assign(body, { confirmed: true }));
+            }
+            KKCart.clear();
+            try { sessionStorage.removeItem('kk_bill_customer'); localStorage.removeItem('kk_bill_key'); } catch (e) {}
+            location.href = '/receipt?new=1&bill=' + encodeURIComponent(d.bill_number);
+        } catch (e) { KK.toast(e.message, 'error'); }
+        finally { saving = false; $('make').disabled = false; }
+    };
+    paint();
+    window.addEventListener('pageshow', e => { if (e.persisted) { items = KKCart.read(); paint(); } });
+})();
+</script>
 </body>
 </html>

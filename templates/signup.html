@@ -1,359 +1,41 @@
-<!DOCTYPE html>
+{% set title = 'New shop' %}<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign Up - Kirana Konnect</title>
-    <link rel="stylesheet" href="/static/css/tailwind.css">
-    <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
-    <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#4CAF50">
-    <style>::-webkit-scrollbar { display: none;}</style>
-    
-<style>
-      body {
-        font-family: 'Inter', sans-serif !important;
-      }
-      
-      /* Preserve Font Awesome icons */
-      .fa, .fas, .far, .fal, .fab {
-        font-family: "Font Awesome 6 Free", "Font Awesome 6 Brands" !important;
-      }
-    </style>
-<style>
-  .highlighted-section {
-    outline: 2px solid #3F20FB;
-    background-color: rgba(63, 32, 251, 0.1);
-  }
-
-  .edit-button {
-    position: absolute;
-    z-index: 1000;
-  }
-
-  ::-webkit-scrollbar {
-    display: none;
-  }
-
-  html, body {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-</style>
-    <script src="/static/js/app-ui.js"></script>
-    <script src="/static/js/scanner.js" defer></script>
+    {% include '_head.html' %}
 </head>
-<body class="font-poppins bg-light min-h-screen">
-    
-    <!-- Header -->
-    <div id="header" class="bg-white shadow-sm p-4 flex items-center justify-between sticky top-0 z-10">
-        <i class="fa-solid fa-arrow-left text-dark text-xl cursor-pointer" onclick="goBack()"></i>
-        <h1 class="text-dark text-xl font-bold">Sign Up</h1>
-        <div class="w-6"></div>
-    </div>
-
-    <!-- Main Content -->
-    <div id="signup-container" class="px-6 py-8">
-        
-        <!-- App Logo Section -->
-        <div id="logo-section" class="text-center mb-8">
-            <div class="w-20 h-20 mx-auto bg-primary rounded-2xl shadow-lg flex items-center justify-center mb-4">
-                <div class="text-center">
-                    <i class="fa-solid fa-store text-white text-2xl mb-1"></i>
-                    <div class="text-white font-bold text-sm">KC</div>
-                </div>
-            </div>
-            <h2 class="text-dark text-2xl font-bold mb-2">Create Your Account</h2>
-            <p class="text-gray-600 text-sm">Join Kirana Konnect to manage your store efficiently</p>
-        </div>
-
-        <!-- Signup Form -->
-        <form id="signup-form" class="space-y-6" method="POST" action="/signup">
-            <div id="signup-error" class="hidden bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3" role="alert"></div>
-            
-            <!-- Personal Information -->
-            <div id="personal-info" class="space-y-4">
-                <h3 class="text-dark text-lg font-semibold mb-3">Personal Information</h3>
-                
-                <div class="space-y-4">
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">Full Name *</label>
-                        <input type="text" name="owner_name" placeholder="Enter your full name" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none" required>
-                    </div>
-                    
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">Phone Number *</label>
-                        <div class="flex">
-                            <div class="bg-gray-100 border border-gray-300 rounded-l-xl px-3 py-3 text-dark text-sm border-r-0">+91</div>
-                            <input type="tel" name="phone" inputmode="numeric" autocomplete="tel-national" placeholder="Enter 10-digit mobile number" class="flex-1 bg-white border border-gray-300 rounded-r-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none" required>
-                        </div>
-                    </div>
-                    
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">Email (Optional)</label>
-                        <input type="email" name="email" placeholder="Enter your email address" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none">
-                    </div>
-                    
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">Password *</label>
-                        <div class="relative">
-                            <input type="password" name="password" placeholder="Create a strong password" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none pr-12" required>
-                            <i class="fa-solid fa-eye-slash absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 cursor-pointer"></i>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Store Information -->
-            <div id="store-info" class="space-y-4">
-                <h3 class="text-dark text-lg font-semibold mb-3">Store Information</h3>
-                
-                <div class="space-y-4">
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">Shop Name *</label>
-                        <input type="text" name="shop_name" placeholder="Enter your shop name" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none" required>
-                    </div>
-                    
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">GST Number (Optional)</label>
-                        <input type="text" name="gst_number" placeholder="Enter GST number (e.g., 24ABCDE1234F1Z5)" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none">
-                    </div>
-                    
-                    <div>
-                        <label class="text-dark text-sm font-medium mb-2 block">UDYAM Certificate (Optional)</label>
-                        <input type="text" name="udyam_number" placeholder="Enter UDYAM registration number" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none">
-                    </div>
-                    
-                    <!-- "Your Role" removed: it was required but never saved; the first account is always the owner. -->
-                    <div hidden style="display:none">
-                        <label class="text-dark text-sm font-medium mb-2 block">Your Role *</label>
-                        <select class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark focus:border-primary focus:outline-none">
-                            <option value="">Select your role</option>
-                            <option value="owner">Owner</option>
-                            <option value="manager">Manager</option>
-                            <option value="cashier">Cashier</option>
-                        </select>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Language Selection -->
-            <div id="language-selection" class="space-y-4">
-                <h3 class="text-dark text-lg font-semibold mb-3">Preferred Language</h3>
-                <select id="kk-lang-select" aria-label="Preferred Language" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark focus:border-primary focus:outline-none">
-                    <option value="en">English</option>
-                    <option value="hi">हिंदी (Hindi)</option>
-                </select>
-            </div>
-
-            <!-- Terms and Conditions -->
-            <div id="terms-section" class="space-y-4">
-                <div class="flex items-start space-x-3">
-                    <input type="checkbox" id="add-employees" class="mt-1 w-4 h-4 text-primary bg-white border-gray-300 rounded focus:ring-primary">
-                    <label for="add-employees" class="text-dark text-sm">I will add employees later</label>
-                </div>
-                
-                <div class="flex items-start space-x-3">
-                    <input type="checkbox" id="terms" class="mt-1 w-4 h-4 text-primary bg-white border-gray-300 rounded focus:ring-primary">
-                    <label for="terms" class="text-dark text-sm">I agree to the <span class="text-secondary underline cursor-pointer" onclick="showTerms()">Terms & Conditions</span> and <span class="text-secondary underline cursor-pointer" onclick="showPrivacy()">Privacy Policy</span></label>
-                </div>
-            </div>
-
-            <!-- Sign Up Button -->
-            <button id="signup-btn" type="submit" class="w-full bg-primary text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:bg-green-600 transition-all duration-300 flex items-center justify-center space-x-3">
-                <i class="fa-solid fa-user-plus text-lg"></i>
-                <span class="text-lg">Create Account</span>
-            </button>
-
-            <!-- OTP Verification Notice -->
-            <div id="otp-notice" class="bg-blue-50 border border-secondary/20 rounded-xl p-4 text-center">
-                <i class="fa-solid fa-info-circle text-secondary text-lg mb-2"></i>
-                <p class="text-secondary text-sm font-medium">You will receive an OTP on your mobile number for verification</p>
-            </div>
-
-            <!-- Login Link -->
-            <div id="login-link" class="text-center pt-4">
-                <p class="text-gray-600 text-sm">Already have an account? <span class="text-secondary font-semibold underline cursor-pointer" onclick="goToLogin()">Sign In</span></p>
-            </div>
-        </form>
-    </div>
-
-    <!-- Loading Overlay -->
-    <div id="loading-overlay" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-8 mx-6 text-center">
-            <div class="w-16 h-16 mx-auto mb-4 bg-primary rounded-full flex items-center justify-center">
-                <div class="w-8 h-8 border-4 border-white border-t-transparent rounded-full animate-spin"></div>
-            </div>
-            <h3 class="text-dark text-lg font-semibold mb-2">Creating Your Account</h3>
-            <p class="text-gray-600 text-sm">Please wait while we set up your store...</p>
-        </div>
-    </div>
-
-    <!-- Terms & Conditions Modal -->
-    <div id="terms-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-6 mx-6 max-w-md w-full max-h-[80vh] overflow-y-auto">
-            <div class="flex items-center justify-between mb-4">
-                <h3 class="text-dark text-lg font-semibold">Terms & Conditions</h3>
-                <i class="fa-solid fa-times text-gray-500 cursor-pointer text-xl" onclick="closeTerms()"></i>
-            </div>
-            <div class="space-y-4 text-sm text-gray-600">
-                <p><strong>1. Service Usage:</strong> Kirana Konnect provides inventory management tools for retail businesses. Users must provide accurate information.</p>
-                <p><strong>2. Data Security:</strong> We protect your business data with industry-standard encryption and security measures.</p>
-                <p><strong>3. Account Responsibility:</strong> You are responsible for maintaining account security and data accuracy.</p>
-                <p><strong>4. Service Availability:</strong> We strive for 99.9% uptime but cannot guarantee uninterrupted service.</p>
-                <p><strong>5. Payment Terms:</strong> Subscription fees are billed monthly/annually as per your chosen plan.</p>
-                <p><strong>6. Limitation of Liability:</strong> Our liability is limited to the amount paid for services.</p>
-                <p><strong>7. Termination:</strong> Either party may terminate the service with 30 days notice.</p>
-            </div>
-            <button onclick="closeTerms()" class="w-full bg-primary text-white py-3 rounded-xl mt-6 font-medium">I Understand</button>
-        </div>
-    </div>
-
-    <!-- Privacy Policy Modal -->
-    <div id="privacy-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-6 mx-6 max-w-md w-full max-h-[80vh] overflow-y-auto">
-            <div class="flex items-center justify-between mb-4">
-                <h3 class="text-dark text-lg font-semibold">Privacy Policy</h3>
-                <i class="fa-solid fa-times text-gray-500 cursor-pointer text-xl" onclick="closePrivacy()"></i>
-            </div>
-            <div class="space-y-4 text-sm text-gray-600">
-                <p><strong>Information Collection:</strong> We collect business information, inventory data, and usage analytics to provide our services.</p>
-                <p><strong>Data Usage:</strong> Your data is used to provide inventory management, generate reports, and improve our services.</p>
-                <p><strong>Data Sharing:</strong> We do not sell your data. Limited sharing occurs only with service providers for app functionality.</p>
-                <p><strong>Data Security:</strong> We use encryption, secure servers, and regular security audits to protect your information.</p>
-                <p><strong>Data Retention:</strong> Business data is retained as long as your account is active, plus 90 days after termination.</p>
-                <p><strong>Your Rights:</strong> You can access, modify, or delete your data at any time through the app settings.</p>
-                <p><strong>Contact:</strong> For privacy concerns, contact us at privacy@kiranakonnect.com</p>
-            </div>
-            <button onclick="closePrivacy()" class="w-full bg-primary text-white py-3 rounded-xl mt-6 font-medium">I Understand</button>
-        </div>
-    </div>
-
-    <script>
-        // Navigation functions
-        function goBack() {
-            window.history.length > 1 ? window.history.back() : window.location.href = '/splash';
-        }
-
-        function goToLogin() {
-            window.location.href = '/signin';
-        }
-
-        // Modal functions
-        function showTerms() {
-            window.open('/terms', '_blank');
-        }
-
-        function closeTerms() {
-            document.getElementById('terms-modal').classList.add('hidden');
-        }
-
-        function showPrivacy() {
-            window.open('/privacy', '_blank');
-        }
-
-        function closePrivacy() {
-            document.getElementById('privacy-modal').classList.add('hidden');
-        }
-
-        // Password visibility toggle
-        document.querySelector('.fa-eye-slash').addEventListener('click', function() {
-            const passwordInput = this.previousElementSibling;
-            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
-            passwordInput.setAttribute('type', type);
-            this.classList.toggle('fa-eye-slash');
-            this.classList.toggle('fa-eye');
-        });
-
-        // Form validation and submission
-        // The form submits natively (POST /signup -> 302). Validate on submit;
-        // only block the native POST when validation fails.
-        document.getElementById('signup-form').addEventListener('submit', function(e) {
-            let isValid = true;
-            this.querySelectorAll('input[required], select[required]').forEach(field => {
-                if (!field.value.trim()) { field.classList.add('border-danger'); isValid = false; }
-                else { field.classList.remove('border-danger'); }
-            });
-            const password = this.querySelector('input[name="password"]');
-            if (password && password.value.length < 6) {
-                isValid = false;
-                password.classList.add('border-danger');
-            }
-            const phoneField = this.querySelector('input[name="phone"]');
-            if (phoneField && !/^[6-9]\d{9}$/.test(phoneField.value)) {
-                isValid = false;
-                phoneField.classList.add('border-danger');
-            }
-            ['owner_name', 'shop_name'].forEach(n => {
-                const f = this.querySelector(`input[name="${n}"]`);
-                if (f && !f.value.trim()) { isValid = false; f.classList.add('border-danger'); }
-            });
-            const termsCheckbox = document.getElementById('terms');
-            if (termsCheckbox && !termsCheckbox.checked) {
-                isValid = false;
-                termsCheckbox.parentElement.classList.add('text-danger');
-            }
-            if (!isValid) {
-                e.preventDefault();
-                alert('Please check: your name, a valid 10-digit mobile number, shop name, password (at least 6 characters) and tick the Terms box.');
-                return;
-            }
-            document.getElementById('loading-overlay').classList.remove('hidden');
-            // allow native POST to proceed
-        });
-
-        // Phone number formatting
-        document.querySelector('input[type="tel"]').addEventListener('input', function(e) {
-            let value = e.target.value.replace(/\D/g, '');
-            // "+91 99887 76655" / "099887 76655": drop the country code or leading 0.
-            if (value.length > 10 && value.startsWith('91')) value = value.slice(2);
-            else if (value.length > 10 && value.startsWith('0')) value = value.slice(1);
-            e.target.value = value.slice(0, 10);
-        });
-
-        // Real-time validation
-        document.querySelectorAll('input, select').forEach(field => {
-            field.addEventListener('blur', function() {
-                if (this.hasAttribute('required')) {
-                    if (!this.value.trim()) {
-                        this.classList.add('border-danger');
-                    } else {
-                        this.classList.remove('border-danger');
-                    }
-                }
-            });
-        });
-
-        // Close modals when clicking outside
-        document.addEventListener('click', function(e) {
-            if (e.target.classList.contains('backdrop-blur-sm')) {
-                closeTerms();
-                closePrivacy();
-            }
-        });
-    </script>
-
-
-    <script>
-        // Server sent us back with a problem: say what it was.
-        (function () {
-            const code = new URLSearchParams(location.search).get('error');
-            const box = document.getElementById('signup-error');
-            if (!code || !box) return;
-            box.textContent = code === 'server'
-                ? 'Could not create the account right now. Please try again in a minute.'
-                : 'Please check: your name, a valid 10-digit mobile number, shop name and a password of at least 6 characters.';
-            box.classList.remove('hidden');
-        })();
-        fetch('/api/auth/status', { cache: 'no-store' })
-            .then(r => r.json())
-            .then(info => {
-                // Many shops can sign up on one server: only skip sign-up when
-                // this phone is already signed in.
-                if (info.authenticated) window.location.replace('/dashboard');
-            })
-            .catch(() => {});
-    </script>
+<body>
+<header class="top"><div class="bar"><a class="ib" href="/splash" aria-label="Back">{{ icon('back') }}</a><h1>New shop account</h1></div></header>
+<main>
+    <!-- A real form POST with a redirect: works in every browser and WebView. -->
+    <form id="signup-form" method="POST" action="/signup" class="card">
+        <p id="signup-error" class="note bad" role="alert" hidden></p>
+        <label for="shop_name" style="margin-top:0">Shop name</label><input id="shop_name" name="shop_name" maxlength="100" required autocomplete="organization">
+        <label for="owner_name">Your name</label><input id="owner_name" name="owner_name" maxlength="100" required autocomplete="name">
+        <label for="phone">Mobile number</label><input id="phone" name="phone" type="tel" inputmode="numeric" maxlength="16" required autocomplete="tel-national"><p class="hint">You sign in with this number.</p>
+        <label for="password">Choose a password</label><div class="with"><input id="password" name="password" type="password" minlength="6" required autocomplete="new-password" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div><p class="hint">At least 6 letters or numbers.</p>
+        <label class="tick" style="margin-top:12px"><input type="checkbox" id="terms" required> <span><span>I agree to the</span> <a href="/terms">Terms</a> <span>and</span> <a href="/privacy">Privacy Policy</a></span></label>
+        <button type="submit" class="btn" id="go">Open my shop</button>
+    </form>
+    <p style="text-align:center"><span>Already have an account?</span> <a href="/signin" style="font-weight:700;display:inline-block;padding:10px 4px">Sign in</a></p>
+    <div style="margin-top:10px">{% include '_lang_pick.html' %}</div>
+</main>
+<script>
+(function () {
+    const $ = id => document.getElementById(id), box = $('signup-error'), say = m => { box.textContent = KK.t(m); box.hidden = false; box.scrollIntoView({ block: 'center' }); };
+    const phone = () => { let d = $('phone').value.replace(/\D/g, ''); if (d.length === 12 && d.startsWith('91')) d = d.slice(2); else if (d.length === 11 && d[0] === '0') d = d.slice(1); return d; };
+    $('eye').onclick = () => { const p = $('password'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; $('eye').innerHTML = KK.icon(on ? 'eyeoff' : 'eye'); };
+    $('signup-form').noValidate = true;
+    $('signup-form').addEventListener('submit', e => {
+        const bad = !$('shop_name').value.trim() ? 'Enter the shop name.' : !$('owner_name').value.trim() ? 'Enter your name.' : !/^[6-9]\d{9}$/.test(phone()) ? 'Enter a valid 10-digit mobile number' :
+            $('password').value.length < 6 ? 'Password must be at least 6 letters or numbers.' : !$('terms').checked ? 'Tick the box to agree to the Terms.' : '';
+        if (bad) { e.preventDefault(); say(bad); return; }
+        $('phone').value = phone(); setTimeout(() => { $('go').disabled = true; $('go').textContent = KK.t('Please wait...'); }, 0);
+    });
+    window.addEventListener('pageshow', () => { $('go').disabled = false; });
+    const code = new URLSearchParams(location.search).get('error');
+    if (code) say(code === 'server' ? 'Could not open the account right now. Please try again in a minute.' : 'Please check your name, mobile number, shop name and password.');
+    fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.json()).then(st => { if (st.authenticated) location.replace('/dashboard'); }).catch(() => {});
+})();
+</script>
 </body>
 </html>

@@ -1,0 +1,155 @@
+/*
+ * Kirana Konnect - udhar actions used on Home, Bill and Udhar screens:
+ *   KKUdhar.pick(title, options)   choose or add a customer -> Promise(customer or null)
+ *   KKUdhar.give(customer, done)   write udhar        (asks for the customer when null)
+ *   KKUdhar.take(customer, done)   money received
+ *   KKUdhar.old(customer, done)    udhar from the paper copy
+ *   KKUdhar.edit(customer, done)   correct name / number, or delete
+ */
+(function () {
+    'use strict';
+    var t = KK.t, esc = KK.esc;
+
+    function balanceText(b) { return b > 0.004 ? '<span class="out">' + KK.inr(b) + '</span>' : b < -0.004 ? '<span class="in">' + t('Advance') + ' ' + KK.inr(-b) + '</span>' : '<span class="muted">₹0</span>'; }
+    function rowHtml(c, attr) {
+        return '<button type="button" class="it" data-id="' + c.id + '"' + (attr || '') + '><span class="pic" data-raw>' + esc((c.name || '?').trim().charAt(0).toUpperCase()) + '</span>' +
+            '<span class="mid" data-raw><span class="t">' + esc(c.name) + '</span><span class="muted">' + esc(c.phone || c.address || t('No mobile number')) + '</span></span><span class="end" data-raw>' + balanceText(c.balance || 0) + '</span></button>';
+    }
+    function cleanPhone(v) {
+        var d = String(v || '').replace(/[०-९]/g, function (x) { return '०१२३४५६७८९'.indexOf(x); }).replace(/\D/g, '');
+        if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2); else if (d.length === 11 && d[0] === '0') d = d.slice(1);
+        return d;
+    }
+
+    // One form for a new and for an existing customer.
+    function form(c, typed) {
+        return new Promise(function (resolve) {
+            var isPhone = /^\d{4,}$/.test(cleanPhone(typed)) && !/[a-z\u0900-\u097f]/i.test(typed || '');
+            var w = KK.sheet('<form><h3>' + t(c ? 'Change customer' : 'New customer') + '</h3>' +
+                '<label for="cu-name">' + t('Name') + '</label><input id="cu-name" maxlength="100" autocomplete="off" value="' + esc(c ? c.name : isPhone ? '' : typed || '') + '" data-focus>' +
+                '<label for="cu-phone">' + t('Mobile number') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-phone" type="tel" inputmode="numeric" maxlength="16" autocomplete="off" value="' + esc(c ? c.phone : isPhone ? cleanPhone(typed) : '') + '">' +
+                '<p class="hint">' + t('Needed for WhatsApp reminders and calls.') + '</p>' +
+                '<label for="cu-addr">' + t('Address or sign') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-addr" maxlength="300" autocomplete="off" value="' + esc(c ? c.address : '') + '" placeholder="' + t('e.g. behind the temple') + '">' +
+                '<p class="err" role="alert"></p><button type="submit" class="btn">' + t('Save') + '</button>' +
+                (c ? '<button type="button" class="btn redtext" data-del>' + t('Delete customer') + '</button>' : '') + '</form>', { onClose: function (v) { resolve(v || null); } });
+            function send(extra) {
+                var body = Object.assign({ name: w.q('#cu-name').value.trim(), phone: cleanPhone(w.q('#cu-phone').value), address: w.q('#cu-addr').value.trim() }, extra);
+                return KK.api(c ? '/api/customers/' + c.id : '/api/customers', c ? 'PUT' : 'POST', body);
+            }
+            KK.submit(w.q('form'), function () {
+                KK.need(w.q('#cu-name').value.trim(), 'Enter the customer name');
+                var ph = cleanPhone(w.q('#cu-phone').value);
+                KK.need(!ph || /^[6-9]\d{9}$/.test(ph), 'Enter a valid 10-digit mobile number');
+                return send().catch(function (e) {
+                    var d = e.data || {};
+                    if (!d.existing_id || c) throw e;
+                    if (!d.same_name) return KK.ask(e.message, 'Use that customer?', 'Yes, use it').then(function (yes) { if (!yes) throw new Error(e.message); return KK.api('/api/customer/' + d.existing_id); });
+                    return KK.ask(e.message, 'Is it the same person?', 'Yes, same').then(function (yes) { return yes ? KK.api('/api/customer/' + d.existing_id) : send({ allow_same_name: true }); });
+                }).then(function (saved) { w.close(saved); });
+            });
+            if (c) w.q('[data-del]').onclick = function () {
+                KK.ask(t('Delete {name}?', { name: c.name }), 'Only possible when there is no bill or udhar entry.', 'Delete', true).then(function (yes) {
+                    if (yes) KK.api('/api/customers/' + c.id, 'DELETE').then(function () { w.close({ deleted: true }); }).catch(function (e) { KK.toast(e.message, 'error'); });
+                });
+            };
+        });
+    }
+
+    function pick(title, options) {
+        options = options || {};
+        return new Promise(function (resolve) {
+            var w = KK.sheet('<h3>' + t(title || 'Which customer?') + '</h3><div class="with" style="margin-top:12px">' + KK.icon('search') +
+                '<input type="search" autocomplete="off" placeholder="' + t('Name or mobile number') + '" aria-label="' + t('Search customer') + '" data-focus></div>' +
+                '<div data-new style="margin-top:10px"></div><div class="list" data-list style="margin:10px 0 0;min-height:120px"></div>', { onClose: function (v) { resolve(v || null); } });
+            var input = w.q('input'), list = w.q('[data-list]'), all = [], timer, asked = 0;
+            function paint(rows) {
+                var q = input.value.trim();
+                w.q('[data-new]').innerHTML = '<button type="button" class="btn line-b" data-add style="margin:0">' + KK.icon('plus') + '<span data-raw>' + (q ? esc(t('Add "{name}" as new customer', { name: q })) : t('New customer')) + '</span></button>' +
+                    (options.typedName && q && !/^\d+$/.test(q) ? '<button type="button" class="btn sec" data-only><span data-raw>' + esc(t('Only write "{name}" on the bill', { name: q })) + '</span></button>' : '');
+                list.innerHTML = rows.map(function (c) { return rowHtml(c); }).join('') || '<p class="empty">' + t(q ? 'Nobody with this name' : 'No customers yet') + '</p>';
+                list._rows = rows;
+            }
+            function search() {
+                var q = input.value.trim(), turn = ++asked;
+                if (!q) { paint(all); return; }
+                KK.api('/api/search-customers?q=' + encodeURIComponent(q)).then(function (d) { if (turn === asked) paint(d.customers); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+            }
+            paint([]); list.innerHTML = '<div class="sk" style="margin:10px"></div><div class="sk" style="margin:10px"></div>';
+            // Those who took udhar last come first: they are the regular ones.
+            KK.api('/api/customers/with-balance?all=1').then(function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }).slice(0, 30); if (!input.value.trim()) paint(all); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+            input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(search, 220); });
+            w.addEventListener('click', function (e) {
+                var b = e.target.closest('button'); if (!b) return;
+                if (b.dataset.id) w.close((list._rows || []).filter(function (c) { return String(c.id) === b.dataset.id; })[0]);
+                else if ('add' in b.dataset) form(null, input.value.trim()).then(function (c) { if (c) w.close(c); });
+                else if ('only' in b.dataset) w.close({ id: null, name: input.value.trim() });
+            });
+        });
+    }
+
+    function result(title, c, balance, message) {
+        KK.me.then(function (st) {
+            var w = KK.sheet('<h3>' + KK.icon('check') + ' <span data-raw>' + esc(title) + '</span></h3><p style="margin-top:8px;font-size:18px" data-raw>' + esc(c.name) + ' · ' + t(balance < 0 ? 'Advance' : 'Udhar now') + ': <b>' + KK.inr(Math.abs(balance)) + '</b></p>' +
+                '<button type="button" class="btn wa" data-wa>' + KK.icon('whatsapp') + t('Send on WhatsApp') + '</button><button type="button" class="btn sec" data-close>' + t('Done') + '</button>');
+            w.q('[data-wa]').onclick = function () { KK.whatsapp(c.phone, message(st)); };
+        });
+    }
+    var LINE = function (st, c, first, balance) {
+        return (st.shop_name || '') + '\nNamaste ' + c.name + ' ji 🙏\n' + first + '\n' + (balance < 0 ? 'Aapka advance: ' + KK.inr(-balance) : 'Kul baaki: ' + KK.inr(balance)) +
+            (balance > 0 && st.upi_id ? '\nUPI: ' + st.upi_id : '') + '\nDhanyavaad!';
+    };
+    function amountSheet(title, c, extra, button, cls) {
+        return KK.sheet('<form><h3>' + t(title) + '</h3><p style="margin-top:4px" data-raw><b>' + esc(c.name) + '</b> · ' + t('Udhar now') + ': ' + balanceText(c.balance || 0) + '</p>' +
+            '<label for="ua">' + t('How much? (₹)') + '</label><input id="ua" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹" data-focus>' + extra +
+            '<p class="err" role="alert"></p><button type="submit" class="btn ' + (cls || '') + '">' + t(button) + '</button></form>');
+    }
+    // Wraps an action so that it asks for the customer first when none is given.
+    function withCustomer(title, act) {
+        return function (c, done) {
+            if (c) act(c, done || function () {}); else pick(title).then(function (x) { if (x) act(x, done || function () {}); });
+        };
+    }
+    var give = withCustomer('Who is taking udhar?', function (c, done) {
+        var w = amountSheet('Write udhar', c, '<label for="un">' + t('What did they take?') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="un" maxlength="100" autocomplete="off" placeholder="' + t('e.g. milk, bread') + '">', 'Save udhar', 'red'), key = KK.key();
+        KK.submit(w.q('form'), function () {
+            var amount = KK.num(w.q('#ua').value), note = w.q('#un').value.trim();
+            KK.need(amount > 0, 'Enter the udhar amount');
+            return KK.api('/api/udhar', 'POST', { customer_id: c.id, amount: amount, note: note, client_key: key }).then(function (d) {
+                w.close(); done();
+                result(t('Udhar saved') + ': ' + KK.inr(amount), c, d.balance, function (st) { return LINE(st, c, 'Aaj ka udhar: ' + KK.inr(amount) + (note ? ' (' + note + ')' : ''), d.balance); });
+            });
+        });
+    });
+    var take = withCustomer('Who is paying?', function (c, done) {
+        var w = amountSheet('Money received', c, (c.balance > 0 ? '<div class="chips wrap" style="margin-top:8px"><button type="button" data-all>' + t('Full amount') + ' <span data-raw>&nbsp;' + KK.inr(c.balance) + '</span></button></div>' : '') +
+            '<span class="lbl">' + t('How was it paid?') + '</span><div class="seg" data-mode><button type="button" data-m="cash" aria-pressed="true">' + t('Cash') + '</button><button type="button" data-m="online" aria-pressed="false">UPI</button></div>', 'Save money received'), key = KK.key();
+        var mode = KK.segment(w.q('[data-mode]'), 'm'), all = w.q('[data-all]');
+        if (all) all.onclick = function () { w.q('#ua').value = KK.round(c.balance); };
+        KK.submit(w.q('form'), function () {
+            var amount = KK.num(w.q('#ua').value);
+            KK.need(amount > 0, 'Enter the amount received');
+            var body = { customer_id: c.id, amount: amount, payment_mode: mode(), client_key: key };
+            return KK.api('/api/payments', 'POST', body).catch(function (e) {
+                var d = e.data || {};
+                if (!d.needs_confirm) throw e;
+                return KK.ask('This is more than the udhar', t('Udhar is {balance}, you typed {amount}. Save {advance} as advance?', { balance: KK.inr(Math.max(d.balance, 0)), amount: KK.inr(amount), advance: KK.inr(d.advance) }), 'Save as advance')
+                    .then(function (yes) { return yes ? KK.api('/api/payments', 'POST', Object.assign(body, { allow_advance: true })) : null; });
+            }).then(function (d) {
+                if (!d) return;
+                w.close(); done();
+                result(t('Money received') + ': ' + KK.inr(amount), c, d.balance, function (st) { return LINE(st, c, 'Aapse ' + KK.inr(amount) + ' mile.', d.balance); });
+            });
+        });
+    });
+    var old = withCustomer('Whose old udhar?', function (c, done) {
+        var w = amountSheet('Old udhar from your copy', c, '<p class="hint">' + t('This is added to the udhar but not to today\'s sales.') + '</p><label for="un">' + t('Note') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="un" maxlength="200" autocomplete="off" placeholder="' + t('e.g. up to Diwali') + '">', 'Save old udhar'), key = KK.key();
+        KK.submit(w.q('form'), function () {
+            var amount = KK.num(w.q('#ua').value);
+            KK.need(amount > 0, 'Enter the udhar amount');
+            return KK.api('/api/udhar/old', 'POST', { customer_id: c.id, amount: amount, note: w.q('#un').value.trim(), client_key: key }).then(function () { w.close(); done(); KK.toast('Old udhar saved.', 'ok'); });
+        });
+    });
+
+    window.KKUdhar = { pick: pick, give: give, take: take, old: old, row: rowHtml, balance: balanceText,
+        add: function (typed) { return form(null, typed); }, edit: function (c) { return form(c); } };
+})();

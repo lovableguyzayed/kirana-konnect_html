@@ -1,0 +1,140 @@
+{% set title = 'Udhar' %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    {% include '_head.html' %}
+    <script src="{{ asset('js/udhar.js') }}"></script>
+    <style>
+        .sumbox { text-align: center; } .sumbox b { display: block; font-size: 34px; line-height: 1.2; font-weight: 800; }
+        .calls { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .calls > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 60px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; } .calls .i { font-size: 20px; color: var(--brand); }
+        .en { align-items: flex-start; } .en .bal { font-size: 14px; font-weight: 500; color: var(--muted); display: block; }
+    </style>
+</head>
+<body class="dock">
+<!-- all customers -->
+<div id="v-list" hidden>
+    <header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Udhar</h1>
+        <a class="ib" href="/export/udhar.csv" id="csv" aria-label="Download udhar list (Excel)">{{ icon('download') }}</a>
+        <button type="button" class="ib" id="add" aria-label="New customer">{{ icon('plus') }}</button></div></header>
+    <main>
+        <section class="card sumbox"><span class="muted">Total udhar to collect</span><b data-raw class="out" id="total"><span class="skt"></span></b><span class="muted" id="howmany" data-raw></span></section>
+        <div class="with">{{ icon('search') }}<input id="q" type="search" autocomplete="off" placeholder="Name or mobile number" aria-label="Search customer"></div>
+        <div class="chips" id="sort" style="margin:10px 0"><button type="button" data-s="big" aria-pressed="true">Most udhar</button><button type="button" data-s="old" aria-pressed="false">Oldest first</button><button type="button" data-s="all" aria-pressed="false">All customers</button></div>
+        <div id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
+    </main>
+    <div class="dockbar no-print"><div class="two"><button type="button" class="btn red" id="give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="take">{{ icon('cash') }}Money received</button></div></div>
+</div>
+
+<!-- one customer -->
+<div id="v-one" hidden>
+    <header class="top"><div class="bar"><button type="button" class="ib" id="back" aria-label="Back">{{ icon('back') }}</button><h1 id="c-name" data-raw></h1>
+        <button type="button" class="ib" id="c-edit" aria-label="Change customer">{{ icon('edit') }}</button></div></header>
+    <main>
+        <section class="card"><div class="sumbox"><span class="muted" id="c-label">Udhar now</span><b data-raw id="c-bal"></b><span class="muted" id="c-since" data-raw></span></div>
+            <div class="calls"><button type="button" id="c-wa">{{ icon('whatsapp') }}<span>Reminder</span></button><a id="c-call">{{ icon('phone') }}<span>Call</span></a><button type="button" id="c-qr">{{ icon('qr') }}<span>Payment QR</span></button></div></section>
+        <h2 class="h"><span>All entries</span><button type="button" class="btn sm line-b" id="c-old">{{ icon('plus') }}Old udhar</button></h2>
+        <div id="entries"></div>
+    </main>
+    <div class="dockbar no-print"><div class="two"><button type="button" class="btn red" id="c-give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="c-take">{{ icon('cash') }}Money received</button></div></div>
+</div>
+{% include '_nav.html' %}
+<script>
+(function () {
+    const $ = id => document.getElementById(id), { t, esc, inr } = KK;
+    let all = [], me = null, shop = {}, current = 0;
+    KK.me.then(st => { shop = st; $('csv').hidden = !!st.staff_mode; }).catch(() => {});
+    const failed = e => `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
+
+    // ---------------------------------------------------------------- list
+    const sort = KK.segment($('sort'), 's', paintList);
+    function since(c) { const d = c.due_since || c.last_credit_at; return d ? t('since {when}', { when: KK.ago(d) }) : ''; }
+    function paintList() {
+        const q = $('q').value.trim().toLowerCase(), s = sort();
+        let rows = all.filter(c => q ? c.name.toLowerCase().includes(q) || (c.phone || '').includes(q) : s === 'all' || c.balance > 0.004);
+        rows = rows.slice().sort(s === 'old' ? (a, b) => String(a.due_since || '9').localeCompare(String(b.due_since || '9')) : s === 'all' && !q ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.balance - a.balance);
+        $('list').innerHTML = rows.length ? '<div class="list">' + rows.slice(0, 200).map(c => `<button type="button" class="it" data-id="${c.id}" data-raw><span class="pic">${esc(c.name.trim().charAt(0).toUpperCase())}</span>
+            <span class="mid"><span class="t">${esc(c.name)}</span><span class="muted">${esc(c.balance > 0.004 ? since(c) : c.phone || t('No mobile number'))}</span></span><span class="end">${KKUdhar.balance(c.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' +
+            (rows.length > 200 ? `<p class="muted" style="text-align:center">${esc(t('Type a name to see more.'))}</p>` : '')
+            : `<div class="empty">${KK.icon('udhar')}<p><b>${esc(t(q ? 'Nobody with this name' : all.length ? 'Nobody owes you money' : 'No customers yet'))}</b></p><p>${esc(t('Tap "Write udhar" below to start.'))}</p></div>`;
+    }
+    async function loadList() {
+        try {
+            const d = await KK.api('/api/customers/with-balance?all=1'); if (d.customers.length) KK.copies.auto();
+            all = d.customers; const owe = all.filter(c => c.balance > 0.004);
+            $('total').textContent = inr(d.total_due); $('howmany').textContent = t('from {n} customers', { n: owe.length });
+            paintList();
+        } catch (e) { $('total').textContent = '–'; $('list').innerHTML = failed(e); }
+    }
+    $('q').addEventListener('input', paintList);
+    $('list').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) go(b.dataset.id); });
+    $('add').onclick = async () => { const c = await KKUdhar.add(); if (c) go(c.id); };
+    $('give').onclick = () => KKUdhar.give(null, loadList); $('take').onclick = () => KKUdhar.take(null, loadList);
+
+    // ---------------------------------------------------------------- one customer
+    function entry(x, i) {
+        const kind = { old: ['Old udhar', 'r', 'udhar'], bill: ['Udhar', 'r', 'bill'], payment: ['Money received', '', 'cash'] }[x.type];
+        const what = x.type === 'payment' ? (x.mode === 'cash' ? t('Cash') : 'UPI') + (x.note ? ' · ' + x.note : '') : x.note === 'Saaman' ? '' : x.note || '';
+        return `<button type="button" class="it en ${x.void ? 'void' : ''}" data-i="${i}" data-raw><span class="pic ${kind[1]}">${KK.icon(kind[2])}</span>
+            <span class="mid"><span class="t">${esc(t(kind[0]))}</span><span class="muted">${esc([what, KK.when(x.at)].filter(Boolean).join(' · '))}${x.void ? ' · <b>' + esc(t('Removed')) + '</b>' : ''}</span></span>
+            <span class="end"><span class="${x.type === 'payment' ? 'in' : 'out'}">${x.type === 'payment' ? '−' : '+'} ${inr(x.amount)}</span>${x.void ? '' : `<span class="bal">${esc(t('Left'))} ${inr(x.balance)}</span>`}</span></button>`;
+    }
+    let rows = [];
+    async function loadOne() {
+        const id = current;
+        try {
+            const d = await KK.api(`/api/customers/${id}/ledger`);
+            if (id !== current) return;
+            me = d.customer; rows = d.entries;
+            $('c-name').textContent = me.name;
+            $('c-label').textContent = t(me.balance < -0.004 ? 'Advance with you' : 'Udhar now');
+            $('c-bal').textContent = inr(Math.abs(me.balance)); $('c-bal').className = me.balance > 0.004 ? 'out' : 'in';
+            $('c-since').textContent = me.phone || t('No mobile number');
+            $('c-call').href = me.phone ? 'tel:+91' + me.phone.replace(/\D/g, '').slice(-10) : '#';
+            $('entries').innerHTML = rows.length ? '<div class="list">' + rows.map(entry).join('') + '</div>' : `<div class="empty"><p>${esc(t('No entries yet.'))}</p></div>`;
+        } catch (e) {
+            if (e.status === 404) { KK.toast('Customer not found', 'error'); location.replace('/pending-credits'); } else $('entries').innerHTML = failed(e);
+        }
+    }
+    $('entries').addEventListener('click', e => {
+        const b = e.target.closest('[data-i]'); if (!b) return;
+        const x = rows[b.dataset.i];
+        if (x.type === 'bill') { location.href = '/receipt?bill=' + encodeURIComponent(x.bill_number); return; }
+        const w = KK.sheet(`<h3>${esc(t(x.type === 'old' ? 'Old udhar' : 'Money received'))}: <span data-raw>${inr(x.amount)}</span></h3><p class="muted" data-raw>${esc([KK.when(x.at), x.note].filter(Boolean).join(' · '))}</p>` +
+            (x.void ? `<p class="note warn">${t('This entry was removed and is not counted.')}</p>` : `<button type="button" class="btn redtext" data-undo>${KK.icon('undo')}${t('Wrong entry - remove it')}</button>`) + `<button type="button" class="btn sec" data-close>${t('Close')}</button>`);
+        const u = w.q('[data-undo]');
+        if (u) u.onclick = async () => {
+            if (!await KK.ask('Remove this entry?', 'It stays in the list with a line through it, but is no longer counted.', 'Remove', true)) return;
+            try { await (x.type === 'old' ? KK.api('/api/udhar/old/' + x.id, 'DELETE') : KK.api(`/api/payments/${x.id}/undo`, 'POST')); w.close(); KK.toast('Entry removed.', 'ok'); loadOne(); }
+            catch (err) { KK.toast(err.message, 'error'); }
+        };
+    });
+    $('c-give').onclick = () => me && KKUdhar.give(me, loadOne); $('c-take').onclick = () => me && KKUdhar.take(me, loadOne); $('c-old').onclick = () => me && KKUdhar.old(me, loadOne);
+    $('c-edit').onclick = async () => { if (!me) return; const c = await KKUdhar.edit(me); if (c && c.deleted) go(0); else if (c) loadOne(); };
+    async function number() { if (me.phone) return true; KK.toast('Save the mobile number first.', 'error'); const c = await KKUdhar.edit(me); if (c && !c.deleted) loadOne(); return false; }
+    $('c-call').onclick = e => { if (me && !me.phone) { e.preventDefault(); number(); } };
+    $('c-wa').onclick = async () => {
+        if (!me) return;
+        if (!(me.balance > 0.004)) { KK.toast('No udhar to remind about.', 'ok'); return; }
+        if (await number()) KK.whatsapp(me.phone, KK.udharReminder(shop.shop_name, me.name, me.balance, shop.upi_id));
+    };
+    $('c-qr').onclick = () => {
+        if (!me) return;
+        if (!shop.upi_id) { KK.toast('Save your UPI ID in Shop settings to show a payment QR here.', 'error'); return; }
+        const w = KK.sheet(`<h3>${t('Payment QR')}</h3><div data-qr style="display:flex;justify-content:center;margin:12px 0"></div><p style="text-align:center;font-weight:700" data-raw>${esc(shop.upi_id)}${me.balance > 0 ? ' · ' + inr(me.balance) : ''}</p><p class="hint" style="text-align:center">${t('After the money comes, tap "Money received".')}</p><button type="button" class="btn sec" data-close>${t('Close')}</button>`);
+        KK.qr(w.q('[data-qr]'), KK.upiLink(shop.upi_id, shop.shop_name, Math.max(me.balance, 0), 'Udhar ' + me.name), 230);
+    };
+
+    // ---------------------------------------------------------------- list <-> customer (Back works)
+    function go(id) { history.pushState(null, '', id ? '/customer-ledger?id=' + id : '/pending-credits'); show(); }
+    $('back').onclick = () => { if (history.length > 1) history.back(); else location.replace('/pending-credits'); };
+    function show() {
+        const id = Number(new URLSearchParams(location.search).get('id')) || 0;
+        current = id; $('v-one').hidden = !id; $('v-list').hidden = !!id; scrollTo(0, 0);
+        if (id) { me = null; $('c-name').textContent = (all.find(c => c.id === id) || {}).name || ''; $('c-bal').innerHTML = '<span class="skt"></span>'; $('entries').innerHTML = '<div class="sk"></div><div class="sk"></div>'; loadOne(); } else loadList();
+    }
+    window.addEventListener('popstate', show);
+    show();
+    if (new URLSearchParams(location.search).get('action') === 'create') $('add').click();
+})();
+</script>
+</body>
+</html>

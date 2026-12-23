@@ -1,506 +1,148 @@
-<!DOCTYPE html>
+{% set title = 'Bill' %}<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Receipt - Kirana Konnect</title>
-    <link rel="stylesheet" href="/static/css/tailwind.css">
-    <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
-    <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#4CAF50">
-    <script src="/static/vendor/js/html2pdf.bundle.min.js"></script>
+    {% include '_head.html' %}
     <style>
-        body {
-            font-family: 'Inter', sans-serif !important;
-        }
-        .fa, .fas, .far, .fal, .fab {
-            font-family: "Font Awesome 6 Free", "Font Awesome 6 Brands" !important;
-        }
-        ::-webkit-scrollbar {
-            display: none;
-        }
-        html, body {
-            -ms-overflow-style: none;
-            scrollbar-width: none;
-        }
-        /* Printing: fits small thermal printers (58 mm / 80 mm rolls) as well
-           as A4 - one narrow column, black text, no buttons, bars or shadows. */
-        @media print {
-            @page { margin: 3mm; }
-            .no-print, header, nav, .kk-nav, #kk-toast-host, #kk-staff-banner, #kk-offline { display: none !important; }
-            html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
-            main { padding: 0 !important; margin: 0 !important; }
-            main > div, .max-w-md { max-width: 72mm !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
-            * { color: #000 !important; box-shadow: none !important; background: transparent !important; border-color: #000 !important; }
-            body { font-size: 11px !important; line-height: 1.25 !important; }
-            .text-lg, .text-xl { font-size: 13px !important; }
-            .px-4 { padding-left: 2mm !important; padding-right: 2mm !important; }
-            .py-3 { padding-top: 1.5mm !important; padding-bottom: 1.5mm !important; }
-        }
+        .paper h2 { font-size: 21px; text-align: center; } .paper .c { text-align: center; }
+        .paper .itm { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px dashed #C8D0CB; } .paper .itm > :last-child { font-weight: 700; white-space: nowrap; }
+        .stamp { border: 3px solid var(--red); color: var(--red); font-weight: 800; text-align: center; border-radius: 10px; padding: 6px; margin: 10px 0; }
+        .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; } .acts .btn { margin: 0; }
+        @media print { @page { margin: 4mm; } body { background: #fff; font-size: 13px; padding: 0 !important; } main { padding: 0; max-width: none; } .paper { border: 0; padding: 0; } }
     </style>
-    <script src="/static/js/app-ui.js"></script>
-    <script src="/static/js/scanner.js" defer></script>
 </head>
-<body class="font-inter bg-gray-50">
-    <!-- Header Section -->
-    <header class="bg-white border-b border-gray-200 fixed top-0 left-0 right-0 z-10 no-print">
-        <div class="flex items-center justify-between px-4 py-3">
-            <button onclick="goBack()" class="p-2 hover:bg-gray-100 rounded-lg">
-                <i class="fa-solid fa-arrow-left text-gray-600 text-lg"></i>
-            </button>
-            <div class="text-center">
-                <h1 class="text-lg font-semibold text-dark">Receipt</h1>
-                <p class="text-xs text-gray-500" id="bill-number-header">Bill #001234</p>
-            </div>
-            <button onclick="goBack()" class="p-2 hover:bg-gray-100 rounded-lg">
-                <i class="fa-solid fa-times text-gray-600 text-lg"></i>
-            </button>
+<body>
+<header class="top"><div class="bar">
+    <a class="ib" href="/bills" aria-label="Back">{{ icon('back') }}</a>
+    <h1>Bill <small id="no" data-raw></small></h1>
+    <a class="ib" href="/cart" aria-label="New bill">{{ icon('plus') }}</a>
+</div></header>
+<main>
+    <div id="done" class="note" hidden style="font-size:18px;display:flex;align-items:center;gap:10px">{{ icon('check') }}<span>Bill is ready</span></div>
+    <div id="load"><div class="sk" style="height:320px"></div></div>
+    <div id="view" hidden>
+        <div class="acts no-print">
+            <button type="button" class="btn wa" id="wa">{{ icon('whatsapp') }}WhatsApp</button>
+            <button type="button" class="btn line-b" id="print">{{ icon('print') }}Print</button>
         </div>
-    </header>
-
-    <!-- Main Content -->
-    <main class="pt-16 pb-20 bg-gray-50">
-        <!-- Receipt Container -->
-        <div class="max-w-md mx-auto px-4 py-4">
-            <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-                <!-- Store Header -->
-                <div class="text-center py-6 px-4 border-b border-gray-200">
-                    <h2 class="text-xl font-bold text-dark">Kirana Konnect</h2>
-                    <p class="text-sm text-gray-600 mt-1">Main Street, Near Post Office</p>
-                    <p class="text-sm text-gray-600">Phone: +91 98765 43210</p>
-                    <p class="text-xs text-gray-500 mt-2">GST: 07AAACH7409R1ZZ</p>
-                </div>
-
-                <!-- Bill Details -->
-                <div class="px-4 py-3 border-b border-gray-200">
-                    <div class="flex justify-between items-center mb-2">
-                        <span class="text-sm font-medium text-dark">Bill No:</span>
-                        <span class="text-sm text-gray-700">#001234</span>
-                    </div>
-                    <div class="flex justify-between items-center mb-2">
-                        <span class="text-sm font-medium text-dark">Date:</span>
-                        <span class="text-sm text-gray-700">15 Jan 2025, 2:30 PM</span>
-                    </div>
-                    <div class="flex justify-between items-center mb-2">
-                        <span class="text-sm font-medium text-dark">Customer:</span>
-                        <span class="text-sm text-gray-700">Rajesh Kumar</span>
-                    </div>
-                    <div class="flex justify-between items-center">
-                        <span class="text-sm font-medium text-dark">Served by:</span>
-                        <span class="text-sm text-gray-700">Anil Kumar</span>
-                    </div>
-                </div>
-
-                <!-- Items List -->
-                <div class="px-4 py-3">
-                    <h3 class="text-sm font-semibold text-dark mb-3">Items Purchased</h3>
-                    
-                    <!-- Item 1 -->
-                    <div class="flex justify-between items-start mb-3">
-                        <div class="flex-1">
-                            <p class="text-sm font-medium text-dark">Aashirvaad Atta</p>
-                            <p class="text-xs text-gray-500">5 Kg @ ₹120/Bag</p>
-                        </div>
-                        <div class="text-right">
-                            <p class="text-sm font-semibold text-dark">₹120.00</p>
-                        </div>
-                    </div>
-
-                    <!-- Item 2 -->
-                    <div class="flex justify-between items-start mb-3">
-                        <div class="flex-1">
-                            <p class="text-sm font-medium text-dark">Tata Salt</p>
-                            <p class="text-xs text-gray-500">1 Kg @ ₹25/Kg</p>
-                        </div>
-                        <div class="text-right">
-                            <p class="text-sm font-semibold text-dark">₹25.00</p>
-                        </div>
-                    </div>
-
-                    <!-- Item 3 -->
-                    <div class="flex justify-between items-start mb-3">
-                        <div class="flex-1">
-                            <p class="text-sm font-medium text-dark">Good Day Biscuits</p>
-                            <p class="text-xs text-gray-500">5 Packs @ ₹61/Pack</p>
-                        </div>
-                        <div class="text-right">
-                            <p class="text-sm font-semibold text-dark">₹305.00</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Bill Summary -->
-                <div class="px-4 py-3 border-t border-gray-200 bg-gray-50">
-                    <div class="space-y-2">
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm text-gray-600">Subtotal:</span>
-                            <span class="text-sm text-gray-800">₹450.00</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm text-gray-600">GST:</span>
-                            <span class="text-sm text-gray-800">₹22.50</span>
-                        </div>
-                        <div class="flex justify-between items-center border-t border-gray-300 pt-2">
-                            <span class="text-base font-semibold text-dark">Total:</span>
-                            <span class="text-base font-bold text-dark">₹472.50</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Payment Details -->
-                <div class="px-4 py-3 border-t border-gray-200">
-                    <h3 class="text-sm font-semibold text-dark mb-2">Payment Details</h3>
-                    <div class="space-y-2">
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm text-gray-600">Payment Mode:</span>
-                            <span class="text-sm text-gray-800">Credit</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm text-gray-600">Amount Paid:</span>
-                            <span class="text-sm text-gray-800">₹0.00</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-sm font-medium text-red-600">Amount Due:</span>
-                            <span class="text-sm font-bold text-red-600">₹472.50</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Customer Balance -->
-                <div class="px-4 py-3 border-t border-gray-200 bg-red-50">
-                    <div class="text-center">
-                        <p class="text-xs text-gray-600 mb-1">Customer Outstanding Balance</p>
-                        <p class="text-lg font-bold text-red-600">₹2,150.00</p>
-                        <p class="text-xs text-gray-500">Including this bill</p>
-                    </div>
-                </div>
-
-                <!-- Footer -->
-                <div class="px-4 py-3 border-t border-gray-200 text-center">
-                    <p class="text-xs text-gray-500 mb-2">Thank you for shopping with us!</p>
-                    <p class="text-xs text-gray-400">Visit again soon</p>
-                    <div class="mt-3 pt-2 border-t border-gray-100">
-                        <p class="text-xs text-gray-400">This is a computer generated receipt</p>
-                    </div>
-                </div>
-            </div>
+        <section class="card paper" id="paper" data-raw></section>
+        <section class="card no-print" id="upi" hidden style="text-align:center"><h2>Scan to pay</h2><div id="qr" style="display:flex;justify-content:center"></div><p class="muted" id="upi-text" data-raw></p></section>
+        <div class="no-print">
+            <a class="btn" id="next" href="/cart">{{ icon('plus') }}New bill</a>
+            <a class="btn line-b" id="pdf" target="_blank" rel="noopener">{{ icon('pdf') }}Bill PDF</a>
+            <button type="button" class="btn sec" id="ret">{{ icon('undo') }}Customer returned items</button>
+            <button type="button" class="btn redtext" id="cancel">Cancel this bill</button>
         </div>
+    </div>
+</main>
+{% include '_nav.html' %}
+<script>
+(function () {
+    const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill');
+    if (!no) { location.replace('/bills'); return; }
+    let bill = null, shop = {};
+    $('no').textContent = no; $('done').hidden = params.get('new') !== '1';
+    if (params.get('new') === '1') history.replaceState(null, '', '/receipt?bill=' + encodeURIComponent(no));
+    const unitOf = i => i.unit === 'ltr' ? 'L' : i.unit === 'kg' || i.weight ? 'kg' : '';
+    const amountOf = i => qty(i.weight || i.quantity, unitOf(i));
+    const nameOf = i => i.item_name === 'Saaman' ? t('Goods') : i.item_name;
+    const paidHow = b => [[b.cash_amount, 'Cash'], [b.online_amount, 'UPI'], [b.credit_amount, 'Udhar']].filter(x => x[0] > 0.004);
 
-        <!-- Action Buttons -->
-        <div class="max-w-md mx-auto px-4 mt-4 no-print">
-            <div class="grid grid-cols-3 gap-3">
-                <button onclick="downloadPDF()" class="bg-red-600 text-white py-3 px-4 rounded-lg font-medium hover:bg-red-700 transition-colors flex items-center justify-center space-x-2">
-                    <i class="fa-solid fa-download text-sm"></i>
-                    <span>PDF</span>
-                </button>
-                <button onclick="shareReceipt()" class="bg-blue-600 text-white py-3 px-4 rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center justify-center space-x-2">
-                    <i class="fa-solid fa-share text-sm"></i>
-                    <span>Share</span>
-                </button>
-                <button onclick="printReceipt()" class="bg-green-600 text-white py-3 px-4 rounded-lg font-medium hover:bg-green-700 transition-colors flex items-center justify-center space-x-2">
-                    <i class="fa-solid fa-print text-sm"></i>
-                    <span>Print</span>
-                </button>
-            </div>
-            <!-- WhatsApp, UPI QR and cancel (audit round 5) -->
-            <button type="button" onclick="whatsAppBill()" style="width:100%;min-height:52px;margin-top:12px;border:0;border-radius:12px;background:#25D366;color:#fff;font-weight:700;font-size:16px">
-                <i class="fa-brands fa-whatsapp" style="font-size:20px;margin-right:6px"></i><span>Share on WhatsApp</span>
-            </button>
-            <div id="upi-box" hidden style="margin-top:12px;background:#fff;border:1px solid #E4E7EB;border-radius:14px;padding:14px;text-align:center">
-                <p style="margin:0 0 8px;font-weight:700">Scan to pay with any UPI app</p>
-                <div id="upi-qr" style="display:flex;justify-content:center"></div>
-                <p id="upi-text" style="margin:8px 0 0;color:#52606D;font-size:14px"></p>
-            </div>
-            <div id="cancelled-banner" hidden style="margin-top:12px;background:#ECEFF1;color:#37474F;border-radius:12px;padding:12px;text-align:center;font-weight:700">This bill is CANCELLED. Stock was returned.</div>
-            <button type="button" id="return-btn" hidden onclick="returnItems()" style="width:100%;min-height:48px;margin-top:10px;border:1px solid #CBD2D9;border-radius:12px;background:#fff;color:#1F2933;font-weight:700">
-                <i class="fa-solid fa-rotate-left" style="margin-right:6px"></i>Return items
-            </button>
-            <button type="button" id="cancel-bill-btn" hidden onclick="cancelBill()" style="width:100%;min-height:48px;margin-top:10px;border:0;background:none;color:#C62828;font-weight:600;text-decoration:underline">Cancel bill</button>
-        </div>
-    </main>
-
-    <!-- Bottom Navigation -->
-    {% include '_nav.html' %}
-
-    <script>
-        function goBack() {
-            window.history.length > 1 ? window.history.back() : window.location.href = '/dashboard';
+    function paint() {
+        const b = bill, off = b.payment_status === 'cancelled', line = (a, v, c) => `<p class="line"><span>${esc(t(a))}</span><span class="${c || ''}">${v}</span></p>`;
+        $('paper').innerHTML = `<h2>${esc(shop.shop_name || '')}</h2>
+            <p class="muted c">${[shop.shop_address, shop.phone && t('Phone') + ' ' + shop.phone, b.tax_amount && shop.gst_number && 'GSTIN ' + shop.gst_number].filter(Boolean).map(esc).join('<br>')}</p>
+            ${off ? `<p class="stamp">${esc(t('CANCELLED'))}</p>` : ''}
+            <p class="line" style="margin-top:8px"><span class="muted">${esc(KK.when(b.created_at))}</span><span>${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span></p>
+            ${b.items.map(i => `<div class="itm"><span>${esc(nameOf(i))}<br><span class="muted">${amountOf(i)}${i.item_name === 'Saaman' ? '' : ' × ' + inr(i.unit_price)}${b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''}</span></span><span>${inr(i.total_price)}</span></div>`).join('') || `<p class="muted" style="padding:10px 0">${esc(t('All items were returned.'))}</p>`}
+            <div style="border-top:1px solid var(--ink);margin-top:6px;padding-top:4px">
+            ${b.discount_amount || (b.tax_amount && !b.tax_inclusive) ? line('Items total', inr(b.subtotal)) : ''}
+            ${b.discount_amount ? line('Discount', '− ' + inr(b.discount_amount), 'in') : ''}
+            ${b.tax_amount ? line(b.tax_inclusive ? 'GST (in the price)' : 'GST', inr(b.tax_amount)) : ''}</div>
+            <p class="big" style="margin-top:0"><span>${esc(t('Total'))}</span><span>${inr(b.total_amount)}</span></p>
+            ${off ? '' : paidHow(b).map(x => line(x[1], inr(x[0]), x[1] === 'Udhar' ? 'out' : '')).join('')}
+            ${!off && b.credit_amount > 0 && b.due < b.credit_amount - 0.004 ? line('Still to pay on this bill', inr(b.due), b.due > 0 ? 'out' : 'in') : ''}
+            <div id="bal"></div>
+            ${b.returns.length ? `<h3 style="font-size:16px;margin-top:10px">${esc(t('Returned'))}</h3>` + b.returns.map(r => `<p class="line"><span>${esc(r.note === 'Bill cancelled' ? t(r.note) : r.note || '')}<br><span class="muted">${esc(KK.when(r.at))} · ${esc(t(r.mode === 'udhar' ? 'less udhar' : r.mode === 'upi' ? 'UPI given back' : 'cash given back'))}</span></span><span>${inr(r.amount)}</span></p>`).join('') : ''}
+            ${b.generated_by && b.generated_by !== 'Owner' ? `<p class="muted c" style="margin-top:8px">${esc(t('Bill by'))}: ${esc(b.generated_by)}</p>` : ''}
+            <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`;
+        $('load').hidden = true; $('view').hidden = false;
+        $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf';
+        $('ret').hidden = $('cancel').hidden = off;
+        const ask = off ? 0 : b.due > 0 ? b.due : 0;
+        $('upi').hidden = !(ask > 0 && shop.upi_id);
+        if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, 'Bill ' + no), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
+        if (b.customer_id && !off) KK.api('/api/customer/' + b.customer_id).then(c => {
+            bill.balance = c.balance; if (c.balance > 0.004) $('bal').innerHTML = line('Total udhar of this customer', inr(c.balance), 'out');
+        }).catch(() => {});
+    }
+    async function load() {
+        try {
+            shop = await KK.me.catch(() => ({})); bill = await KK.api('/api/bills/' + encodeURIComponent(no)); paint(); KK.copies.auto();
+        } catch (e) {
+            if (e.status === 404) KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills');
+            else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
         }
-
-        function printReceipt() {
-            window.print();
-        }
-
-        function downloadPDF() {
-            const billNumber = new URLSearchParams(window.location.search).get('bill');
-            if (billNumber) {
-                // Server-rendered invoice PDF: crisp, consistent, printable.
-                window.open(`/api/bills/${billNumber}/pdf`, '_blank');
-                return;
-            }
-            // Fallback for a receipt shown without a bill number: capture the DOM.
-            const element = document.querySelector('.bg-white.rounded-lg.shadow-sm');
-            const opt = {
-                margin: 0.5,
-                filename: 'Receipt.pdf',
-                image: { type: 'jpeg', quality: 0.98 },
-                html2canvas: { scale: 2, useCORS: true },
-                jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
-            };
-            html2pdf().set(opt).from(element).save();
-        }
-
-        function shareReceipt() {
-            const billNumber = new URLSearchParams(window.location.search).get('bill') || '001234';
-            const totalAmount = document.querySelector('.text-lg.font-bold.text-dark').textContent;
-            
-            if (navigator.share) {
-                navigator.share({
-                    title: `Receipt - Bill #${billNumber}`,
-                    text: `Receipt from Kirana Konnect for ${totalAmount}`,
-                    url: window.location.href
-                }).catch(console.error);
-            } else {
-                const url = window.location.href;
-                navigator.clipboard.writeText(url).then(() => {
-                    alert('Receipt link copied to clipboard!');
-                }).catch(() => {
-                    alert('Unable to share. Please copy the URL manually.');
-                });
-            }
-        }
-
-        // Load receipt data from URL parameters
-        document.addEventListener('DOMContentLoaded', async function() {
-            const urlParams = new URLSearchParams(window.location.search);
-            const billNumber = urlParams.get('bill');
-            
-            if (!billNumber) {
-                // No bill chosen: don't show the built-in sample receipt.
-                window.location.replace('/dashboard');
-                return;
-            }
-            if (billNumber) {
-                // Update bill number in header
-                document.getElementById('bill-number-header').textContent = `Bill #${billNumber}`;
-                
-                // Load bill data from backend
-                try {
-                    const response = await fetch(`/api/bills/${billNumber}`);
-                    if (response.ok) {
-                        const billData = await response.json();
-                        updateReceiptWithData(billData);
-                    } else {
-                        alert('This bill could not be found.');
-                        window.location.replace('/dashboard');
-                    }
-                } catch (error) {
-                    alert('No internet. The bill could not be loaded - please try again.');
+    }
+    // Always simple Hinglish: this text goes to the customer.
+    function text() {
+        const b = bill, date = new Date(b.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        return [`🧾 *${shop.shop_name || 'Bill'}*`, `Bill ${b.bill_number} · ${date}`, '',
+            ...b.items.map(i => `• ${i.item_name}${i.item_name === 'Saaman' ? '' : ' × ' + amountOf(i)} = ${inr(i.total_price)}`), '',
+            b.discount_amount ? `Discount: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, `*Total: ${inr(b.total_amount)}*`,
+            b.payment_status === 'cancelled' ? 'Yeh bill CANCEL ho gaya hai.' : b.due > 0 ? `Is bill ka udhar: ${inr(b.due)}` : 'Poora paisa mil gaya ✅',
+            b.payment_status !== 'cancelled' && b.balance > 0 && Math.abs(b.balance - b.due) > 0.01 ? `Kul baaki: ${inr(b.balance)}` : null,
+            b.due > 0 && shop.upi_id ? `UPI: ${shop.upi_id}` : null, 'Dhanyavaad! 🙏'].filter(x => x !== null).join('\n');
+    }
+    $('wa').onclick = async () => {
+        // Phones that can: send the PDF itself. Others: the bill as text.
+        try {
+            if (navigator.canShare) {
+                const r = await fetch($('pdf').href, { credentials: 'same-origin' });
+                if (r.ok) {
+                    const file = new File([await r.blob()], `Bill_${no}.pdf`, { type: 'application/pdf' });
+                    if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: text() }); return; }
                 }
             }
+        } catch (e) { if (e && e.name === 'AbortError') return; }
+        KK.whatsapp(bill.customer_phone, text());
+    };
+    $('print').onclick = () => window.print();
+    $('cancel').onclick = async () => {
+        if (!await KK.ask(t('Cancel this bill of {amount}?', { amount: inr(bill.total_amount) }), 'Stock goes back and the bill leaves sales and udhar. This cannot be undone.', 'Cancel the bill', true)) return;
+        try {
+            const d = await KK.api('/api/bills/' + encodeURIComponent(no) + '/cancel', 'POST');
+            const back = [d.cash_back > 0 && t('Give back {amount} cash.', { amount: inr(d.cash_back) }), d.online_back > 0 && t('Give back {amount} by UPI.', { amount: inr(d.online_back) })].filter(Boolean);
+            KK.toast(t('Bill cancelled.') + ' ' + back.join(' '), 'ok'); load();
+        } catch (e) { KK.toast(e.message, 'error'); }
+    };
+    // Part of the goods comes back.
+    $('ret').onclick = () => {
+        const b = bill, w = KK.sheet(`<form><h3>${t('Customer returned items')}</h3><p class="muted">${t('How much came back?')}</p>
+            ${b.items.map(i => `<div style="border-top:1px solid var(--line);padding:10px 0"><b data-raw>${esc(nameOf(i))}</b> <span class="muted" data-raw>${esc(t('Sold'))}: ${amountOf(i)} · ${inr(i.total_price)}</span>
+                <div class="step" style="margin-top:6px"><button type="button" data-d="-1" data-id="${i.id}" aria-label="${t('Less')}">−</button><input data-id="${i.id}" inputmode="decimal" autocomplete="off" value="0" aria-label="${t('How much came back?')}"><button type="button" data-d="1" data-id="${i.id}" aria-label="${t('More')}">+</button></div></div>`).join('')}
+            ${b.due > 0 ? `<p class="note">${t('Udhar of this bill goes down first.')}</p>` : ''}
+            ${b.cash_amount + b.online_amount > 0 ? `<span class="lbl">${t('Money given back by')}</span><div class="seg" data-mode><button type="button" data-m="cash" aria-pressed="${b.online_amount <= b.cash_amount}">${t('Cash')}</button><button type="button" data-m="upi" aria-pressed="${b.online_amount > b.cash_amount}">UPI</button></div>` : ''}
+            <p class="err" role="alert"></p><button type="submit" class="btn">${t('Save return')}</button></form>`);
+        const mode = w.q('[data-mode]') ? KK.segment(w.q('[data-mode]'), 'm') : () => 'cash', byId = id => b.items.find(i => String(i.id) === id);
+        const size = i => i.weight || i.quantity;  // kg / litre / pieces, as shown
+        w.addEventListener('click', e => {
+            const s = e.target.closest('[data-d]'); if (!s) return;
+            const i = byId(s.dataset.id), inp = w.q(`input[data-id="${s.dataset.id}"]`);
+            inp.value = KK.round(Math.min(size(i), Math.max(0, (KK.num(inp.value) || 0) + s.dataset.d * (unitOf(i) ? 0.25 : 1))), 3);
         });
-
-        // ---- WhatsApp share, UPI QR, cancel ----
-        const KKR = { bill: null, shop: null, phone: null };
-        fetch('/api/auth/status', { cache: 'no-store' }).then(r => r.json()).then(st => { KKR.shop = st; showUpi(); }).catch(() => {});
-        function showUpi() {
-            const b = KKR.bill, st = KKR.shop;
-            if (!b || !st || !st.upi_id || b.payment_status === 'cancelled') return;
-            const due = b.payment_status === 'paid' ? 0 : b.total_amount;
-            if (b.payment_status === 'paid' && b.payment_mode === 'cash') return;  // nothing to collect
-            document.getElementById('upi-box').hidden = false;
-            KK.qr(document.getElementById('upi-qr'), KK.upiLink(st.upi_id, st.shop_name, due || b.total_amount, 'Bill ' + b.bill_number), 200);
-            document.getElementById('upi-text').textContent = 'UPI: ' + st.upi_id + ' · ' + KK.inr(due || b.total_amount);
-        }
-        function billText() {
-            const b = KKR.bill, st = KKR.shop || {};
-            if (!b) return '';
-            const date = new Date(b.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-            const lines = (b.items || []).map(i => {
-                const q = i.weight ? `${+i.weight} kg` : `${+i.quantity}`;
-                return `• ${i.item_name} × ${q} = ${KK.inr(i.total_price)}`;
+        KK.submit(w.q('form'), () => {
+            const items = [...w.querySelectorAll('input[data-id]')].map(x => ({ id: Number(x.dataset.id), quantity: x.value.trim() === '' ? 0 : KK.num(x.value), of: byId(x.dataset.id) }));
+            KK.need(items.every(i => i.quantity >= 0), 'Quantity must be a number'); KK.need(items.some(i => i.quantity > 0), 'Choose at least one item to return');
+            KK.need(items.every(i => i.quantity <= size(i.of) + 1e-9), 'You cannot return more than was sold.');
+            return KK.api('/api/bills/' + encodeURIComponent(no) + '/return', 'POST', { items: items.filter(i => i.quantity > 0).map(i => ({ id: i.id, quantity: KK.round(i.quantity / size(i.of) * i.of.quantity, 6) })), refund_mode: mode() }).then(d => {
+                w.close();
+                KK.toast(t('Return saved.') + (d.udhar_less > 0 ? ' ' + t('Udhar is less by {amount}.', { amount: inr(d.udhar_less) }) : '') + (d.cash_back > 0 ? ' ' + t(d.refund_mode === 'upi' ? 'Give back {amount} by UPI.' : 'Give back {amount} cash.', { amount: inr(d.cash_back) }) : ''), 'ok');
+                load();
             });
-            const paid = b.payment_status === 'paid';
-            return `🧾 ${st.shop_name || 'Bill'}\nBill ${b.bill_number} · ${date}\n\n${lines.join('\n')}\n\n` +
-                   (b.tax_amount ? `GST: ${KK.inr(b.tax_amount)}\n` : '') +
-                   `*Total: ${KK.inr(b.total_amount)}*\n` +
-                   (b.payment_status === 'cancelled' ? 'Status: CANCELLED\n' : paid ? `Paid (${b.payment_mode}) ✅\n` : `Udhar / baaki: ${KK.inr(b.total_amount)}\n`) +
-                   (!paid && st.upi_id ? `UPI: ${st.upi_id}\n` : '') + 'Dhanyavaad! 🙏';
-        }
-        async function whatsAppBill() {
-            const b = KKR.bill;
-            if (!b) { alert('Bill is still loading. Please wait.'); return; }
-            // Phones with Web Share (Chrome) can send the PDF itself to WhatsApp.
-            try {
-                if (navigator.canShare) {
-                    const r = await fetch(`/api/bills/${encodeURIComponent(b.bill_number)}/pdf`);
-                    const blob = await r.blob();
-                    const file = new File([blob], `Invoice_${b.bill_number}.pdf`, { type: 'application/pdf' });
-                    if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: billText() }); return; }
-                }
-            } catch (e) { if (e && e.name === 'AbortError') return; }
-            KK.whatsapp(KKR.phone, billText());
-        }
-        function shareReceipt() { whatsAppBill(); }
-        // Customer brings some items back: choose quantities, stock returns,
-        // the bill shrinks and the refund (cash / UPI, or less udhar) is saved.
-        function returnItems() {
-            const b = KKR.bill;
-            if (!b || !b.items || !b.items.length) return;
-            const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-            const paid = b.payment_status === 'paid';
-            const w = document.createElement('div');
-            w.setAttribute('role', 'dialog');
-            w.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-end';
-            w.innerHTML = `<form style="background:#fff;width:100%;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px 16px 22px">
-                <h3 style="font-size:18px;font-weight:700;margin:0">Return items</h3>
-                <p style="color:#52606D;font-size:14px;margin:2px 0 8px">Choose how much came back.</p>
-                ${b.items.map(i => `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #eee">
-                    <div style="flex:1;min-width:0"><b style="overflow-wrap:anywhere">${esc(i.item_name)}</b><br><span style="color:#52606D;font-size:13px">Sold: ${+i.quantity}${i.weight ? ' (' + (+i.weight) + ' kg)' : ''} · ${KK.inr(i.total_price)}</span></div>
-                    <button type="button" data-step="-1" data-id="${i.id}" aria-label="Less" style="width:44px;height:44px;border-radius:10px;border:1px solid #CBD2D9;background:#fff;font-size:20px">−</button>
-                    <input data-id="${i.id}" data-max="${+i.quantity}" inputmode="decimal" value="0" aria-label="Quantity to return" style="width:64px;text-align:center;font-size:17px;padding:8px;border:1px solid #9AA5B1;border-radius:10px">
-                    <button type="button" data-step="1" data-id="${i.id}" aria-label="More" style="width:44px;height:44px;border-radius:10px;border:1px solid #CBD2D9;background:#fff;font-size:20px">+</button></div>`).join('')}
-                ${paid ? `<p style="font-weight:600;font-size:14px;margin:12px 0 4px">Refund given by</p>
-                <div style="display:flex;gap:8px"><label style="flex:1;min-height:46px;border:2px solid #CBD2D9;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px"><input type="radio" name="rm" value="cash" checked> Cash</label>
-                <label style="flex:1;min-height:46px;border:2px solid #CBD2D9;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px"><input type="radio" name="rm" value="upi"> UPI</label></div>`
-                : '<p style="color:#52606D;font-size:14px;margin:12px 0 0">This is an udhar bill: the customer\'s due will go down.</p>'}
-                <p data-err role="alert" style="color:#B71C1C;min-height:20px;margin:8px 0 0"></p>
-                <button type="submit" style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2E7D32;color:#fff;font-weight:700;font-size:16px">Save return</button>
-                <button type="button" data-close style="width:100%;min-height:48px;margin-top:6px;border:0;background:none;font-size:16px">Cancel</button></form>`;
-            document.body.appendChild(w);
-            const step = i => { const m = b.items.find(x => x.id === i); return m && m.weight ? 0.25 : 1; };
-            w.addEventListener('click', e => {
-                if (e.target === w || e.target.closest('[data-close]')) { w.remove(); return; }
-                const s = e.target.closest('[data-step]');
-                if (s) {
-                    const inp = w.querySelector(`input[data-id="${s.dataset.id}"]`), max = parseFloat(inp.dataset.max);
-                    const v = Math.min(max, Math.max(0, (parseFloat(inp.value) || 0) + Number(s.dataset.step) * step(Number(s.dataset.id))));
-                    inp.value = +v.toFixed(3);
-                }
-            });
-            let saving = false;
-            w.querySelector('form').addEventListener('submit', async e => {
-                e.preventDefault(); if (saving) return;
-                const err = w.querySelector('[data-err]');
-                const items = [...w.querySelectorAll('input[data-id]')].map(i => ({ id: Number(i.dataset.id), quantity: parseFloat(i.value) || 0, max: parseFloat(i.dataset.max) })).filter(i => i.quantity > 0);
-                if (!items.length) { err.textContent = 'Choose at least one item.'; return; }
-                if (items.some(i => i.quantity > i.max + 1e-9)) { err.textContent = 'You cannot return more than was sold.'; return; }
-                saving = true;
-                try {
-                    const r = await fetch(`/api/bills/${encodeURIComponent(b.bill_number)}/return`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ items, refund_mode: (w.querySelector('input[name=rm]:checked') || {}).value }) });
-                    const d = await r.json().catch(() => ({}));
-                    if (r.ok && d.success) {
-                        alert(d.refund_mode === 'udhar' ? `Return saved. Udhar reduced by ${KK.inr(d.refund_amount)}.` : `Return saved. Give back ${KK.inr(d.refund_amount)} (${d.refund_mode === 'upi' ? 'UPI' : 'cash'}).`);
-                        location.reload();
-                    } else { err.textContent = d.error || 'Could not save the return.'; saving = false; }
-                } catch (x) { err.textContent = 'No internet. Return was NOT saved.'; saving = false; }
-            });
-        }
-
-        async function cancelBill() {
-            const b = KKR.bill;
-            if (!b || !confirm(`Cancel bill ${b.bill_number} for ${KK.inr(b.total_amount)}?\n\nStock will be returned and it will be removed from sales and udhar. This cannot be undone.`)) return;
-            const r = await fetch(`/api/bills/${encodeURIComponent(b.bill_number)}/cancel`, { method: 'POST' });
-            const d = await r.json().catch(() => ({}));
-            if (r.ok && d.success) { alert('Bill cancelled. Stock returned.'); location.reload(); }
-            else alert(d.error || 'Could not cancel the bill.');
-        }
-
-        function updateReceiptWithData(billData) {
-            KKR.bill = billData;
-            const cancelled = billData.payment_status === 'cancelled';
-            document.getElementById('cancelled-banner').hidden = !cancelled;
-            document.getElementById('cancel-bill-btn').hidden = cancelled;
-            document.getElementById('return-btn').hidden = cancelled;
-            showUpi();
-            // Update bill details
-            document.querySelector('.px-4.py-3.border-b .flex:nth-child(1) .text-sm.text-gray-700').textContent = `#${billData.bill_number}`;
-            document.querySelector('.px-4.py-3.border-b .flex:nth-child(2) .text-sm.text-gray-700').textContent = new Date(billData.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-            document.querySelector('.px-4.py-3.border-b .flex:nth-child(3) .text-sm.text-gray-700').textContent = billData.customer_name || 'Guest Customer';
-            document.querySelector('.px-4.py-3.border-b .flex:nth-child(4) .text-sm.text-gray-700').textContent = billData.generated_by || 'Store Staff';
-            
-            // Update items
-            const itemsContainer = document.querySelector('.px-4.py-3 h3').parentElement;
-            const itemsHTML = billData.items.map(item => `
-                <div class="flex justify-between items-start mb-3">
-                    <div class="flex-1">
-                        <p class="text-sm font-medium text-dark">${item.item_name}</p>
-                        <p class="text-xs text-gray-500">${item.quantity} ${item.weight ? 'Kg' : 'Pcs'} @ ₹${item.unit_price}/${item.weight ? 'Kg' : 'Pc'}</p>
-                    </div>
-                    <div class="text-right">
-                        <p class="text-sm font-semibold text-dark">₹${item.total_price.toFixed(2)}</p>
-                    </div>
-                </div>
-            `).join('');
-            
-            // Replace items (keep the header)
-            itemsContainer.innerHTML = `<h3 class="text-sm font-semibold text-dark mb-3">Items Purchased</h3>${itemsHTML}`;
-            
-            // Update every label/value row by matching the label text - robust
-            // against the static markup's varying classes.
-            const setRow = (labelText, valueText) => {
-                document.querySelectorAll('.flex.justify-between').forEach(row => {
-                    const label = row.firstElementChild;
-                    const value = row.lastElementChild;
-                    if (label && value && label !== value && label.textContent.trim().startsWith(labelText)) {
-                        value.textContent = valueText;
-                    }
-                });
-            };
-            const money = v => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            const isPaid = billData.payment_status === 'paid';
-
-            setRow('Subtotal', money(billData.subtotal));
-            setRow('GST', money(billData.tax_amount));
-            // Hide GST / discount rows when they are zero (no "GST ₹0.00" on non-GST bills).
-            document.querySelectorAll('.flex.justify-between span.text-sm.text-gray-600').forEach(el => {
-                const label = el.textContent.trim();
-                if ((label.startsWith('GST') && !billData.tax_amount) || (label.startsWith('Discount') && !billData.discount_amount)) {
-                    el.parentElement.style.display = 'none';
-                }
-            });
-            setRow('Discount', `- ${money(billData.discount_amount)}`);
-            setRow('Total:', money(billData.total_amount));
-            setRow('Payment Mode', billData.payment_mode.charAt(0).toUpperCase() + billData.payment_mode.slice(1));
-            setRow('Amount Paid', money(isPaid ? billData.total_amount : 0));
-            if (cancelled) setRow('Amount Due', money(0));
-            if (!cancelled) setRow('Amount Due', money(isPaid ? 0 : billData.total_amount));
-
-            // Customer outstanding balance: show live data for account customers,
-            // hide the block for walk-in/paid bills.
-            const balanceBlock = document.querySelector('.bg-red-50');
-            if (balanceBlock) {
-                if (billData.customer_id) {
-                    fetch(`/api/customer/${billData.customer_id}`)
-                        .then(r => r.json())
-                        .then(cust => {
-                            KKR.phone = cust.phone;
-                            const amountEl = balanceBlock.querySelector('.text-lg');
-                            if (amountEl) amountEl.textContent = `₹${(cust.outstanding_balance || 0).toLocaleString('en-IN', {minimumFractionDigits: 2})}`;
-                        })
-                        .catch(() => balanceBlock.classList.add('hidden'));
-                } else {
-                    balanceBlock.classList.add('hidden');
-                }
-            }
-        }
-
-        // Store header: real shop details instead of the demo placeholder.
-        fetch('/api/auth/status')
-            .then(r => r.json())
-            .then(info => {
-                if (!info.authenticated) return;
-                const header = document.querySelector('.text-center.py-6');
-                if (!header) return;
-                header.querySelector('h2').textContent = info.shop_name || 'Kirana Konnect';
-                const lines = header.querySelectorAll('p');
-                if (lines[0]) lines[0].textContent = '';
-                if (lines[1]) lines[1].textContent = info.phone ? `Phone: +91 ${info.phone}` : '';
-                if (lines[2]) lines[2].textContent = info.gst_number ? `GST: ${info.gst_number}` : '';
-            })
-            .catch(() => {});
-    </script>
+        });
+    };
+    load();
+})();
+</script>
 </body>
 </html>

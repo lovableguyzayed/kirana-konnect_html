@@ -1,695 +1,83 @@
-<!DOCTYPE html>
+{% set title = 'Sign in' %}<!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign In - Kirana Konnect</title>
-    <link rel="stylesheet" href="/static/css/tailwind.css">
-    <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
-    <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
-    <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#4CAF50">
-    <style>::-webkit-scrollbar { display: none;}</style>
-    
-<style>
-      body {
-        font-family: 'Inter', sans-serif !important;
-      }
-      
-      /* Preserve Font Awesome icons */
-      .fa, .fas, .far, .fal, .fab {
-        font-family: "Font Awesome 6 Free", "Font Awesome 6 Brands" !important;
-      }
-    </style>
-<style>
-  .highlighted-section {
-    outline: 2px solid #3F20FB;
-    background-color: rgba(63, 32, 251, 0.1);
-  }
-
-  .edit-button {
-    position: absolute;
-    z-index: 1000;
-  }
-
-  ::-webkit-scrollbar {
-    display: none;
-  }
-
-  html, body {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-  }
-</style>
-    <script src="/static/js/app-ui.js"></script>
-    <script src="/static/js/scanner.js" defer></script>
+    {% include '_head.html' %}
 </head>
-<body class="font-poppins bg-light min-h-screen">
-    
-    <!-- Header -->
-    <div id="header" class="bg-white shadow-sm p-4 flex items-center justify-between sticky top-0 z-10">
-        <i class="fa-solid fa-arrow-left text-dark text-xl cursor-pointer" onclick="goBack()"></i>
-        <h1 class="text-dark text-xl font-bold">Sign In</h1>
-        <div class="w-6"></div>
-    </div>
+<body>
+<header class="top"><div class="bar"><a class="ib" href="/splash" aria-label="Back">{{ icon('back') }}</a><h1>Sign in</h1></div></header>
+<main>
+    <p style="text-align:center;margin:10px 0 14px"><img src="{{ asset('icons/icon-192.png') }}" alt="Kirana Konnect" width="72" height="72" style="border-radius:16px"></p>
+    <!-- A real form POST -> /signin -> 302: the most reliable way to keep the
+         session cookie in every browser and Android WebView. -->
+    <form id="signin-form" method="POST" action="/signin" class="card">
+        <p id="signin-error" class="note bad" role="alert" hidden></p>
+        <label for="identifier" style="margin-top:0">Mobile number</label><input id="identifier" name="identifier" inputmode="tel" required autocomplete="username">
+        <label for="password">Password</label><div class="with"><input id="password" name="password" type="password" required autocomplete="current-password" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div>
+        <button type="submit" class="btn" id="signin-btn">Sign in</button>
+        <button type="button" class="btn line-b" id="otp-btn" hidden>{{ icon('phone') }}Sign in with OTP</button>
+        <button type="button" class="btn redtext" id="forgot" style="color:var(--blue)">Forgot password?</button>
+    </form>
+    <a class="btn line-b" href="/signup">{{ icon('shop') }}Open a new shop account</a>
+    <div style="margin-top:16px">{% include '_lang_pick.html' %}</div>
+    <p style="text-align:center;margin-top:8px"><a href="/contact" style="display:inline-block;padding:12px">Help</a><a href="/privacy" style="display:inline-block;padding:12px">Privacy Policy</a><a href="/terms" style="display:inline-block;padding:12px">Terms</a></p>
+</main>
+<script>
+(function () {
+    const $ = id => document.getElementById(id), { t, esc } = KK, params = new URLSearchParams(location.search);
+    const clean = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('91')) d = d.slice(2); else if (d.length === 11 && d[0] === '0') d = d.slice(1); return d; };
+    const mobile = v => { const d = clean(v); return /^[6-9]\d{9}$/.test(d) ? d : null; };
+    const say = m => { $('signin-error').textContent = t(m); $('signin-error').hidden = false; };
+    $('eye').onclick = () => { const p = $('password'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; $('eye').innerHTML = KK.icon(on ? 'eyeoff' : 'eye'); };
+    $('signin-form').noValidate = true;
+    $('signin-form').addEventListener('submit', e => {
+        const id = $('identifier').value.trim();
+        if (!id || !$('password').value) { e.preventDefault(); say('Enter your mobile number and password.'); return; }
+        if (!id.includes('@')) $('identifier').value = clean(id);
+        setTimeout(() => { $('signin-btn').disabled = true; $('signin-btn').textContent = t('Please wait...'); }, 0);
+    });
+    window.addEventListener('pageshow', () => { $('signin-btn').disabled = false; });
+    if (params.has('error')) {
+        const c = params.get('error');
+        say(c === 'locked' ? 'Too many wrong attempts. Please wait 15 minutes.' : c === 'exists' ? 'This mobile number already has a shop. Please sign in.' : 'Mobile number or password is wrong.');
+        if (params.get('phone')) $('identifier').value = params.get('phone');
+    }
 
-    <!-- Main Content -->
-    <div id="signin-container" class="px-6 py-8">
-        
-        <!-- App Logo Section -->
-        <div id="logo-section" class="text-center mb-8">
-            <div class="w-20 h-20 mx-auto bg-primary rounded-2xl shadow-lg flex items-center justify-center mb-4">
-                <div class="text-center">
-                    <i class="fa-solid fa-store text-white text-2xl mb-1"></i>
-                    <div class="text-white font-bold text-sm">KC</div>
-                </div>
-            </div>
-            <h2 class="text-dark text-2xl font-bold mb-2">Welcome Back!</h2>
-            <p class="text-gray-600 text-sm">Sign in to your Kirana Konnect account</p>
-        </div>
-
-        <!-- Sign In Form: a real form POST -> /signin -> 302 redirect. This is
-             the most reliable auth path across browsers and Android WebViews. -->
-        <form id="signin-form" class="space-y-6" method="POST" action="/signin">
-
-            <!-- Error banner (shown when redirected back with ?error) -->
-            <div id="signin-error" class="hidden bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3">
-                Incorrect phone/email or password. Please try again.
-            </div>
-
-            <!-- Login Credentials -->
-            <div id="login-credentials" class="space-y-4">
-
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">Phone Number or Email</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-phone absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="text" name="identifier" required placeholder="Enter phone number or email" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-4 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none">
-                    </div>
-                </div>
-
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">Password</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-lock absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="password" name="password" required placeholder="Enter your password" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-12 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none">
-                        <i class="fa-solid fa-eye-slash absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 cursor-pointer"></i>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Remember Me & Forgot Password -->
-            <div id="login-options" class="flex items-center justify-between">
-                <div class="flex items-center space-x-2">
-                    <input type="checkbox" id="remember" name="remember" checked class="w-4 h-4 text-primary bg-white border-gray-300 rounded focus:ring-primary">
-                    <label for="remember" class="text-dark text-sm">Remember me</label>
-                </div>
-                <span class="text-secondary text-sm font-medium underline cursor-pointer" onclick="forgotPassword()">Forgot Password?</span>
-            </div>
-
-            <!-- Sign In Button (submits the form) -->
-            <button id="signin-btn" type="submit" class="w-full bg-primary text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:bg-green-600 transition-all duration-300 flex items-center justify-center space-x-3">
-                <i class="fa-solid fa-sign-in-alt text-lg"></i>
-                <span class="text-lg">Sign In</span>
-            </button>
-
-            <!-- Alternative Login Methods: hidden until real SMS OTP exists. The old
-                 OTP flow sent no SMS and "verified" any 6 digits (see audit KK-013). -->
-            <div id="alternative-login" class="space-y-4 hidden" aria-hidden="true">
-                <div class="relative">
-                    <div class="absolute inset-0 flex items-center">
-                        <div class="w-full border-t border-gray-300"></div>
-                    </div>
-                    <div class="relative flex justify-center text-sm">
-                        <span class="px-4 bg-light text-gray-600">Or continue with</span>
-                    </div>
-                </div>
-
-                <!-- OTP Login -->
-                <button id="otp-btn" type="button" class="w-full bg-white border border-gray-300 text-dark font-medium py-3 px-6 rounded-xl shadow-sm hover:bg-gray-50 transition-all duration-300 flex items-center justify-center space-x-3">
-                    <i class="fa-solid fa-mobile-alt text-accent text-lg"></i>
-                    <span>Login with OTP</span>
-                </button>
-            </div>
-
-            <!-- Language Selection -->
-            <!-- English / Hindi (static/js/app-ui.js). Other languages come later. -->
-            <div id="language-selection" class="space-y-2">
-                <label for="kk-lang-select" class="text-dark text-sm font-medium">Preferred Language</label>
-                <select id="kk-lang-select" class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3 text-dark focus:border-primary focus:outline-none">
-                    <option value="en">English</option>
-                    <option value="hi">हिंदी (Hindi)</option>
-                </select>
-            </div>
-
-            <!-- Sign Up Link -->
-            <div id="signup-link" class="text-center pt-4">
-                <p class="text-gray-600 text-sm">Don't have an account? <span class="text-secondary font-semibold underline cursor-pointer" onclick="goToSignup()">Create Account</span></p>
-                <p class="text-gray-500 text-xs mt-3"><a href="/privacy" class="underline">Privacy Policy</a> &middot; <a href="/terms" class="underline">Terms</a> &middot; <a href="/contact" class="underline">Help</a></p>
-            </div>
-        </form>
-    </div>
-
-    <!-- Loading Overlay -->
-    <div id="loading-overlay" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-8 mx-6 text-center">
-            <div class="w-16 h-16 mx-auto mb-4 bg-primary rounded-full flex items-center justify-center">
-                <div class="w-8 h-8 border-4 border-white border-t-transparent rounded-full animate-spin"></div>
-            </div>
-            <h3 class="text-dark text-lg font-semibold mb-2">Signing You In</h3>
-            <p class="text-gray-600 text-sm">Please wait while we verify your credentials...</p>
-        </div>
-    </div>
-
-    <!-- OTP Modal -->
-    <div id="otp-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden" role="dialog" aria-labelledby="otp-title">
-        <div class="bg-white rounded-2xl p-6 mx-4 w-full max-w-sm">
-            <div class="text-center mb-4">
-                <div class="w-16 h-16 mx-auto bg-accent rounded-full flex items-center justify-center mb-3">
-                    <i class="fa-solid fa-mobile-alt text-white text-2xl"></i>
-                </div>
-                <h3 id="otp-title" class="text-dark text-lg font-semibold mb-1">Enter OTP</h3>
-                <p id="otp-sent-to" class="text-gray-600 text-sm"></p>
-                <button type="button" id="otp-change-number" class="text-secondary text-sm underline py-2">Change number</button>
-            </div>
-            <label for="otp-code" class="sr-only">6-digit OTP</label>
-            <input id="otp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*"
-                   style="letter-spacing: .5em; font-size: 26px; text-align: center; width: 100%; padding: 12px; border: 1px solid #9AA5B1; border-radius: 12px;"
-                   placeholder="______">
-            <div id="otp-newpass-wrap" class="hidden mt-3">
-                <label for="otp-new-password" class="text-dark text-sm font-medium mb-1 block">New Password</label>
-                <input id="otp-new-password" type="password" autocomplete="new-password" minlength="6" placeholder="At least 6 characters"
-                       class="w-full bg-white border border-gray-300 rounded-xl px-4 py-3">
-            </div>
-            <p id="otp-error" class="text-sm text-red-600 mt-2 hidden" role="alert"></p>
-            <button type="button" id="verify-otp-btn" class="w-full bg-accent text-white font-bold py-3 px-6 rounded-xl mt-4 mb-3">Verify OTP</button>
-            <button type="button" id="close-otp" class="w-full bg-gray-200 text-dark font-medium py-3 px-6 rounded-xl">Cancel</button>
-            <div class="text-center mt-3">
-                <p class="text-gray-600 text-sm">Didn't receive code? <button type="button" id="otp-resend" class="text-secondary underline py-2" disabled>Resend</button></p>
-            </div>
-        </div>
-    </div>
-
-    <!-- Forgot Password Modal -->
-    <div id="forgotPasswordModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-8 mx-6 w-full max-w-md">
-            <div class="text-center mb-6">
-                <div class="w-16 h-16 mx-auto bg-secondary rounded-full flex items-center justify-center mb-4">
-                    <i class="fa-solid fa-key text-white text-2xl"></i>
-                </div>
-                <h3 class="text-dark text-xl font-bold mb-2">Reset Password</h3>
-                <p class="text-gray-600 text-sm">Enter your registered phone number, your shop's recovery code and a new password.</p>
-            </div>
-
-            <div id="reset-error" class="hidden bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3 mb-3"></div>
-
-            <div id="otp-reset-option" class="hidden mb-4">
-                <button type="button" onclick="openOtp('reset', document.getElementById('resetContact').value || document.querySelector('input[name=identifier]').value)"
-                        class="w-full bg-primary text-white font-bold py-3 px-6 rounded-xl">Get OTP on my mobile</button>
-                <p class="text-center text-gray-500 text-sm mt-3">or use your recovery code:</p>
-            </div>
-            <form id="forgotPasswordForm" class="space-y-4">
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">Registered Phone or Email</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-phone absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="text" id="resetContact" placeholder="Enter your phone number or email" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-4 py-3 text-dark placeholder-gray-500 focus:border-secondary focus:outline-none" required>
-                    </div>
-                </div>
-                <div>
-                    <label for="resetCode" class="text-dark text-sm font-medium mb-2 block">Recovery Code</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-shield-halved absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="text" id="resetCode" autocomplete="one-time-code" autocapitalize="off" placeholder="Recovery code from your setup" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-4 py-3 text-dark placeholder-gray-500 focus:border-secondary focus:outline-none" required>
-                    </div>
-                </div>
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">New Password</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-lock absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="password" id="resetNewPassword" placeholder="At least 6 characters" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-4 py-3 text-dark placeholder-gray-500 focus:border-secondary focus:outline-none" required minlength="6">
-                    </div>
-                </div>
-
-                <div class="space-y-3">
-                    <button type="submit" class="w-full bg-secondary text-white font-bold py-3 px-6 rounded-xl hover:bg-blue-600 transition-all duration-300">
-                        <i class="fa-solid fa-key mr-2"></i>
-                        Reset &amp; Sign In
-                    </button>
-                    <button type="button" onclick="closeForgotPasswordModal()" class="w-full bg-gray-200 text-dark font-medium py-3 px-6 rounded-xl hover:bg-gray-300 transition-all duration-300">
-                        Cancel
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Reset Code Verification Modal -->
-    <div id="resetCodeModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-8 mx-6 w-full max-w-md">
-            <div class="text-center mb-6">
-                <div class="w-16 h-16 mx-auto bg-accent rounded-full flex items-center justify-center mb-4">
-                    <i class="fa-solid fa-shield-alt text-white text-2xl"></i>
-                </div>
-                <h3 class="text-dark text-xl font-bold mb-2">Enter Reset Code</h3>
-                <p class="text-gray-600 text-sm">We've sent a 6-digit code to <span id="sentToContact" class="font-medium"></span></p>
-            </div>
-            
-            <form id="resetCodeForm" class="space-y-4">
-                <div class="flex space-x-2 justify-center mb-6">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                    <input type="text" maxlength="1" class="w-12 h-12 text-center border border-gray-300 rounded-lg text-dark font-bold text-lg focus:border-accent focus:outline-none reset-code-input">
-                </div>
-                
-                <div class="space-y-3">
-                    <button type="submit" class="w-full bg-accent text-white font-bold py-3 px-6 rounded-xl hover:bg-orange-600 transition-all duration-300">
-                        Verify Code
-                    </button>
-                    <button type="button" onclick="closeResetCodeModal()" class="w-full bg-gray-200 text-dark font-medium py-3 px-6 rounded-xl hover:bg-gray-300 transition-all duration-300">
-                        Cancel
-                    </button>
-                </div>
-                
-                <div class="text-center mt-4">
-                    <p class="text-gray-600 text-sm">Didn't receive code? <span class="text-secondary underline cursor-pointer" onclick="resendResetCode()">Resend</span></p>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- New Password Modal -->
-    <div id="newPasswordModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 hidden">
-        <div class="bg-white rounded-2xl p-8 mx-6 w-full max-w-md">
-            <div class="text-center mb-6">
-                <div class="w-16 h-16 mx-auto bg-primary rounded-full flex items-center justify-center mb-4">
-                    <i class="fa-solid fa-lock text-white text-2xl"></i>
-                </div>
-                <h3 class="text-dark text-xl font-bold mb-2">Create New Password</h3>
-                <p class="text-gray-600 text-sm">Choose a strong password for your account</p>
-            </div>
-            
-            <form id="newPasswordForm" class="space-y-4">
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">New Password</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-lock absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="password" id="newPassword" placeholder="Enter new password" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-12 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none" required>
-                        <i class="fa-solid fa-eye-slash absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 cursor-pointer toggle-password" data-target="newPassword"></i>
-                    </div>
-                    <p class="text-xs text-gray-500 mt-1">Password must be at least 8 characters long</p>
-                </div>
-                
-                <div>
-                    <label class="text-dark text-sm font-medium mb-2 block">Confirm New Password</label>
-                    <div class="relative">
-                        <i class="fa-solid fa-lock absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-500"></i>
-                        <input type="password" id="confirmNewPassword" placeholder="Confirm new password" class="w-full bg-white border border-gray-300 rounded-xl pl-12 pr-12 py-3 text-dark placeholder-gray-500 focus:border-primary focus:outline-none" required>
-                        <i class="fa-solid fa-eye-slash absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-500 cursor-pointer toggle-password" data-target="confirmNewPassword"></i>
-                    </div>
-                </div>
-                
-                <div class="space-y-3">
-                    <button type="submit" class="w-full bg-primary text-white font-bold py-3 px-6 rounded-xl hover:bg-green-600 transition-all duration-300">
-                        <i class="fa-solid fa-check mr-2"></i>
-                        Reset Password
-                    </button>
-                    <button type="button" onclick="closeNewPasswordModal()" class="w-full bg-gray-200 text-dark font-medium py-3 px-6 rounded-xl hover:bg-gray-300 transition-all duration-300">
-                        Cancel
-                    </button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <script>
-        // Navigation functions
-        function goBack() {
-            window.history.length > 1 ? window.history.back() : window.location.href = '/splash';
-        }
-
-        function goToSignup() {
-            window.location.href = '/signup';
-        }
-
-        function forgotPassword() {
-            document.getElementById('forgotPasswordModal').classList.remove('hidden');
-        }
-
-
-        // Forgot Password Modal Functions
-        function closeForgotPasswordModal() {
-            document.getElementById('forgotPasswordModal').classList.add('hidden');
-            document.getElementById('forgotPasswordForm').reset();
-        }
-
-        function closeResetCodeModal() {
-            document.getElementById('resetCodeModal').classList.add('hidden');
-            document.querySelectorAll('.reset-code-input').forEach(input => input.value = '');
-        }
-
-        function closeNewPasswordModal() {
-            document.getElementById('newPasswordModal').classList.add('hidden');
-            document.getElementById('newPasswordForm').reset();
-        }
-
-        function resendResetCode() {
-            showNotification('Reset code resent successfully!', 'success');
-        }
-
-        // Handle forgot password form submission
-        document.addEventListener('DOMContentLoaded', function() {
-            // Forgot Password Form -> real password reset keyed on registered phone/email
-            document.getElementById('forgotPasswordForm').addEventListener('submit', function(e) {
-                e.preventDefault();
-
-                const errorEl = document.getElementById('reset-error');
-                const showResetError = function(msg) {
-                    if (errorEl) {
-                        errorEl.textContent = msg;
-                        errorEl.classList.remove('hidden');
-                    } else {
-                        showNotification(msg, 'error');
-                    }
-                };
-                if (errorEl) errorEl.classList.add('hidden');
-
-                const contact = document.getElementById('resetContact').value.trim();
-                const newPassword = document.getElementById('resetNewPassword').value;
-                const recoveryCode = document.getElementById('resetCode').value.trim();
-
-                if (!contact) {
-                    showResetError('Please enter your registered phone number or email.');
-                    return;
-                }
-                if (!recoveryCode) {
-                    showResetError('Please enter your recovery code.');
-                    return;
-                }
-                if (!newPassword || newPassword.length < 6) {
-                    showResetError('New password must be at least 6 characters.');
-                    return;
-                }
-
-                // Show loading state
-                const submitBtn = this.querySelector('button[type="submit"]');
-                const originalText = submitBtn.innerHTML;
-                submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Resetting...';
-                submitBtn.disabled = true;
-
-                fetch('/api/auth/reset-password', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'same-origin',
-                    body: JSON.stringify({ identifier: contact, new_password: newPassword, recovery_code: recoveryCode })
-                })
-                .then(function(res) { return res.json().then(function(body) { return { ok: res.ok, body: body }; }); })
-                .then(function(result) {
-                    if (result.ok && result.body && result.body.success) {
-                        showNotification('Password reset! Opening your dashboard...', 'success');
-                        window.location.href = '/dashboard';
-                        return;
-                    }
-                    submitBtn.innerHTML = originalText;
-                    submitBtn.disabled = false;
-                    showResetError((result.body && result.body.error) || 'Could not reset the password. Please try again.');
-                })
-                .catch(function() {
-                    submitBtn.innerHTML = originalText;
-                    submitBtn.disabled = false;
-                    showResetError('Network error. Please check your connection and try again.');
-                });
-            });
-
-            // Auto-focus next input for reset code
-            const codeInputs = document.querySelectorAll('.reset-code-input');
-            codeInputs.forEach((input, index) => {
-                input.addEventListener('input', function(e) {
-                    if (e.target.value.length === 1 && index < codeInputs.length - 1) {
-                        codeInputs[index + 1].focus();
-                    }
-                });
-                
-                input.addEventListener('keydown', function(e) {
-                    if (e.key === 'Backspace' && e.target.value === '' && index > 0) {
-                        codeInputs[index - 1].focus();
-                    }
-                });
-            });
-
-            // Password visibility toggles for new password form
-            document.querySelectorAll('.toggle-password').forEach(toggle => {
-                toggle.addEventListener('click', function() {
-                    const targetId = this.getAttribute('data-target');
-                    const targetInput = document.getElementById(targetId);
-                    
-                    if (targetInput.type === 'password') {
-                        targetInput.type = 'text';
-                        this.classList.remove('fa-eye-slash');
-                        this.classList.add('fa-eye');
-                    } else {
-                        targetInput.type = 'password';
-                        this.classList.remove('fa-eye');
-                        this.classList.add('fa-eye-slash');
-                    }
-                });
-            });
+    // Forgotten password: this shop's own recovery code (or OTP when SMS is on).
+    let otpOn = false;
+    $('forgot').onclick = () => {
+        const w = KK.sheet(`<form><h3>${t('Set a new password')}</h3>${otpOn ? `<button type="button" class="btn" data-otp>${t('Get OTP on my mobile')}</button><p class="hint" style="text-align:center">${t('or use your recovery code')}</p>` : ''}
+            <label for="fp">${t('Mobile number')}</label><input id="fp" type="tel" inputmode="numeric" value="${esc(clean($('identifier').value))}"><label for="fc">${t('Recovery code')}</label><input id="fc" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX">
+            <p class="hint">${t('You wrote it down when you opened the shop. Lost it? Open Help below.')} <a href="/contact">${t('Help')}</a></p><label for="fn">${t('New password')}</label><input id="fn" type="password" autocomplete="new-password"><p class="err" role="alert"></p><button type="submit" class="btn">${t('Change password and sign in')}</button></form>`);
+        if (otpOn) w.q('[data-otp]').onclick = () => { const v = w.q('#fp').value; w.close(); otp('reset', v); };
+        KK.submit(w.q('form'), () => {
+            const v = id => w.q(id).value.trim();
+            KK.need(mobile(v('#fp')), 'Enter a valid 10-digit mobile number'); KK.need(v('#fc'), 'Enter your recovery code.'); KK.need(w.q('#fn').value.length >= 6, 'Password must be at least 6 letters or numbers.');
+            return post('/api/auth/reset-password', { identifier: mobile(v('#fp')), recovery_code: v('#fc'), new_password: w.q('#fn').value }).then(() => { location.href = '/dashboard'; });
         });
-
-        // Password visibility toggle
-        document.querySelector('.fa-eye-slash').addEventListener('click', function() {
-            const passwordInput = this.previousElementSibling;
-            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
-            passwordInput.setAttribute('type', type);
-            this.classList.toggle('fa-eye-slash');
-            this.classList.toggle('fa-eye');
+    };
+    // KK.api would send a wrong code (401) back to this page, so plain fetch here.
+    async function post(url, body) {
+        let r; try { r = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch (e) { throw new Error(t('No internet. Please try again.')); }
+        const d = await r.json().catch(() => ({})); if (!r.ok || !d.success) throw new Error(t(d.error || 'Something went wrong. Please try again.')); return d;
+    }
+    async function otp(purpose, raw) {
+        const phone = mobile(raw); if (!phone) { say('Enter a valid 10-digit mobile number'); $('identifier').focus(); return; }
+        let sent; try { sent = await post('/api/auth/otp/send', { phone, purpose }); } catch (e) { KK.toast(e.message, 'error'); return; }
+        const w = KK.sheet(`<form><h3>${t('Enter the OTP')}</h3><p class="muted" data-raw>+91 ${phone}</p><input class="amt" data-code inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="OTP" data-focus style="letter-spacing:.4em;margin-top:10px">
+            ${purpose === 'reset' ? `<label for="on">${t('New password')}</label><input id="on" type="password" autocomplete="new-password">` : ''}<p class="err" role="alert"></p><button type="submit" class="btn">${t('Continue')}</button><button type="button" class="btn sec" data-again disabled></button></form>`, { onClose: () => clearInterval(timer) });
+        let left, timer; const again = w.q('[data-again]');
+        const wait = s => { left = s; clearInterval(timer); again.disabled = true; const tick = () => { again.textContent = left > 0 ? t('Send again in {n} seconds', { n: left }) : t('Send OTP again'); if (left-- <= 0) { again.disabled = false; clearInterval(timer); } }; tick(); timer = setInterval(tick, 1000); };
+        wait(sent.resend_after || 30);
+        again.onclick = async () => { try { wait((await post('/api/auth/otp/send', { phone, purpose })).resend_after || 30); } catch (e) { w.q('.err').textContent = e.message; } };
+        KK.submit(w.q('form'), () => {
+            const code = w.q('[data-code]').value.replace(/\D/g, ''); KK.need(code.length === 6, 'Enter the 6-digit OTP.');
+            const body = { phone, purpose, code }; if (purpose === 'reset') { body.new_password = w.q('#on').value; KK.need(body.new_password.length >= 6, 'Password must be at least 6 letters or numbers.'); }
+            return post('/api/auth/otp/verify', body).then(() => { location.href = '/dashboard'; });
         });
-
-        // Sign in form submission
-        // The form now submits natively (POST /signin -> 302). We only show the
-        // loading overlay and let the browser handle the navigation + cookie,
-        // which is the reliable path in every browser and WebView.
-        document.getElementById('signin-form').addEventListener('submit', function(e) {
-            const loginField = this.querySelector('input[name="identifier"]');
-            const passwordField = this.querySelector('input[name="password"]');
-            if (!loginField.value.trim() || !passwordField.value.trim()) {
-                e.preventDefault();
-                showNotification('Please fill in all required fields.', 'error');
-                return;
-            }
-            document.getElementById('loading-overlay').classList.remove('hidden');
-            // do not preventDefault: allow the native form POST to proceed
-        });
-
-        // Show the error banner if the server redirected back with ?error
-        if (new URLSearchParams(location.search).has('error')) {
-            const banner = document.getElementById('signin-error');
-            const code = new URLSearchParams(location.search).get('error');
-            if (banner && code === 'locked') {
-                banner.textContent = 'Too many wrong attempts. Please wait 15 minutes and try again.';
-            } else if (banner && code === 'exists') {
-                banner.textContent = 'This mobile number already has a shop account. Please sign in (or use Forgot Password).';
-                const ph = new URLSearchParams(location.search).get('phone');
-                const idf = document.querySelector('input[name="identifier"]');
-                if (ph && idf) idf.value = ph;
-            }
-            if (banner) banner.classList.remove('hidden');
-        }
-
-        // ---- SMS OTP (real; shown only when the server has SMS set up) ----
-        const OTP = { phone: null, purpose: 'login', timer: null };
-        function cleanMobile(v) {
-            let d = String(v || '').replace(/\D/g, '');
-            if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
-            else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
-            return /^[6-9]\d{9}$/.test(d) ? d : null;
-        }
-        function otpError(msg) {
-            const el = document.getElementById('otp-error');
-            el.textContent = msg || '';
-            el.classList.toggle('hidden', !msg);
-        }
-        function startResendTimer(seconds) {
-            const btn = document.getElementById('otp-resend');
-            clearInterval(OTP.timer);
-            let left = seconds;
-            btn.disabled = true;
-            btn.textContent = `Resend in ${left}s`;
-            OTP.timer = setInterval(() => {
-                left -= 1;
-                if (left <= 0) { clearInterval(OTP.timer); btn.disabled = false; btn.textContent = 'Resend'; }
-                else btn.textContent = `Resend in ${left}s`;
-            }, 1000);
-        }
-        async function sendOtp(phone, purpose) {
-            const r = await fetch('/api/auth/otp/send', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ phone, purpose }) });
-            const d = await r.json().catch(() => ({}));
-            if (!r.ok || !d.success) throw new Error(d.error || 'Could not send OTP. Please try again.');
-            return d;
-        }
-        async function openOtp(purpose, rawPhone) {
-            const phone = cleanMobile(rawPhone);
-            if (!phone) { alert('Please enter your 10-digit mobile number first.'); return; }
-            OTP.phone = phone; OTP.purpose = purpose;
-            try {
-                const d = await sendOtp(phone, purpose);
-                document.getElementById('otp-sent-to').textContent = d.message || ('OTP sent to +91 ' + phone);
-                document.getElementById('otp-newpass-wrap').classList.toggle('hidden', purpose !== 'reset');
-                document.getElementById('otp-code').value = '';
-                otpError('');
-                document.getElementById('forgotPasswordModal').classList.add('hidden');
-                document.getElementById('otp-modal').classList.remove('hidden');
-                document.getElementById('otp-code').focus();
-                startResendTimer(d.resend_after || 30);
-            } catch (e) { alert(e.message); }
-        }
-        document.getElementById('otp-btn').addEventListener('click', function() {
-            openOtp('login', document.querySelector('input[name="identifier"]').value);
-        });
-        document.getElementById('otp-resend').addEventListener('click', async function() {
-            try { const d = await sendOtp(OTP.phone, OTP.purpose); startResendTimer(d.resend_after || 30); alert('New OTP sent.'); }
-            catch (e) { otpError(e.message); }
-        });
-        document.getElementById('otp-change-number').addEventListener('click', function() {
-            document.getElementById('otp-modal').classList.add('hidden');
-            const f = document.querySelector('input[name="identifier"]'); f.focus(); f.select();
-        });
-        document.getElementById('close-otp').addEventListener('click', function() {
-            document.getElementById('otp-modal').classList.add('hidden');
-        });
-        document.getElementById('otp-code').addEventListener('input', function() {
-            this.value = this.value.replace(/\D/g, '').slice(0, 6);
-            if (this.value.length === 6 && OTP.purpose === 'login') document.getElementById('verify-otp-btn').click();
-        });
-        document.getElementById('verify-otp-btn').addEventListener('click', async function() {
-            const btn = this;
-            const code = document.getElementById('otp-code').value;
-            if (code.length !== 6) { otpError('Please enter the 6-digit OTP.'); return; }
-            const body = { phone: OTP.phone, purpose: OTP.purpose, code };
-            if (OTP.purpose === 'reset') {
-                body.new_password = document.getElementById('otp-new-password').value;
-                if (body.new_password.length < 6) { otpError('New password must be at least 6 characters.'); return; }
-            }
-            if (btn.disabled) return;
-            btn.disabled = true; btn.textContent = 'Checking...';
-            try {
-                const r = await fetch('/api/auth/otp/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                        credentials: 'same-origin', body: JSON.stringify(body) });
-                const d = await r.json().catch(() => ({}));
-                if (r.ok && d.success) { window.location.href = '/dashboard'; return; }
-                otpError(d.error || 'Wrong OTP. Please try again.');
-            } catch (e) { otpError('No internet. Please try again.'); }
-            btn.disabled = false; btn.textContent = 'Verify OTP';
-        });
-        // Show OTP options only when SMS is configured on the server.
-        fetch('/api/auth/status', { cache: 'no-store' }).then(r => r.json()).then(st => {
-            if (!st.otp_enabled) return;
-            const alt = document.getElementById('alternative-login');
-            alt.classList.remove('hidden'); alt.removeAttribute('aria-hidden');
-            const box = document.getElementById('otp-reset-option');
-            if (box) box.classList.remove('hidden');
-        }).catch(() => {});
-
-        // Phone number formatting for login field
-        document.querySelector('input[placeholder*="phone number or email"]').addEventListener('input', function(e) {
-            let value = e.target.value;
-            // If it looks like a phone number (starts with + or digits), format it
-            if (/^[\d+]/.test(value)) {
-                value = value.replace(/\D/g, '');
-                // "+91 98765 43210" / "098765 43210": drop the country code or
-                // leading 0 instead of cutting off the last digits.
-                if (value.length > 10 && value.startsWith('91')) value = value.slice(2);
-                else if (value.length > 10 && value.startsWith('0')) value = value.slice(1);
-                e.target.value = value.slice(0, 10);
-            }
-        });
-
-        // Real-time validation
-        document.querySelectorAll('input').forEach(field => {
-            field.addEventListener('blur', function() {
-                if (!this.value.trim() && this.placeholder.includes('Enter')) {
-                    this.classList.add('border-danger');
-                } else {
-                    this.classList.remove('border-danger');
-                }
-            });
-        });
-
-        // Close modal when clicking outside
-        document.addEventListener('click', function(e) {
-            if (e.target.classList.contains('backdrop-blur-sm')) {
-                document.getElementById('otp-modal').classList.add('hidden');
-            }
-        });
-
-        // Notification system function
-        function showNotification(message, type = 'info') {
-            // Remove any existing notifications first
-            const existingNotifications = document.querySelectorAll('.kc-notification');
-            existingNotifications.forEach(notif => {
-                if (notif.parentNode) {
-                    notif.parentNode.removeChild(notif);
-                }
-            });
-
-            const notification = document.createElement('div');
-            const bgColor = type === 'success' ? 'bg-green-500' : 
-                           type === 'error' ? 'bg-red-500' : 
-                           type === 'warning' ? 'bg-orange-500' : 'bg-blue-500';
-            
-            const icon = type === 'success' ? 'fa-check-circle' : 
-                        type === 'error' ? 'fa-exclamation-circle' : 
-                        type === 'warning' ? 'fa-exclamation-triangle' : 'fa-info-circle';
-            
-            notification.className = `kc-notification fixed top-4 left-4 right-4 ${bgColor} text-white px-4 py-3 rounded-xl shadow-xl z-[9999] transform transition-all duration-300 ease-out opacity-0 translate-y-[-20px]`;
-            notification.style.maxWidth = 'calc(100vw - 2rem)';
-            notification.innerHTML = `
-                <div class="flex items-center space-x-3">
-                    <i class="fa-solid ${icon} text-lg flex-shrink-0"></i>
-                    <span class="text-sm font-medium flex-1">${message}</span>
-                    <button onclick="this.parentElement.parentElement.remove()" class="text-white hover:text-gray-200 ml-2 flex-shrink-0">
-                        <i class="fa-solid fa-times text-sm"></i>
-                    </button>
-                </div>
-            `;
-            
-            document.body.appendChild(notification);
-            
-            // Animate in
-            setTimeout(() => {
-                notification.classList.remove('opacity-0', 'translate-y-[-20px]');
-                notification.classList.add('opacity-100', 'translate-y-0');
-            }, 50);
-            
-            // Auto remove after 4 seconds
-            setTimeout(() => {
-                if (notification.parentNode) {
-                    notification.classList.add('opacity-0', 'translate-y-[-20px]');
-                    setTimeout(() => {
-                        if (notification.parentNode) {
-                            notification.parentNode.removeChild(notification);
-                        }
-                    }, 300);
-                }
-            }, 4000);
-        }
-    </script>
-
-
-    <script>
-        // Self-healing: if this browser already holds a valid session, skip
-        // the sign-in form entirely (also rescues stale-cached page loops).
-        fetch('/api/auth/status', { cache: 'no-store' })
-            .then(r => r.json())
-            .then(info => {
-                if (info.authenticated) window.location.replace('/dashboard');
-
-            })
-            .catch(() => {});
-    </script>
+    }
+    $('otp-btn').onclick = () => otp('login', $('identifier').value);
+    fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.json()).then(st => { otpOn = !!st.otp_enabled; $('otp-btn').hidden = !otpOn; }).catch(() => {});
+})();
+</script>
 </body>
 </html>

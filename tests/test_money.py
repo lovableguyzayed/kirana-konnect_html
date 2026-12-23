@@ -319,7 +319,11 @@ def test_staff_mode_survives_closing_the_app(shop):
                  shop.post('/api/auth/recovery-code', json={})):
         assert call.status_code == 403
     product(shop, 'Staff ne joda', 10, 5, cost_price=8)
-    assert shop.get('/api/products').get_json()['products'][0]['cost_price'] is None
+    mine = shop.get('/api/products').get_json()['products'][0]
+    assert mine['cost_price'] is None
+    # staff may count goods in, but not change the price while doing it
+    r = shop.post(f"/api/products/{mine['id']}/refill", json={'quantity': 3, 'price': 1, 'total_cost': 1}).get_json()['product']
+    assert (r['stock_quantity'], r['sell_price']) == (8, 10)
     shop.delete_cookie('session')
     assert shop.get('/dashboard').status_code == 302                 # signed out, not owner mode
     assert shop.post('/signin', data={'identifier': shop.phone, 'password': 'secret123'}).status_code == 302

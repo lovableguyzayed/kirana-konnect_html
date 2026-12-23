@@ -19,11 +19,11 @@ Supabase or other service is needed. `render.yaml` creates both.
 | What | Where | Who does it |
 |------|-------|-------------|
 | Copy on the shopkeeper's phone, once a day, last 3 days kept | inside the app's storage | the app, by itself, when Home is opened |
-| Backup file to keep on Drive / WhatsApp | Profile -> Backup -> Download | the shopkeeper |
-| Put a backup back | Profile -> Backup -> Restore (needs the password) | the shopkeeper |
+| Backup file to keep on Drive / WhatsApp | Shop settings -> Backup -> Download | the shopkeeper |
+| Put a backup back | Shop settings -> Backup -> Restore (needs the password) | the shopkeeper |
 
 If the whole database is lost: create the account again with the same mobile
-number on the same phone, then Profile -> Backup -> Restore.
+number on the same phone, then Shop settings -> Backup -> Restore.
 
 ## First deployment
 
@@ -35,7 +35,7 @@ number on the same phone, then Profile -> Backup -> Restore.
 
 ## Before deploying an update
 
-1. Profile -> Backup -> **Download** (keep the file).
+1. Shop settings -> Backup -> **Download** (keep the file).
 2. Merge to `main`; Render deploys by itself.
 3. Check `/healthz`: the `version` must be the new one.
 
@@ -56,9 +56,9 @@ never deleted or rewritten by a start-up or an update.
 ## A shopkeeper forgot the password
 
 1. They use their own **recovery code** (shown after sign-up; a new one can be
-   made in Profile): Sign in -> Forgot password.
+   made in Shop settings): Sign in -> Forgot password.
 2. Lost the code too? Make sure it really is them, then in **your** shop:
-   Profile -> Help a shopkeeper -> their mobile number + your
+   Shop settings -> Help a shopkeeper -> their mobile number + your
    `OWNER_RESET_CODE`. You get a new code for that one shop to read out.
 
 ## Running locally (optional)

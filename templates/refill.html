@@ -1,0 +1,73 @@
+{% set title = 'Stock came' %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    {% include '_head.html' %}
+    <script src="{{ asset('js/items.js') }}"></script>
+</head>
+<body>
+<header class="top"><div class="bar"><a class="ib" id="up" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Stock came</h1></div></header>
+<main>
+    <form id="f" hidden>
+        <section class="card"><h2 id="name" data-raw style="font-size:20px"></h2><p class="muted" data-raw id="now"></p>
+            <label for="n"><span>How much came?</span> <span class="muted" data-raw id="unit"></span></label><input id="n" inputmode="decimal" autocomplete="off">
+            <p class="hint" data-raw id="after"></p></section>
+        <section class="card" id="money"><h2>How much did it cost?</h2>
+            <div class="seg" id="by"><button type="button" data-by="total" aria-pressed="true">Total bill</button><button type="button" data-by="one" aria-pressed="false" id="by-one">Rate of 1</button></div>
+            <label for="c" id="c-label"></label><input id="c" inputmode="decimal" autocomplete="off" placeholder="₹">
+            <p class="hint" data-raw id="each"></p></section>
+        <section class="card"><label for="s" style="margin-top:0" id="s-label"></label><input id="s" inputmode="decimal" autocomplete="off"><p class="hint" data-raw id="gain"></p>
+            <label for="e">Expiry date <span class="muted">(optional)</span></label><input id="e" type="date"></section>
+        <details class="card"><summary style="min-height:32px;font-weight:700">More</summary>
+            <label for="low">Tell me when left</label><input id="low" inputmode="decimal" autocomplete="off">
+            <label for="bar">Barcode</label><div class="with"><input id="bar" inputmode="numeric" maxlength="50" autocomplete="off" style="padding-left:12px!important"><button type="button" class="ib" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button></div></details>
+        <p class="err" role="alert"></p><button type="submit" class="btn">{{ icon('check') }}Add to stock</button>
+    </form>
+    <div id="load"><div class="sk" style="height:140px"></div><div class="sk" style="height:180px"></div></div>
+</main>
+{% include '_nav.html' %}
+<script>
+(function () {
+    const $ = id => document.getElementById(id), { t, esc, inr, qty, num, round } = KK, id = new URLSearchParams(location.search).get('id');
+    if (!/^\d+$/.test(id || '')) { KK.toast('Choose the item first.', 'ok'); location.replace('/inventory'); return; }
+    let p = null, u = '';
+    const by = KK.segment($('by'), 'by', paint);
+    const one = () => { const c = num($('c').value), n = num($('n').value); return !(c > 0) ? null : by() === 'one' ? c : n > 0 ? c / n : null; };
+    function paint() {
+        const n = num($('n').value), c = one(), s = num($('s').value) || p.sell_price, per = u || t('piece');
+        $('after').textContent = n > 0 ? t('Stock will be') + ': ' + qty(p.stock_quantity + n, u) : '';
+        $('c-label').textContent = by() === 'one' ? t('Rate of 1 {unit}', { unit: per }) + ' (₹)' : t('Total paid for this stock (₹)');
+        $('each').textContent = by() === 'total' && c ? '1 ' + per + ' = ' + inr(c) : !c && p.cost_price ? t('Last time') + ': 1 ' + per + ' = ' + inr(p.cost_price) : '';
+        const cost = c || p.cost_price, g = cost ? s - cost : null;
+        $('gain').textContent = g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)); $('gain').className = 'hint ' + (g < 0 ? 'out' : 'in');
+    }
+    KK.api('/api/products/' + id).then(d => {
+        p = d.product; u = KKItems.unit(p);
+        $('name').textContent = p.name; $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); $('unit').textContent = '(' + (u || t('pieces')) + ')';
+        $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') }); $('s-label').textContent = t('Selling price') + ' (₹' + (u ? ' / ' + u : '') + ')';
+        $('s').value = p.sell_price; $('low').value = round(p.reorder_level, 3); $('bar').value = p.barcode || ''; $('up').href = '/product-details?id=' + p.id;
+        $('load').hidden = true; $('f').hidden = false; paint(); $('n').focus();
+        KK.me.then(st => { if (st.staff_mode) document.querySelectorAll('#money,#s,#s-label,#gain,#low,[for=low]').forEach(x => { x.hidden = true; }); }).catch(() => {});
+    }).catch(e => {
+        if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
+        else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
+    });
+    ['n', 'c', 's'].forEach(x => $(x).addEventListener('input', paint));
+    window.KK_SCAN_TARGET = null; $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; window.KK_SCAN_TARGET = null; }; KKScan.open(); };
+    KK.submit($('f'), async () => {
+        const n = num($('n').value), c = $('c').value.trim() === '' ? null : num($('c').value), s = num($('s').value), low = num($('low').value);
+        KK.need(n > 0, 'Enter how much came.'); KK.need(c === null || c >= 0, 'Buying price must be a number'); KK.need(s > 0, 'Enter the selling price.');
+        const body = { quantity: n };
+        if (c > 0) body[by() === 'one' ? 'cost_price' : 'total_cost'] = c;
+        if (!$('s').hidden && s !== p.sell_price) body.price = s;
+        if (low >= 0 && low !== round(p.reorder_level, 3)) body.reorder_level = low;
+        if ($('bar').value.trim() !== (p.barcode || '')) body.barcode = $('bar').value.trim();
+        if ($('e').value) body.expiry_date = $('e').value;
+        if (one() > s && !await KK.ask('Buying price is more than selling price', 'You will lose money on every sale. Save anyway?', 'Save')) return;
+        const d = await KK.api(`/api/products/${id}/refill`, 'POST', body);
+        KK.toast(t('Stock added. Now: {stock}', { stock: qty(d.product.stock_quantity, u) }), 'ok');
+        location.href = '/product-details?id=' + id;
+    });
+})();
+</script>
+</body>
+</html>

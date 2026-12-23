@@ -331,15 +331,39 @@ NAV_TABS = {
     'pending_credits': 'udhar', 'customer_ledger': 'udhar', 'khata_page': 'home', 'bills_page': 'bill',
 }
 
+def _asset_version():
+    """Fingerprint of our own CSS, scripts and icons. It changes by itself with
+    every edit, so nobody has to remember to raise a number."""
+    import hashlib
+    h = hashlib.sha1(APP_VERSION.encode())
+    for folder in ('css', 'js', 'img'):
+        base = os.path.join(app.root_path, 'static', folder)
+        for name in sorted(os.listdir(base)):
+            with open(os.path.join(base, name), 'rb') as f:
+                h.update(name.encode() + f.read())
+    return h.hexdigest()[:10]
+
+ASSET_VERSION = _asset_version()
+
+def asset(path):
+    """/static address with the fingerprint, so an update is never mixed with
+    old files from the phone's cache."""
+    return f'/static/{path}?v={ASSET_VERSION}'
+
 @app.context_processor
 def inject_nav():
-    """Which bottom-bar tab is highlighted on this screen (templates/_nav.html)."""
-    return {'nav_active': NAV_TABS.get(request.endpoint, '')}
+    """Which bottom-bar tab is highlighted, and helpers for the templates."""
+    from markupsafe import Markup
+    icons = asset('img/icons.svg')
+    return {'nav_active': NAV_TABS.get(request.endpoint, ''), 'asset': asset, 'version': ASSET_VERSION,
+            'icon': lambda name: Markup(f'<svg class="i" aria-hidden="true"><use href="{icons}#{name}"/></svg>')}
 
 @app.route('/sw.js')
 def service_worker():
-    """Service worker must be served from the site root to cover every screen."""
-    resp = send_file(os.path.join(app.root_path, 'static', 'js', 'sw.js'), mimetype='application/javascript')
+    """Served from the site root so it covers every screen; carries the app
+    version, so each release starts with a clean cache."""
+    with open(os.path.join(app.root_path, 'static', 'js', 'sw.js'), encoding='utf-8') as f:
+        resp = app.response_class(f.read().replace('__VERSION__', ASSET_VERSION), mimetype='application/javascript')
     resp.headers['Service-Worker-Allowed'] = '/'
     return resp
 
@@ -852,7 +876,7 @@ def auth_change_password():
 # Google Play needs a public privacy policy URL and an account-deletion page
 # that works without installing the app. Support contacts come from env vars
 # so the owner can fill them in on Render without a code change.
-POLICY_UPDATED = '10/11/2026'
+POLICY_UPDATED = '23/12/2026'
 
 def _support():
     digits = lambda v: ''.join(ch for ch in (v or '') if ch.isdigit())[-10:]
@@ -873,7 +897,7 @@ def terms():
 
 @app.route('/contact')
 def contact():
-    return render_template('public_page.html', page='contact', title='Help & Contact',
+    return render_template('public_page.html', page='contact', title='Help',
                            support=_support())
 
 def _erase_shop_rows(uid):
@@ -896,7 +920,7 @@ def delete_all_shop_data(user):
 @app.route('/account-deletion', methods=['GET', 'POST'])
 def account_deletion():
     """Delete the account and all shop data after password + 'DELETE'."""
-    ctx = dict(page='deletion', title='Delete Account', support=_support(),
+    ctx = dict(page='deletion', title='Delete my shop account', support=_support(),
                signed_in=current_user.is_authenticated)
     if request.method == 'GET':
         if current_user.is_authenticated:
@@ -910,7 +934,7 @@ def account_deletion():
     user = _find_user(identifier)
     if user is None or not user.check_password(request.form.get('password') or ''):
         _rate_hit('delete', request.remote_addr)
-        ctx['error'] = 'Mobile number/email or password is wrong.'
+        ctx['error'] = 'Mobile number or password is wrong.'
         return render_template('public_page.html', **ctx), 401
     if (request.form.get('confirm') or '').strip().upper() != 'DELETE':
         ctx['error'] = 'Please type DELETE in the last box to confirm.'
@@ -1771,17 +1795,17 @@ def profile():
 @app.route('/product-details')
 def product_details():
     """Serve the product details page"""
-    return render_template('product_details.html')
+    return render_template('product.html')
 
 @app.route('/product-details-weight')
 def product_details_weight():
     """Serve the weight-based product details page"""
-    return render_template('product_details_weight.html')
+    return render_template('product.html')
 
 @app.route('/customer-ledger')
 def customer_ledger():
     """Serve the customer ledger page"""
-    return render_template('customer_ledger.html')
+    return render_template('udhar.html')
 
 @app.route('/notifications')
 def notifications():
@@ -1813,7 +1837,7 @@ def expiry_alert():
 @app.route('/pending-credits')
 def pending_credits():
     """Serve the pending credits page"""
-    return render_template('pending_credits.html')
+    return render_template('udhar.html')
 
 @app.route('/sales-report')
 def sales_report():
@@ -1830,12 +1854,12 @@ def settings():
 @app.route('/refill-stock')
 def refill_stock():
     """Serve the refill stock page"""
-    return render_template('refill_stock.html')
+    return render_template('refill.html')
 
 @app.route('/refill-stock-weight')
 def refill_stock_weight():
     """Serve the weight-based refill stock page"""
-    return render_template('refill_stock_weight.html')
+    return render_template('refill.html')
 
 @app.route('/staff')
 def staff():
@@ -2110,6 +2134,8 @@ def refill_product(product_id):
         cost = round(total_cost / quantity, 4) if total_cost else _number(data, 'cost_price', 'Buying price')
         price = _number(data, 'price', 'Selling price')
         reorder = _number(data, 'reorder_level', 'Low-stock number')
+        if staff_mode_on():  # staff may count goods in; prices are the owner's
+            cost = price = reorder = None
         barcode = _clean_barcode(data.get('barcode'))
         if barcode and barcode != product.barcode:
             clash = _same_product(None, barcode, product.id)
@@ -3660,6 +3686,8 @@ def no_cache_html(response):
         # when a page is restored that way.
         response.headers['Cache-Control'] = 'no-cache, private, max-age=0'
         response.headers['Pragma'] = 'no-cache'
+    elif request.args.get('v') == ASSET_VERSION:
+        response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
     return _squeeze(response)
 
 SQUEEZABLE = ('text/', 'application/json', 'application/javascript', 'image/svg')
