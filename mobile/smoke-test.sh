@@ -8,6 +8,8 @@ top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|
 
 adb shell cmd connectivity airplane-mode enable
 adb install -r "$APK"
+adb shell pm grant "$APP" android.permission.BLUETOOTH_CONNECT
+adb shell svc bluetooth enable || true  # airplane mode switches it off
 adb logcat -c
 adb shell am start -W -n "$APP/.MainActivity"
 sleep 10; shot 1-start
@@ -16,8 +18,10 @@ PID="$(adb shell pidof "$APP" | tr -d '\r')"
 adb forward tcp:9222 "localabstract:webview_devtools_remote_$PID"
 
 ask() { node mobile/smoke-eval.js "$1"; }
-echo "Page text: $(ask 'document.body.innerText.replace(/\s+/g, " ")')"
-ask 'document.getElementById("offline").classList.contains("hidden") ? "hidden" : "shown"' | grep -q shown
+# The shop cannot be reached, so the app must come back to its own page.
+until_says() { for _ in $(seq 15); do ask "$1" 2>/dev/null | grep -qE "$2" && return 0; sleep 2; done; echo "Never: $1 = $2, but $(ask "$1")"; return 1; }
+until_says '!document.getElementById("offline") || document.getElementById("offline").classList.contains("hidden") ? "hidden" : "shown"' shown
+echo "Page: $(ask 'location.href + " " + document.body.innerText.replace(/\s+/g, " ")')"; shot 1-no-internet
 ask 'typeof window.KKNative' | grep -q object
 
 ask 'KKNative.share(btoa("%PDF-1.4 test"), "Bill_test.pdf", "application/pdf", "Bill")' | grep -q true
@@ -30,5 +34,10 @@ sleep 6; shot 3-print; echo "After print: $(top)"
 top | grep -qi print
 adb shell input keyevent KEYCODE_BACK; sleep 2
 
+echo "Paired printers: $(ask 'KKNative.printers()')"
+ask 'JSON.parse(KKNative.printers()).state' | grep -qE '^(ok|off)$'
+ask 'window.KKPrinter = { answer: function (s) { window.kkState = s; } }; KKNative.printRaw("00:11:22:33:44:55", btoa("test")); 1' > /dev/null
+until_says 'window.kkState' '^(connect|off)$'; echo "A printer that is not there: $(ask 'window.kkState')"
+
 if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "The app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
-echo "App opens, share and print answer."
+echo "App opens; share, print and Bluetooth printer answer."

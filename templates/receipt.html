@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     {% include '_head.html' %}
+    <script src="{{ asset('js/printer.js') }}"></script>
     <style>
         .paper h2 { font-size: 21px; text-align: center; } .paper .c { text-align: center; }
         .paper .itm { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px dashed #C8D0CB; } .paper .itm > :last-child { font-weight: 700; white-space: nowrap; }
@@ -122,7 +123,36 @@
         } catch (e) { if (e && e.name === 'AbortError') return; }
         KK.whatsapp(bill.customer_phone, text());
     };
-    $('print').onclick = () => { if (window.KKNative && KKNative.print) KKNative.print('Bill ' + (no || '')); else window.print(); };
+    // The same receipt for a Bluetooth printer (static/js/printer.js).
+    function rows() {
+        const b = bill, off = b.payment_status === 'cancelled', due = !off && b.due > 0 ? b.due : 0, out = [{ c: shop.shop_name || 'Bill', big: 1 }];
+        if (shop.shop_address) out.push({ c: shop.shop_address, small: 1 });
+        if (shop.phone) out.push({ c: t('Phone') + ' ' + shop.phone, small: 1 });
+        if (b.tax_amount && shop.gst_number) out.push({ c: 'GSTIN ' + shop.gst_number, small: 1 });
+        if (off) out.push({ c: t('CANCELLED'), big: 1 });
+        out.push({ line: 1 }, { l: b.bill_number ? 'Bill ' + b.bill_number : 'Bill', small: 1 }, { l: KK.when(b.created_at), small: 1 });
+        if (b.customer_name && b.customer_name !== 'Walk-in Customer') out.push({ l: t('Customer name') + ': ' + b.customer_name });
+        out.push({ line: 1 });
+        b.items.forEach(i => { out.push({ l: nameOf(i), r: inr(i.total_price), bold: 1 }); if (i.item_name !== 'Saaman') out.push({ l: amountOf(i) + ' × ' + inr(i.unit_price) + (b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''), small: 1 }); });
+        out.push({ line: 1 });
+        if (b.discount_amount || (b.tax_amount && !b.tax_inclusive)) out.push({ l: t('Items total'), r: inr(b.subtotal) });
+        if (b.discount_amount) out.push({ l: t('Discount'), r: '- ' + inr(b.discount_amount) });
+        if (b.tax_amount) out.push({ l: t(b.tax_inclusive ? 'GST (in the price)' : 'GST'), r: inr(b.tax_amount) });
+        out.push({ l: t('Total'), r: inr(b.total_amount), big: 1 });
+        if (!off) paidHow(b).forEach(x => out.push({ l: t(x[1]), r: inr(x[0]) }));
+        if (!off && b.balance > 0.004) out.push({ l: t('Total udhar of this customer'), r: inr(b.balance), bold: 1 });
+        out.push({ line: 1 });
+        if (due && shop.upi_id) out.push({ qr: KK.upiLink(shop.upi_id, shop.shop_name, due, no ? 'Bill ' + no : 'Bill') }, { c: 'UPI: ' + shop.upi_id, small: 1 });
+        out.push({ c: t('Thank you, please come again!') });
+        return out;
+    }
+    $('print').onclick = () => {
+        const page = () => { if (window.KKNative && KKNative.print) KKNative.print('Bill ' + (no || '')); else window.print(); };
+        if (!KKPrinter.available()) return page();
+        if (KKPrinter.saved()) return KKPrinter.print(rows());
+        const w = KK.sheet(`<h3>${t('How do you want to print?')}</h3><button type="button" class="btn" data-bt>${KK.icon('print')}${t('Small Bluetooth printer')}</button><button type="button" class="btn line-b" data-page>${KK.icon('pdf')}${t('Big printer (A4)')}</button>`);
+        w.q('[data-bt]').onclick = () => { w.close(); KKPrinter.print(rows()); }; w.q('[data-page]').onclick = () => { w.close(); page(); };
+    };
     $('cancel').onclick = async () => {
         if (!await KK.ask(t('Cancel this bill of {amount}?', { amount: inr(bill.total_amount) }), 'Stock goes back and the bill leaves sales and udhar. This cannot be undone.', 'Cancel the bill', true)) return;
         try {

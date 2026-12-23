@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     {% include '_head.html' %}
+    <script src="{{ asset('js/printer.js') }}"></script>
 </head>
 <body>
 <header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Shop settings</h1></div></header>
@@ -33,6 +34,9 @@
         <button type="button" class="it" id="pass"><span class="pic">{{ icon('shield') }}</span><span class="mid"><span class="t">Change password</span></span>{{ icon('right') }}</button>
         <button type="button" class="it" id="admin" hidden><span class="pic b">{{ icon('help') }}</span><span class="mid"><span class="t">Help a shopkeeper</span><span class="muted">New recovery code for a shop on your server</span></span>{{ icon('right') }}</button>
     </div>
+
+    <section class="card" id="printer" hidden><h2>Bluetooth printer</h2><p id="printer-name" class="muted" data-raw></p>
+        <button type="button" class="btn line-b" id="printer-pick">{{ icon('print') }}Choose printer</button><button type="button" class="btn sec" id="printer-test" hidden>Print a test</button></section>
 
     <section class="card"><h2>Alerts</h2><label class="tick"><input type="checkbox" data-alert="low_stock_alerts" disabled> <span>When stock is running low</span></label><label class="tick"><input type="checkbox" data-alert="expiry_alerts" disabled> <span>When items are about to expire</span></label></section>
 
@@ -99,6 +103,13 @@
         const now = new Date(Date.now() + 198e5).toISOString().slice(0, 7), w = KK.sheet(`<form><h3>${t('GST summary of a month (Excel)')}</h3><label for="gm">${t('Month')}</label><input id="gm" type="month" value="${now}" max="${now}"><button type="submit" class="btn">${KK.icon('download')}${t('Download')}</button></form>`);
         w.q('form').onsubmit = e => { e.preventDefault(); location.href = '/export/gst.csv?month=' + (w.q('#gm').value || now); w.close(); };
     };
+
+    // ---------------------------------------------------------------- printer (only in the Android app)
+    function printer() {
+        const p = KKPrinter.saved(); $('printer').hidden = !KKPrinter.available(); $('printer-test').hidden = !p;
+        $('printer-name').textContent = p ? p.name + ' · ' + (p.width > 400 ? '80 mm' : '58 mm') : t('No printer chosen yet');
+    }
+    $('printer-pick').onclick = () => KKPrinter.choose(printer); $('printer-test').onclick = KKPrinter.test; printer();
 
     // ---------------------------------------------------------------- safety
     $('staffmode').onclick = () => KK.lockStaffMode(me.owner_pin_set);

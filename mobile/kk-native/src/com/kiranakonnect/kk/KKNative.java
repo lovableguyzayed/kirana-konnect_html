@@ -2,6 +2,11 @@ package com.kiranakonnect.kk;
 
 import android.Manifest;
 import android.app.DownloadManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -24,19 +29,29 @@ import org.apache.cordova.CordovaInterface;
 import org.apache.cordova.CordovaPlugin;
 import org.apache.cordova.CordovaWebView;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * What a WebView cannot do alone: save a file (bill PDF, backup, Excel), print,
- * and hand a PDF to WhatsApp. Pages see it as window.KKNative.
+ * reach a Bluetooth receipt printer, and hand a PDF to WhatsApp. Pages see it
+ * as window.KKNative.
  */
 public class KKNative extends CordovaPlugin {
     private static final String TAG = "KKNative";
     private static final int ASK_STORAGE = 71;
+    private static final int ASK_BLUETOOTH = 72;
+    private static final UUID SERIAL_PORT = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final Pattern FILE_NAME = Pattern.compile("filename=\"?([^\";]+)\"?", Pattern.CASE_INSENSITIVE);
 
     private WebView web;
@@ -88,11 +103,82 @@ public class KKNative extends CordovaPlugin {
 
     @Override
     public void onRequestPermissionResult(int code, String[] permissions, int[] results) {
+        if (code == ASK_BLUETOOTH) {  // when refused the page keeps its own explanation
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) page("permission()");
+            return;
+        }
         if (code != ASK_STORAGE || waiting == null) return;
         DownloadManager.Request r = waiting;
         waiting = null;
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) enqueue(r);
         else say("File save karne ki ijazat nahi mili.");
+    }
+
+    /** Tells static/js/printer.js something. */
+    private void page(String call) {
+        cordova.getActivity().runOnUiThread(() -> web.evaluateJavascript("window.KKPrinter && KKPrinter." + call, null));
+    }
+
+    private BluetoothAdapter bluetooth() {
+        BluetoothManager m = (BluetoothManager) cordova.getActivity().getSystemService(Context.BLUETOOTH_SERVICE);
+        return m == null ? null : m.getAdapter();
+    }
+
+    private boolean mayUseBluetooth() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || cordova.hasPermission(Manifest.permission.BLUETOOTH_CONNECT);
+    }
+
+    /** Headphones, watches and phones are paired too, but never print. */
+    private static boolean mayPrint(BluetoothDevice d) {
+        BluetoothClass c = d.getBluetoothClass();
+        if (c == null) return true;
+        switch (c.getMajorDeviceClass()) {
+            case BluetoothClass.Device.Major.AUDIO_VIDEO:
+            case BluetoothClass.Device.Major.PHONE:
+            case BluetoothClass.Device.Major.COMPUTER:
+            case BluetoothClass.Device.Major.WEARABLE:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    /** Some cheap printers only accept the connection without encryption. */
+    private static BluetoothSocket connect(BluetoothDevice d) throws IOException {
+        BluetoothSocket s = d.createRfcommSocketToServiceRecord(SERIAL_PORT);
+        try {
+            s.connect();
+            return s;
+        } catch (IOException first) {
+            s.close();
+            s = d.createInsecureRfcommSocketToServiceRecord(SERIAL_PORT);
+            try {
+                s.connect();
+                return s;
+            } catch (IOException second) {
+                s.close();
+                throw second;
+            }
+        }
+    }
+
+    private String send(String mac, byte[] data) {
+        if (!mayUseBluetooth()) return "ask";
+        BluetoothAdapter a = bluetooth();
+        if (a == null || !a.isEnabled()) return "off";
+        try (BluetoothSocket s = connect(a.getRemoteDevice(mac)); OutputStream out = s.getOutputStream()) {
+            for (int i = 0; i < data.length; i += 1024) out.write(data, i, Math.min(1024, data.length - i));
+            out.flush();
+            // Closing at once would cut off what the printer has not printed yet.
+            Thread.sleep(Math.min(8000, 500 + data.length / 20));
+            return "ok";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "connect";
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "printer failed", e);
+            return "connect";
+        }
     }
 
     private static String safeName(String name) {
@@ -112,6 +198,41 @@ public class KKNative extends CordovaPlugin {
                     Log.w(TAG, "print failed", e);
                     say("Is phone me print nahi ho pa raha.");
                 }
+            });
+        }
+
+        /**
+         * {"state": "ok" | "off" | "ask", "list": [{"mac", "name"}]} of the paired
+         * printers. "ask": the phone is asking the user now; page("permission()") follows.
+         */
+        @JavascriptInterface
+        public String printers() throws JSONException {
+            JSONArray list = new JSONArray();
+            String state = "ok";
+            if (!mayUseBluetooth()) {
+                state = "ask";
+                cordova.getActivity().runOnUiThread(() -> cordova.requestPermission(KKNative.this, ASK_BLUETOOTH, Manifest.permission.BLUETOOTH_CONNECT));
+            } else {
+                BluetoothAdapter a = bluetooth();
+                if (a == null || !a.isEnabled()) state = "off";
+                else for (BluetoothDevice d : a.getBondedDevices())
+                    if (mayPrint(d)) list.put(new JSONObject().put("mac", d.getAddress()).put("name", d.getName()));
+            }
+            return new JSONObject().put("state", state).put("list", list).toString();
+        }
+
+        /** Sends finished printer bytes; the result comes as KKPrinter.answer(state). */
+        @JavascriptInterface
+        public void printRaw(String mac, String base64) {
+            cordova.getThreadPool().execute(() -> {
+                String state;
+                try {
+                    state = send(mac, Base64.decode(base64, Base64.DEFAULT));
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "bad printer data", e);
+                    state = "connect";
+                }
+                page("answer('" + state + "')");
             });
         }
 
