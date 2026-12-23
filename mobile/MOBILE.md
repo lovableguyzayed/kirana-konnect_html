@@ -7,10 +7,10 @@ Android WebView. All pages, the database, the `/api/*` calls, and the barcode
 scanner run against your live server.
 
 > **Why a shell and not a fully offline app?**
-> Kirana Konnect is a Flask (Python) server app with a PostgreSQL database.
-> Android cannot run Flask, so the phone app cannot contain the backend — it
-> talks to your deployed server. The app therefore needs the backend deployed
-> (e.g. on Render) and an internet connection.
+> The app needs its server (e.g. on Render) for the first sign-in, reports and
+> other phones. Home, bills, stock and udhar also open without internet from a
+> copy on the phone (`static/js/sw.js`, `static/js/offline.js`); what is entered
+> then waits on the phone and is sent by itself.
 
 ## 1. Point the app at your backend
 
@@ -100,6 +100,10 @@ A phone that has the test APK must remove it once before the signed one installs
 
 - **Downloads** (backup, Excel, PDF) go to the phone's *Downloads* folder.
 - **Print** opens Android's print screen.
+- **Bluetooth printer** sends a bill to a 58 mm or 80 mm receipt printer that is
+  paired with the phone (`printers()`, `printRaw()`; the page side is
+  `static/js/printer.js`). It never searches for devices, so it needs only the
+  "Nearby devices" permission on Android 12+, and none before.
 - **WhatsApp on a bill** opens "send with" and sends the PDF itself.
 
 Building by hand: run `cordova plugin add ./kk-native` once after

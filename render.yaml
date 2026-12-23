@@ -23,8 +23,9 @@ services:
     buildCommand: "pip install -r requirements.txt"
     # No --preload: gunicorn binds the port before forking workers, so the
     # service comes up fast for Render's health check even if DB init is slow.
+    # Threads: one slow phone does not keep the other shops waiting.
     # (The two workers take turns at DB init with a PostgreSQL advisory lock.)
-    startCommand: "gunicorn app:app --workers 2 --timeout 120 --bind 0.0.0.0:$PORT"
+    startCommand: "gunicorn app:app --workers 2 --threads 4 --timeout 120 --bind 0.0.0.0:$PORT"
     envVars:
       # Connection string of the free Postgres database created above.
       # app.py normalizes the postgres:// scheme to postgresql:// automatically.

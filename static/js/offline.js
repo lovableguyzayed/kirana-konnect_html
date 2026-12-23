@@ -63,7 +63,7 @@
             if (!me.authenticated) { forgetShop(); return me; }
             return read('me').then(function (old) {
                 var other = old && old.shop !== me.shop_id, locked = old && !!old.data.staff_mode !== !!me.staff_mode;
-                return (other || locked ? forgetShop() : Promise.resolve()).then(function () { write('me', me.shop_id, me); return me; });
+                return (other || locked ? forgetShop() : Promise.resolve()).then(function () { write('me', me.shop_id, me); if (locked) refresh(me.shop_id); return me; });
             });
         });
     }
@@ -96,26 +96,33 @@
     // Lists change by adding or editing (DIRTY) and on other phones: fetched again
     // when needed, else at most every 3 hours to save mobile data.
     var DIRTY = 'kk_lists_old', LISTS = ['/api/products', '/api/customers/with-balance?all=1', '/api/staff', '/api/dashboard/stats'];
-    function changed(url) { if (/^\/api\/(products|customers|staff|restore|seed-demo|offers|bills\/|payments\/|udhar\/)/.test(url)) try { localStorage.setItem(DIRTY, '1'); } catch (e) {} }
+    function changed(url) { if (/^\/api\/(products|customers|staff|restore|seed-demo|offers|bills\/|payments\/|udhar\/)/.test(url)) try { localStorage.setItem(DIRTY, KK.key()); } catch (e) {} }
     function refresh(shop) {
-        var old = false; try { old = localStorage.getItem(DIRTY) === '1'; localStorage.removeItem(DIRTY); } catch (e) {}
-        LISTS.forEach(function (url) {
-            read(KEEP[url][0]).then(function (rec) { if (old || !rec || rec.shop !== shop || Date.now() - rec.at > 3 * 36e5) return KK.api(url); }).catch(function () { changed('/api/products'); });
-        });
+        var old = null; try { old = localStorage.getItem(DIRTY); } catch (e) {}
+        Promise.all(LISTS.map(function (url) {
+            return read(KEEP[url][0]).then(function (rec) { if (old || !rec || rec.shop !== shop || Date.now() - rec.at > 3 * 36e5) return KK.api(url); });
+        })).then(function () {  // the mark goes only when all have arrived and nothing changed meanwhile
+            if (old && localStorage.getItem(DIRTY) === old) localStorage.removeItem(DIRTY);
+        }).catch(function () {});
     }
-    // A sale or payment the server has saved: the kept lists follow without a download.
-    function follow(e) {
-        Promise.all([read('items'), read('people'), read('home')]).then(function (r) {
-            var goods = r[0], list = r[1];
-            if (r[2]) { var d = todayOnly(r[2]); addToday(d, e); write('home', r[2].shop, d); }
+    // A sale or payment the server has saved: the kept lists follow without a
+    // download. An entry the server already had (its answer was lost) is only
+    // missing in the lists that are older than the entry.
+    function follow(kind, body, at, already) {
+        var e = { kind: kind, body: body }, puts = [];
+        function mine(rec) { return rec && (!already || rec.at < at); }
+        return Promise.all([read('items'), read('people'), read('home')]).then(function (r) {
+            var goods = mine(r[0]) && r[0], list = mine(r[1]) && r[1];
+            if (mine(r[2]) && day(at) === day(Date.now())) { var d = todayOnly(r[2]); addToday(d, e); puts.push(write('home', r[2].shop, d)); }
             if (goods && e.kind === 'bill') {
                 e.body.items.forEach(function (x) { if (x.product_id && !x.custom) goods.data.forEach(function (p) { if (String(p.id) === String(x.product_id)) p.stock_quantity = round(Math.max((p.stock_quantity || 0) - (x.weight || x.quantity), 0), 3); }); });
-                run('keep', 'readwrite', function (s) { s.put(goods); });
+                puts.push(run('keep', 'readwrite', function (s) { s.put(goods); }));
             }
             if (list && e.body.customer_id && udharOf(e)) {
                 list.data.forEach(function (c) { if (String(c.id) === String(e.body.customer_id)) { c.balance = round((c.balance || 0) + udharOf(e)); c.outstanding_balance = Math.max(c.balance, 0); } });
-                run('keep', 'readwrite', function (s) { s.put(list); });
+                puts.push(run('keep', 'readwrite', function (s) { s.put(list); }));
             }
+            return Promise.all(puts);
         }).catch(function () {});
     }
 
@@ -257,7 +264,7 @@
         if (navigator.onLine === false || (used && Date.now() - usedAt < 20000)) return store(kind, url, body, customer);
         return realCustomer(customer).then(function (id) {
             if (id) body.customer_id = id;
-            return KK.api(url, 'POST', body, WAIT_MS).then(function (d) { if (!d.already_saved) follow({ kind: kind, body: body }); return d; });
+            return KK.api(url, 'POST', body, WAIT_MS).then(function (d) { return follow(kind, body, Date.now(), d.already_saved).then(function () { return d; }); });
         }).catch(function (e) {
             if (!e.offline) throw e;
             goneOffline();
@@ -291,8 +298,8 @@
         if (sending) return sending;
         if (navigator.onLine === false || !window.KK || PUBLIC.test(location.pathname)) return Promise.resolve();
         var job = function () { return work(all === true); };
-        // Two open tabs must not send together.
-        sending = (navigator.locks ? navigator.locks.request('kk-sync', { ifAvailable: true }, function (l) { return l ? job() : null; }) : job())
+        // Two open tabs must not send together: the second waits, then finds nothing left.
+        sending = (navigator.locks ? navigator.locks.request('kk-sync', job) : job())
             .catch(function () {}).then(function () { sending = null; strip(); });
         return sending;
     }
@@ -346,7 +353,7 @@
             var body = Object.assign({}, e.body, { client_key: e.key, age_seconds: Math.max(0, Math.round((Date.now() - e.at) / 1000)), confirmed: true, allow_advance: true });
             if (id) body.customer_id = id;
             e.tried = true;
-            return KK.api(e.url, 'POST', body, 30000);
+            return KK.api(e.url, 'POST', body, 30000).then(function (d) { return follow(e.kind, body, e.at, d.already_saved).then(function () { return d; }); });
         });
     }
 
