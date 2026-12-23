@@ -1,7 +1,7 @@
 {
   "name": "com.kiranakonnect.app",
   "displayName": "Kirana Konnect",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Native Android shell (Apache Cordova) for the Kirana Konnect web app.",
   "main": "index.js",
   "scripts": {

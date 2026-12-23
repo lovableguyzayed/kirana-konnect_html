@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin id="kk-native" version="1.0.0" xmlns="http://apache.org/cordova/ns/plugins/1.0" xmlns:android="http://schemas.android.com/apk/res/android">
+    <name>Kirana Konnect native helpers</name>
+    <description>A WebView alone cannot save a file, print, or send a PDF to WhatsApp.</description>
+    <license>Apache-2.0</license>
+    <platform name="android">
+        <config-file target="res/xml/config.xml" parent="/*">
+            <feature name="KKNative">
+                <param name="android-package" value="com.kiranakonnect.kk.KKNative" />
+                <param name="onload" value="true" />
+            </feature>
+        </config-file>
+        <config-file target="AndroidManifest.xml" parent="/manifest">
+            <!-- Only Android 9 and older need this to save into Downloads. -->
+            <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+        </config-file>
+        <config-file target="AndroidManifest.xml" parent="/manifest/application">
+            <provider android:name="com.kiranakonnect.kk.ShareProvider" android:authorities="${applicationId}.kkshare" android:exported="false" android:grantUriPermissions="true">
+                <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/kk_share_paths" />
+            </provider>
+        </config-file>
+        <source-file src="src/com/kiranakonnect/kk/KKNative.java" target-dir="src/com/kiranakonnect/kk" />
+        <source-file src="src/com/kiranakonnect/kk/ShareProvider.java" target-dir="src/com/kiranakonnect/kk" />
+        <resource-file src="res/xml/kk_share_paths.xml" target="res/xml/kk_share_paths.xml" />
+    </platform>
+</plugin>

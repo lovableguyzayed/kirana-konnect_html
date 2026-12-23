@@ -96,7 +96,13 @@
     $('wa').onclick = async () => {
         // Phones that can: send the PDF itself. Others: the bill as text.
         try {
-            if (navigator.canShare) {
+            if (window.KKNative && KKNative.share) {  // our Android app (mobile/kk-native)
+                const r = await fetch($('pdf').href, { credentials: 'same-origin' });
+                if (r.ok) {
+                    const data = await r.blob().then(f => new Promise((ok, no) => { const x = new FileReader(); x.onload = () => ok(x.result.split(',')[1]); x.onerror = no; x.readAsDataURL(f); }));
+                    if (KKNative.share(data, `Bill_${no}.pdf`, 'application/pdf', text())) return;
+                }
+            } else if (navigator.canShare) {
                 const r = await fetch($('pdf').href, { credentials: 'same-origin' });
                 if (r.ok) {
                     const file = new File([await r.blob()], `Bill_${no}.pdf`, { type: 'application/pdf' });
@@ -106,7 +112,7 @@
         } catch (e) { if (e && e.name === 'AbortError') return; }
         KK.whatsapp(bill.customer_phone, text());
     };
-    $('print').onclick = () => window.print();
+    $('print').onclick = () => { if (window.KKNative && KKNative.print) KKNative.print('Bill ' + no); else window.print(); };
     $('cancel').onclick = async () => {
         if (!await KK.ask(t('Cancel this bill of {amount}?', { amount: inr(bill.total_amount) }), 'Stock goes back and the bill leaves sales and udhar. This cannot be undone.', 'Cancel the bill', true)) return;
         try {

@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<widget id="com.kiranakonnect.app" version="1.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0" xmlns:android="http://schemas.android.com/apk/res/android">
+<widget id="com.kiranakonnect.app" version="1.1.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0" xmlns:android="http://schemas.android.com/apk/res/android">
     <name>Kirana Konnect</name>
     <description>
         Kirana Konnect - store management for kirana shops. Native Android shell
@@ -12,9 +12,11 @@
     <!-- Local splash/loader shell. It redirects to the hosted app (see www/js/config.js). -->
     <content src="index.html" />
 
-    <!-- Allow the WebView to navigate to the hosted backend. Update the domain
-         below if you deploy somewhere other than *.onrender.com. -->
-    <allow-navigation href="https://*.onrender.com/*" />
+    <!-- Only the shop's own server may open inside the app: anybody can host a
+         site on onrender.com. The build puts the host of APP_URL here. -->
+    <allow-navigation href="https://kirana-konnect.onrender.com/*" />
+    <!-- No internet or server down: our own page with a Retry button. -->
+    <preference name="ErrorUrl" value="https://localhost/index.html?error=1" />
 
     <!-- Allow the OS to handle these outside the app. -->
     <allow-intent href="http://*/*" />
@@ -33,11 +35,11 @@
          value here - cordova-android copies it verbatim into an Android <color>
          resource, which requires #RRGGBB format, and the invalid value breaks
          resource compilation ("Invalid <color> for given resource value"). -->
-    <preference name="BackgroundColor" value="#4CAF50" />
+    <preference name="BackgroundColor" value="#2E7D32" />
     <preference name="SplashMaintainAspectRatio" value="true" />
 
     <platform name="android">
-        <preference name="AndroidWindowSplashScreenBackgroundColor" value="#4CAF50" />
+        <preference name="AndroidWindowSplashScreenBackgroundColor" value="#2E7D32" />
         <!-- Camera permission for the in-app barcode scanner (getUserMedia). -->
         <config-file target="AndroidManifest.xml" parent="/manifest">
             <uses-permission android:name="android.permission.CAMERA" />

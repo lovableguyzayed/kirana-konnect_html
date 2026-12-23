@@ -1,0 +1,8 @@
+{
+  "name": "kk-native",
+  "version": "1.0.0",
+  "description": "Downloads, printing and sharing for the Kirana Konnect Android app",
+  "cordova": { "id": "kk-native", "platforms": ["android"] },
+  "keywords": ["ecosystem:cordova", "cordova-android"],
+  "license": "Apache-2.0"
+}

@@ -6,8 +6,8 @@
 //
 //  Example: "https://kirana-konnect.onrender.com"
 //
-//  If you use a custom domain (not *.onrender.com), also update the
-//  <allow-navigation> host in config.xml so the WebView is allowed to load it.
+//  Also change the
+//  <allow-navigation> host in config.xml: only that address opens in the app.
 // ============================================================================
 window.APP_CONFIG = {
     APP_URL: "https://kirana-konnect.onrender.com"

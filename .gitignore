@@ -3,3 +3,8 @@ node_modules/
 __pycache__/
 *.pyc
 *.db
+mobile/platforms/
+mobile/plugins/
+mobile/build.json
+*.keystore
+*.jks

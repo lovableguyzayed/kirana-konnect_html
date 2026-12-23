@@ -36,7 +36,9 @@
             showOffline();
             return;
         }
-        showLoading('Connecting to your store…');
+        showLoading('Dukaan khul rahi hai…');
+        // A free server sleeps when nobody uses it and needs about a minute.
+        setTimeout(function () { showLoading('Server jaag raha hai. 1 minute tak lag sakta hai…'); }, 8000);
         // Hand the WebView over to the hosted app.
         window.location.replace(APP_URL);
     }
@@ -44,7 +46,7 @@
     function onDeviceReady() {
         // Retry button re-checks connectivity and relaunches.
         el('retry').addEventListener('click', function () {
-            showLoading('Loading…');
+            showLoading('Khul raha hai…');
             setTimeout(launch, 300);
         });
 
@@ -53,7 +55,8 @@
             if (!el('offline').classList.contains('hidden')) { launch(); }
         }, false);
 
-        launch();
+        // Opened by Cordova because the shop could not be reached (config.xml, ErrorUrl).
+        if (location.search.indexOf('error=1') !== -1) { showOffline(); } else { launch(); }
     }
 
     // Use Cordova's deviceready when available; fall back to DOM ready for

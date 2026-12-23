@@ -1,6 +1,10 @@
 name: Build Android APK
 
-# Builds the Cordova Android app and uploads the APK as a downloadable artifact.
+# Builds the Cordova Android app and uploads it as a downloadable artifact.
+#  - always:              a test APK (kirana-konnect-test-apk)
+#  - with the 4 secrets:  a signed APK for shopkeepers and an AAB for Play Store
+#    ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+#    ANDROID_KEY_PASSWORD   (how to make them: mobile/MOBILE.md, part 4)
 
 on:
   push:
@@ -21,6 +25,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: mobile
@@ -49,31 +54,137 @@ jobs:
           "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
 
+      # Without this every test APK gets a new key, and Android refuses to
+      # install it over the previous one ("App not installed").
+      - name: Keep the same key for test APKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kk-debug-keystore-v1
+
       - name: Install Cordova
-        run: npm install -g cordova
+        run: npm install -g cordova@13
 
       - name: Configure backend URL
+        env:
+          URL: ${{ github.event.inputs.app_url || vars.APP_URL }}
         run: |
-          URL="${{ github.event.inputs.app_url || vars.APP_URL }}"
           if [ -n "$URL" ]; then
-            echo "Baking APP_URL = $URL into www/js/config.js"
+            echo "$URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$' || { echo "::error::APP_URL must look like https://my-shop.onrender.com"; exit 1; }
+            URL="${URL%/}"
             sed -i "s#APP_URL: \".*\"#APP_URL: \"$URL\"#" www/js/config.js
-          else
-            echo "No APP_URL provided (workflow input or APP_URL repo variable);"
-            echo "building with the value currently in www/js/config.js."
+            sed -i "s#<allow-navigation href=\"[^\"]*\"#<allow-navigation href=\"$URL/*\"#" config.xml
           fi
-          grep APP_URL www/js/config.js
+          grep APP_URL: www/js/config.js
+          grep allow-navigation config.xml
 
-      - name: Add Android platform
-        run: cordova platform add android@15.1.0
+      - name: Add Android platform and our plugin
+        run: |
+          cordova platform add android@15.1.0
+          cordova plugin add ./kk-native
 
-      - name: Build debug APK
-        run: cordova build android --verbose
+      - name: Build test APK
+        run: cordova build android -- --versionCode=$((20000 + GITHUB_RUN_NUMBER))
 
-      - name: Upload APK artifact
+      - name: Check what was built
+        run: |
+          APK=platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT="$(ls -d $ANDROID_HOME/build-tools/36.0.0)/aapt2"
+          "$AAPT" dump badging "$APK" | grep -E "^package|^sdkVersion|targetSdk|uses-permission|launchable"
+          "$AAPT" dump badging "$APK" | grep -q "android.permission.CAMERA"
+          "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -q "com.kiranakonnect.kk.ShareProvider"
+          unzip -p "$APK" 'classes*.dex' | grep -aq "com/kiranakonnect/kk/KKNative"
+          unzip -p "$APK" res/xml/config.xml | strings -el | grep -i "kknative" || true
+
+      - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: kirana-konnect-debug-apk
+          name: kirana-konnect-test-apk
           path: mobile/platforms/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Build signed APK and AAB
+        id: release
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYFILE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYFILE" "$RUNNER_TEMP/build.json"' EXIT
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$KEYFILE"
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No signing key yet, so only the test APK is given out. See mobile/MOBILE.md, part 4."
+            # Still prove that the release build works; this key and the files are thrown away.
+            export STORE_PASSWORD=throwaway KEY_PASSWORD=throwaway KEY_ALIAS=throwaway
+            keytool -genkeypair -keystore "$KEYFILE" -storepass throwaway -keypass throwaway -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname "CN=throwaway"
+          fi
+          KEYFILE="$KEYFILE" node -e '
+            const e = process.env, one = type => ({ keystore: e.KEYFILE, storePassword: e.STORE_PASSWORD, alias: e.KEY_ALIAS, password: e.KEY_PASSWORD || e.STORE_PASSWORD, keystoreType: "", packageType: type });
+            require("fs").writeFileSync(e.RUNNER_TEMP + "/build.json", JSON.stringify({ android: { release: one("apk") } }));'
+          CODE=$((20000 + GITHUB_RUN_NUMBER))
+          cordova build android --release --buildConfig="$RUNNER_TEMP/build.json" -- --packageType=apk --versionCode=$CODE
+          cordova build android --release --buildConfig="$RUNNER_TEMP/build.json" -- --packageType=bundle --versionCode=$CODE
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs platforms/android/app/build/outputs/apk/release/app-release.apk | head -3
+          ls -l platforms/android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload signed files
+        if: steps.release.outputs.signed == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kirana-konnect-signed
+          path: |
+            mobile/platforms/android/app/build/outputs/apk/release/app-release.apk
+            mobile/platforms/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 90
+
+  # Opens the test APK on an Android 14 emulator without internet: the app must
+  # start, show its "no internet" page, and the native helpers must answer.
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Get the test APK
+        uses: actions/download-artifact@v4
+        with:
+          name: kirana-konnect-test-apk
+          path: apk
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Try the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          script: bash mobile/smoke-test.sh apk/app-debug.apk
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 14

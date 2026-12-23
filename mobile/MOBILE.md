@@ -22,14 +22,13 @@ window.APP_CONFIG = {
 };
 ```
 
-If you use a custom domain (not `*.onrender.com`), also update the
-`<allow-navigation>` host and the `Content-Security-Policy` in
-`www/index.html` and `config.xml` so the WebView is allowed to load it.
+Also change the `<allow-navigation>` host in `config.xml`: only that address may
+open inside the app. (The GitHub build does both when you give it `app_url`.)
 
 ## 2. Prerequisites (on the machine that builds the APK)
 
-Cordova cannot build the APK in the Claude web environment because Google's
-Android SDK servers are blocked there. Build on your own machine or a CI runner:
+The easy way is GitHub -> Actions -> *Build Android APK* (nothing to install).
+To build on your own computer you need:
 
 - **Node.js** 18+ and **Cordova CLI**: `npm install -g cordova`
 - **Java JDK 17** (used by cordova-android 15, which targets Android 16 / API 36 as Google Play requires since 31 Aug 2026)
@@ -64,34 +63,47 @@ adb install -r platforms/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 …or copy the `.apk` to the phone and open it (enable "Install unknown apps").
 
-## 4. Build a signed release APK (for sharing / Play Store)
+## 4. Signed APK for shopkeepers / Play Store (asli app)
 
-1. Create a keystore once:
+The test APK is only for trying. Shopkeepers need an APK signed with **your own
+key**. You make the key once; GitHub then builds the signed files by itself.
+
+> Keep `kirana.keystore` and its password safe (Google Drive **and** a pen
+> drive). If you lose them you can never update the installed app again.
+> Never put them in git: this repository can be read by everybody.
+
+1. On a computer with Java, once:
    ```bash
-   keytool -genkey -v -keystore kirana.keystore -alias kirana \
-     -keyalg RSA -keysize 2048 -validity 10000
+   keytool -genkeypair -v -keystore kirana.keystore -alias kirana -keyalg RSA -keysize 2048 -validity 10000
+   base64 -w0 kirana.keystore > key.txt        # Mac: base64 -i kirana.keystore -o key.txt
    ```
-2. Create `build.json` next to `config.xml`:
-   ```json
-   {
-     "android": {
-       "release": {
-         "keystore": "kirana.keystore",
-         "storePassword": "YOUR_STORE_PASSWORD",
-         "alias": "kirana",
-         "password": "YOUR_KEY_PASSWORD",
-         "keystoreType": "jks"
-       }
-     }
-   }
-   ```
-   (Keep `build.json` and the keystore **out of git** — they contain secrets.)
-3. Build:
-   ```bash
-   cordova build android --release
-   ```
-   Output: `platforms/android/app/build/outputs/apk/release/app-release.apk`
-   (or use `--packageType=bundle` to produce an `.aab` for the Play Store).
+2. GitHub -> this repository -> Settings -> Secrets and variables -> Actions ->
+   *New repository secret*, four times:
+
+   | Name | Value |
+   |---|---|
+   | `ANDROID_KEYSTORE_BASE64` | everything inside `key.txt` |
+   | `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+   | `ANDROID_KEY_ALIAS` | `kirana` |
+   | `ANDROID_KEY_PASSWORD` | the key password (same as above if you did not choose another) |
+
+   Then delete `key.txt`.
+3. GitHub -> Actions -> *Build Android APK* -> *Run workflow*. When it is green,
+   download **kirana-konnect-signed**: `app-release.apk` to install directly,
+   `app-release.aab` to upload to the Play Store.
+
+A phone that has the test APK must remove it once before the signed one installs.
+
+## 5. What the native part does
+
+`kk-native/` is our own small plugin, because a WebView alone cannot do these:
+
+- **Downloads** (backup, Excel, PDF) go to the phone's *Downloads* folder.
+- **Print** opens Android's print screen.
+- **WhatsApp on a bill** opens "send with" and sends the PDF itself.
+
+Building by hand: run `cordova plugin add ./kk-native` once after
+`cordova platform add android`.
 
 ## Notes
 

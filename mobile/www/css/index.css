@@ -5,7 +5,7 @@ html, body {
     padding: 0;
     height: 100%;
     font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
-    background: #4CAF50;
+    background: #2E7D32;
     color: #fff;
     -webkit-user-select: none;
     user-select: none;
@@ -23,11 +23,11 @@ html, body {
     padding-bottom: env(safe-area-inset-bottom);
 }
 
-.logo { font-size: 64px; line-height: 1; margin-bottom: 12px; }
+.logo { width: 88px; height: 88px; border-radius: 20px; margin-bottom: 14px; }
 
 h1 { font-size: 26px; font-weight: 700; margin: 0 0 24px; }
 
-p { font-size: 15px; opacity: 0.9; margin: 8px 0; max-width: 320px; }
+p { font-size: 17px; line-height: 1.5; margin: 8px 0; max-width: 320px; }
 
 .status { min-height: 20px; }
 
@@ -45,10 +45,10 @@ p { font-size: 15px; opacity: 0.9; margin: 8px 0; max-width: 320px; }
 
 button {
     margin-top: 20px;
-    padding: 12px 28px;
-    font-size: 16px;
-    font-weight: 600;
-    color: #4CAF50;
+    padding: 14px 32px; min-height: 52px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #2E7D32;
     background: #fff;
     border: none;
     border-radius: 10px;
