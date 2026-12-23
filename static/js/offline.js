@@ -37,6 +37,9 @@
     function read(k) { return run('keep', 'readonly', function (s) { return s.get(k); }).catch(function () { return null; }); }
     function write(k, shop, data) { return run('keep', 'readwrite', function (s) { s.put({ k: k, shop: shop, at: Date.now(), data: data }); }).catch(function () {}); }
     function forgetShop() { return run('keep', 'readwrite', function (s) { s.clear(); }).catch(function () {}); }
+    // The server shows these only to somebody who is signed out: the kept lists go
+    // (entries that still have to be sent stay).
+    if (/^\/(signin|login|signup)$/.test(location.pathname)) forgetShop();
     function waiting(shop) {
         return run('wait', 'readonly', function (s) { return s.getAll(); }).then(function (all) {
             return (all || []).filter(function (e) { return e.shop === shop; }).sort(function (a, b) { return a.at - b.at; });

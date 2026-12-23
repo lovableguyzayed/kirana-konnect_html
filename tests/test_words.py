@@ -113,3 +113,17 @@ def test_every_file_a_page_asks_for_exists():
     for path in glob.glob(ROOT + '/templates/*.html'):
         for name in re.findall(r"""icon\('([\w-]+)'\)""", _read(path)):
             assert name in icons or 'i-' + name in icons, (os.path.basename(path), name)
+
+
+def test_policy_says_the_same_in_every_language(client):
+    """Same cards, points and links; nothing left in the wrong script."""
+    for page in ('privacy', 'terms'):
+        html = client.get('/' + page).get_data(as_text=True)
+        blocks = dict(re.findall(r'<div class="law" lang="([\w-]+)">(.*?)\n</div>', html, re.S))
+        assert list(blocks) == ['en', 'hi-Latn', 'hi'], page
+        shape = {k: re.findall(r'<(?:h2|li|p|a href="[^"]+")\b', v) for k, v in blocks.items()}
+        assert shape['en'] == shape['hi-Latn'] == shape['hi'] and len(shape['en']) > 12, page
+        text = {k: re.sub(r'<[^>]+>', ' ', v) for k, v in blocks.items()}
+        assert not re.search('[\u0900-\u097f]', text['en'] + text['hi-Latn'])
+        latin = set(re.findall(r'[A-Za-z]{2,}', text['hi']))
+        assert latin <= {'UPI', 'ID', 'GSTIN', 'GST', 'PDF', 'SMS', 'HTTPS', 'Android', 'Kirana', 'Konnect', 'rarr'}, latin
