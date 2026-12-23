@@ -6,7 +6,12 @@ APK="$1"; APP=com.kiranakonnect.app; mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" || true; }
 
-adb shell cmd connectivity airplane-mode enable
+net() { adb shell dumpsys connectivity | tr -d '\r' | grep -m1 "Active default network" || echo "network unknown"; }
+# The command returns before the network is really gone. Opened too early, the
+# app would wait for the real server instead of showing its own page.
+echo "Before: $(net)"; adb shell cmd connectivity airplane-mode enable
+for n in $(seq 30); do net | grep -q "none" && break; sleep 1; done; echo "Offline after $n s: $(net)"
+net | grep -q "none"
 adb install -r "$APK"
 adb shell pm grant "$APP" android.permission.BLUETOOTH_CONNECT
 adb shell svc bluetooth enable || true  # airplane mode switches it off
@@ -19,7 +24,8 @@ adb forward tcp:9222 "localabstract:webview_devtools_remote_$PID"
 
 ask() { node mobile/smoke-eval.js "$1"; }
 # The shop cannot be reached, so the app must come back to its own page.
-until_says() { for _ in $(seq 15); do ask "$1" 2>/dev/null | grep -qE "$2" && return 0; sleep 2; done; echo "Never: $1 = $2, but $(ask "$1")"; return 1; }
+until_says() { for _ in $(seq 15); do ask "$1" 2>/dev/null | grep -qE "$2" && return 0; sleep 2; done; echo "Never: $1 = $2, but $(ask "$1")"
+    echo "Page: $(ask 'location.href + " | " + document.title + " | " + document.body.innerText.replace(/\s+/g, " ").slice(0, 300)')"; echo "$(net)"; shot failed; return 1; }
 until_says '!document.getElementById("offline") || document.getElementById("offline").classList.contains("hidden") ? "hidden" : "shown"' shown
 echo "Page: $(ask 'location.href + " " + document.body.innerText.replace(/\s+/g, " ")')"; shot 1-no-internet
 ask 'typeof window.KKNative' | grep -q object
