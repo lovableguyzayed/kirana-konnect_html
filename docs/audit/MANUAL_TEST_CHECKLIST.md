@@ -29,6 +29,9 @@ tick karo. Pehle **sample data** ya ek test dukaan par karo.
 
 ## 3. Phone ki cheezein
 - [ ] Scan: camera ijazat maange, asli packet ka barcode padhe.
+- [ ] Saaman ki photo: Stock -> saaman -> Photo jodo -> Camera (ijazat maange, photo khinche) aur Gallery, dono se. Photo Stock ki list, bill aur search me dikhe.
+- [ ] Khula saaman bill me: Gram dabakar 250 likho -> jodo -> line par **Badlo** -> 750 karo -> daam sahi badle.
+- [ ] Bill -> **Offer / Discount** -> ₹ ya % likho -> total kam ho aur receipt par discount dikhe.
 - [ ] UPI QR: GPay / PhonePe / Paytm se scan karo -> rakam aur dukaan ka naam sahi ho, paisa aapke khaate me aaye.
 - [ ] Bill -> WhatsApp: grahak ki chat khule.
 - [ ] Phone ke akshar **sabse bade** karke Home, Bill aur Udhar dekho -> button na kate.
@@ -37,7 +40,7 @@ tick karo. Pehle **sample data** ya ek test dukaan par karo.
 ## 4. Android app (APK)
 - [ ] Purani test app hatao, phir nayi `app-debug.apk` lagao (GitHub -> Actions -> kirana-konnect-test-apk).
 - [ ] Nayi app, internet band -> "Internet nahi mila" aur "Phir koshish karo". (Dukaan ek baar khul chuki ho to seedha Home khule.)
-- [ ] App ka naya icon (gehra hara, safed cart) gol ya chaukor sahi dikhe.
+- [ ] App ka logo (hara, safed dukaan aur "KC") phone ki screen par, app khulte waqt, Sign in par aur Home par dikhe.
 - [ ] **Bluetooth printer**: printer chalu karo, phone ki setting -> Bluetooth me jodo (code 0000 ya 1234). App me Dukaan setting -> Bluetooth printer -> Printer chuno -> 58 ya 80 mm -> Test print karo. Hindi aur ₹ saaf chhape, daayi taraf kuch na kate.
 - [ ] Bill -> Print -> seedha us printer par nikle. Printer band karke dabao -> saaf message aaye.
 - [ ] Dukaan settings -> Backup -> Download -> file **Downloads** folder me mile.

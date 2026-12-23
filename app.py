@@ -903,7 +903,7 @@ def contact():
 def _erase_shop_rows(uid):
     """Remove every row of ONE shop (children before parents: PostgreSQL checks
     foreign keys). The account itself stays. The caller commits."""
-    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, Product,
+    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, Product,
                   Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
         model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
 
@@ -1128,9 +1128,17 @@ class Product(ShopScoped, db.Model):
     hsn_code = db.Column(db.String(12))
     offer_percent = db.Column(db.Float)  # % off for near-expiry stock; None = no offer
     measure = db.Column(db.String(5))    # loose items: 'kg' (default) or 'ltr' (oil, milk...)
+    photo = db.Column(db.String(16))     # mark of its picture (table product_photo); None = no picture
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class ProductPhoto(ShopScoped, db.Model):
+    """Small picture of an item, made on the phone (static/js/photo.js). Kept
+    apart from Product so that the item lists stay light."""
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey('product.id', ondelete='CASCADE'), nullable=False, index=True)
+    data = db.Column(db.LargeBinary, nullable=False)
 
 class Staff(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1977,7 +1985,8 @@ def _product_to_dict(product):
         'hsn_code': product.hsn_code,
         'offer_percent': None if is_expired else product.offer_percent,
         'measure': (product.measure or 'kg') if product.is_weight_based else None,
-        'unit': product_unit(product)
+        'unit': product_unit(product),
+        'photo': f'/api/products/{product.id}/photo?v={product.photo}' if product.photo else None
     }
 
 class BadInput(ValueError):
@@ -2161,6 +2170,7 @@ def delete_product(product_id):
     try:
         name = product.name
         Notification.query.filter_by(product_id=product_id).delete()
+        ProductPhoto.query.filter_by(product_id=product_id).delete()
         db.session.delete(product)
         db.session.commit()
         return jsonify({'success': True, 'message': f'{name} deleted'})
@@ -2168,6 +2178,51 @@ def delete_product(product_id):
         db.session.rollback()
         app.logger.error(f"Error deleting product {product_id}: {type(e).__name__}: {e}")
         return jsonify({'success': False, 'error': 'Failed to delete product'}), 500
+
+PHOTO_KINDS = ((b'\xff\xd8\xff', 'image/jpeg'), (b'\x89PNG\r\n\x1a\n', 'image/png'), (b'RIFF', 'image/webp'))
+
+def _photo_kind(data):
+    return next((kind for start, kind in PHOTO_KINDS if data.startswith(start)), None)
+
+def _photo_mark(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()[:12]
+
+@app.route('/api/products/<int:product_id>/photo', methods=['GET', 'POST', 'DELETE'])
+def product_photo(product_id):
+    """The picture of one item. Its address changes with the picture, so the
+    phone may keep it and never has to load it twice."""
+    import base64
+    from flask import Response
+    find = Product.query.filter(Product.id == product_id)
+    product = (find if request.method == 'GET' else find.with_for_update()).first()
+    photo = ProductPhoto.query.filter_by(product_id=product_id).first() if product else None
+    if request.method == 'GET':
+        if not photo:
+            return jsonify({'success': False, 'error': 'Not found'}), 404
+        return Response(photo.data, mimetype=_photo_kind(photo.data) or 'application/octet-stream')
+    if not product:
+        return jsonify({'success': False, 'error': 'Product not found'}), 404
+    if photo and staff_mode_on():  # staff may give a new item its photo, not change one
+        return jsonify({'success': False, 'staff_mode': True, 'error': 'Owner PIN needed. Ask the shop owner to unlock.'}), 403
+    if request.method == 'DELETE':
+        ProductPhoto.query.filter_by(product_id=product_id).delete()
+        product.photo = None
+    else:
+        try:
+            text = str((request.get_json(silent=True) or {}).get('photo') or '')
+            data = base64.b64decode(text.split(',', 1)[-1], validate=True)
+        except ValueError:
+            data = b''
+        if not _photo_kind(data) or len(data) > 64 * 1024:
+            return jsonify({'success': False, 'error': 'This file is not a photo.'}), 400
+        if photo:
+            photo.data = data
+        else:
+            db.session.add(ProductPhoto(product_id=product_id, data=data))
+        product.photo = _photo_mark(data)
+    db.session.commit()
+    return jsonify({'success': True, 'product': _product_to_dict(product)})
 
 @app.route('/api/products/<int:product_id>/refill', methods=['POST'])
 def refill_product(product_id):
@@ -2256,6 +2311,7 @@ def _remove_demo(shop):
     used = {i for (i,) in real(BillItem.product_id) if i}
     gone = [i for (i,) in db.session.query(Product.id).filter(old(Product)) if i not in used]
     Notification.query.delete(synchronize_session=False)
+    ProductPhoto.query.filter(ProductPhoto.product_id.in_(gone)).delete(synchronize_session=False)
     removed['products'] = Product.query.filter(Product.id.in_(gone)).delete(synchronize_session=False) if gone else 0
     busy = {i for m in (Bill, Payment, UdharEntry) for (i,) in db.session.query(m.customer_id) if i}
     gone = [i for (i,) in db.session.query(Customer.id).filter(old(Customer)) if i not in busy]
@@ -2959,7 +3015,7 @@ def export_gst():
 # (name in the file, table, columns pointing at another table of the file).
 # Parents first: a restored row gets a new id and its children follow it.
 BACKUP_TABLES = (
-    ('products', Product, {}), ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
+    ('products', Product, {}), ('product_photos', ProductPhoto, {'product_id': 'products'}), ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
     ('bills', Bill, {'customer_id': 'customers'}),
     ('bill_items', BillItem, {'bill_id': 'bills', 'product_id': 'products'}),
     ('payments', Payment, {'customer_id': 'customers', 'bill_id': 'bills'}),
@@ -2973,6 +3029,7 @@ SHOP_SECRETS = ('password_hash', 'owner_pin_hash', 'recovery_hash')
 def export_backup():
     """Full copy of the shop's data in one file (kept on the phone / Drive).
     /api/restore reads the same file back."""
+    import base64
     import json
     from flask import Response
     def rows(model, skip=()):
@@ -2982,12 +3039,15 @@ def export_backup():
             row = {}
             for c in cols:
                 v = getattr(r, c)
-                row[c] = v.isoformat() if hasattr(v, 'isoformat') else v
+                row[c] = v.isoformat() if hasattr(v, 'isoformat') else base64.b64encode(v).decode() if isinstance(v, bytes) else v
             out.append(row)
         return out
     dump = {'app': 'Kirana Konnect', 'version': APP_VERSION, 'exported_at_ist': ist_now().strftime('%d/%m/%Y %I:%M %p'),
             'shop': [u for u in rows(User, skip=SHOP_SECRETS) if u.get('id') == current_user.id]}
     for name, model, _ in BACKUP_TABLES:
+        # The daily copy on the phone goes without photos, to save mobile data.
+        if name == 'product_photos' and request.args.get('photos') == '0':
+            continue
         dump[name] = rows(model, skip=('aadhar_number',))
     name = f"KiranaKonnect_Backup_{ist_now().strftime('%d-%b-%Y')}.json"
     return Response(json.dumps(dump, ensure_ascii=False), mimetype='application/json',
@@ -3004,6 +3064,12 @@ def _from_backup(col, value):
         return datetime.fromisoformat(str(value)[:10]).date()
     if kind is bool:
         return bool(value)
+    if kind is bytes:
+        import base64
+        data = base64.b64decode(value, validate=True)
+        if not _photo_kind(data):
+            raise ValueError('not a photo')
+        return data
     if kind in (int, float):
         v = kind(value)
         if v != v or abs(v) > 1e12:
@@ -3028,6 +3094,9 @@ def restore_backup():
         return jsonify({'success': False, 'error': 'This is not a Kirana Konnect backup file'}), 400
     uid = current_user.id
     try:
+        # A copy without photos: the photos that are here now stay with the items of the same name.
+        here = {} if 'product_photos' in dump else {
+            n.strip().lower(): d for n, d in db.session.query(Product.name, ProductPhoto.data).join(ProductPhoto, ProductPhoto.product_id == Product.id)}
         _erase_shop_rows(uid)
         ids, counts = {}, {}
         for name, model, links in BACKUP_TABLES:
@@ -3050,6 +3119,16 @@ def restore_backup():
             db.session.flush()
             ids[name] = {old: m.id for old, m in made}
             counts[name] = len(made)
+            if name == 'products':
+                for _, p in made:
+                    data = here.pop(p.name.strip().lower(), None)
+                    p.photo = _photo_mark(data) if data else None
+                    if data:
+                        db.session.add(ProductPhoto(shop_id=uid, product_id=p.id, data=data))
+            elif name == 'product_photos':
+                items = {m.product_id: _photo_mark(m.data) for _, m in made}
+                for p in Product.query.filter(Product.shop_id == uid, Product.id.in_(items)) if items else ():
+                    p.photo = items[p.id]
         # Never give out a bill number that is already used in the file.
         own = _re.compile(rf'^KK{uid}-\d{{4}}-(\d+)$')
         used = [int(m.group(1)) for m in (own.match(str(b.get('bill_number'))) for b in dump['bills']) if m]
@@ -3646,7 +3725,8 @@ def api_low_stock_products():
                 'unit': ('Ltr' if product.measure == 'ltr' else 'Kg') if product.is_weight_based else 'Pcs',
                 'price_display': (f"₹{product.price_per_kg}/{'Ltr' if product.measure == 'ltr' else 'Kg'}") if product.is_weight_based else f"₹{product.price}/Pc",
                 'suggested_reorder': product.reorder_level * 3,
-                'category': product.category or 'General'
+                'category': product.category or 'General',
+                'photo': _product_to_dict(product)['photo']
             })
         
         return jsonify({
@@ -3741,6 +3821,8 @@ def no_cache_html(response):
         # from memory (bfcache) like a native app. app-ui.js re-checks login
         # when a page is restored that way.
         response.headers['Cache-Control'] = 'no-cache, private, max-age=0'
+        if request.endpoint == 'product_photo' and request.method == 'GET' and request.args.get('v') and response.status_code == 200:
+            response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
         response.headers['Pragma'] = 'no-cache'
     elif request.args.get('v') == ASSET_VERSION:
         response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'

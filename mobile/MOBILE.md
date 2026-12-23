@@ -114,7 +114,7 @@ Building by hand: run `cordova plugin add ./kk-native` once after
 - **Camera / barcode scanner:** the app declares the `CAMERA` permission; Android
   will prompt the user the first time the scanner opens.
 - **Version / app id:** change `version` and the `id` in `config.xml` for updates.
-- **App icons:** in `res/android/` (regenerate to replace the placeholder cart icon).
+- **App icons:** in `res/android/` (white shop and "KC" on green, the same as `static/icons/`).
 - **What's committed:** only the Cordova *source* (`config.xml`, `www/`,
   `package.json`, `res/`, this guide). The generated `platforms/` and `plugins/`
   folders are rebuilt by `cordova platform add android` and are gitignored.

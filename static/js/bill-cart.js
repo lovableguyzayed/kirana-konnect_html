@@ -4,6 +4,7 @@
  *  KKCart      read / write / add. One line per product (the same product at
  *              the same rate is added up). Quantities of loose goods are
  *              always kg or litre.
+ *  KKQuantity  pieces; or kg | gram | rupees. The same for adding and changing.
  *  KKSell(p)   sheet for one product: pieces, weight, or "₹20 ka de do".
  */
 (function () {
@@ -70,10 +71,11 @@
     // Shared by "add to bill" and "change line": pieces, or weight / rupees.
     // options: loose, ltr, rate, offer, quantity, amount
     window.KKQuantity = function (box, o, changed) {
-        var u = o.ltr ? 'L' : 'kg', small = o.ltr ? 'ml' : 'g', step = o.loose ? 0.25 : 1, byMoney = false;
-        box.innerHTML = (o.loose ? '<div class="seg" data-by><button type="button" data-by="qty" aria-pressed="true">' + KK.t(o.ltr ? 'By litre' : 'By weight') + '</button>' +
+        var u = o.ltr ? 'L' : 'kg', small = o.ltr ? 'ml' : 'g', by = 'qty', byMoney = false;
+        box.innerHTML = (o.loose ? '<div class="seg" data-by><button type="button" data-by="qty" aria-pressed="true">' + KK.t(o.ltr ? 'Litre' : 'Kilo (kg)') + '</button>' +
+                '<button type="button" data-by="small" aria-pressed="false">' + KK.t(o.ltr ? 'ml' : 'Gram') + '</button>' +
                 '<button type="button" data-by="money" aria-pressed="false">' + KK.t('By rupees') + '</button></div>' : '') +
-            '<div data-q><label for="kkq">' + KK.t('Quantity') + (o.loose ? ' (' + u + ')' : '') + '</label>' +
+            '<div data-q><label for="kkq">' + KK.t('Quantity') + (o.loose ? ' (<span data-raw data-u>' + u + '</span>)' : '') + '</label>' +
             '<div class="step"><button type="button" data-d="-1" aria-label="' + KK.t('Less') + '">−</button><input id="kkq" inputmode="decimal" autocomplete="off" value="' + (o.quantity || 1) + '" data-focus>' +
             '<button type="button" data-d="1" aria-label="' + KK.t('More') + '">+</button></div>' +
             (o.loose ? '<div class="chips wrap" style="margin-top:10px">' + [0.1, 0.25, 0.5, 1, 2, 5].map(function (v) {
@@ -87,24 +89,34 @@
             // In rupees: what the customer pays, so an offer gives more goods.
             var pay = (100 - state.offer) / 100;
             if (byMoney) { state.amount = KK.round((KK.num(m.value) || 0) / pay); state.quantity = state.rate > 0 ? KK.round(state.amount / state.rate, 3) : 0; }
-            else { state.quantity = KK.num(q.value) || 0; state.amount = null; }
+            else { state.quantity = KK.round((KK.num(q.value) || 0) / (by === 'small' ? 1000 : 1), 3); state.amount = null; }
             var sum = state.amount == null ? state.quantity * state.rate : state.amount;
             box.querySelector('[data-get]').textContent = KK.qty(state.quantity, o.loose ? u : '') + (state.offer ? ' · ' + KK.t('offer') + ' ' + state.offer + '%' : '');
             box.querySelector('[data-sum]').textContent = KK.inr(sum * pay);
             if (changed) changed(state);
         };
-        if (o.loose) KK.segment(box.querySelector('[data-by]'), 'by', function (v) {
-            byMoney = v === 'money'; box.querySelector('[data-q]').hidden = byMoney; box.querySelector('[data-m]').hidden = !byMoney;
-            (byMoney ? m : q).focus(); state.refresh();
-        });
+        // kg <-> gram: the typed weight stays the same, only written differently.
+        function unit(v) {
+            var kilos = state.quantity; by = v; byMoney = v === 'money';
+            box.querySelector('[data-q]').hidden = byMoney; box.querySelector('[data-m]').hidden = !byMoney;
+            if (!byMoney) { box.querySelector('[data-u]').textContent = v === 'small' ? small : u; if (kilos > 0) q.value = v === 'small' ? KK.round(kilos * 1000, 0) : kilos; }
+            state.refresh();
+        }
+        var seg = o.loose && KK.segment(box.querySelector('[data-by]'), 'by', function (v) { unit(v); var x = byMoney ? m : q; x.focus(); x.select(); });
         box.addEventListener('click', function (e) {
             var b = e.target.closest('button'); if (!b) return;
-            if (b.dataset.d) q.value = Math.max(step === 1 ? 1 : 0.05, KK.round((KK.num(q.value) || 0) + step * b.dataset.d, 3));
-            else if (b.dataset.v) q.value = b.dataset.v; else if (b.dataset.rs) m.value = b.dataset.rs; else return;
+            var step = !o.loose ? 1 : by === 'small' ? 50 : 0.25;
+            if (b.dataset.d) q.value = Math.max(!o.loose ? 1 : by === 'small' ? 10 : 0.05, KK.round((KK.num(q.value) || 0) + step * b.dataset.d, 3));
+            else if (b.dataset.v) {  // "250 g" shows as 250 gram, "2 kg" as 2 kilo
+                state.quantity = Number(b.dataset.v); var want = b.dataset.v < 1 ? 'small' : 'qty';
+                if (want !== by) { seg.set(want); unit(want); } else q.value = want === 'small' ? b.dataset.v * 1000 : b.dataset.v;
+            } else if (b.dataset.rs) m.value = b.dataset.rs; else return;
             state.refresh();
         });
         q.addEventListener('input', state.refresh); m.addEventListener('input', state.refresh);
         state.refresh();
+        if (o.loose && o.amount) { seg.set('money'); m.value = KK.round(o.amount * (100 - state.offer) / 100); unit('money'); }
+        else if (o.loose && o.quantity && o.quantity < 1) { seg.set('small'); unit('small'); }
         return state;
     };
 
@@ -112,8 +124,8 @@
     window.KKSell = function (p, options) {
         options = options || {};
         var loose = !!p.is_weight_based, unit = loose ? (p.measure === 'ltr' ? 'L' : 'kg') : '', left = p.stock_quantity || 0;
-        var w = KK.sheet('<form><h3 data-raw>' + KK.esc(p.name) + '</h3><p class="muted" data-raw>' + KK.inr(p.sell_price) + (unit ? ' / ' + unit : '') + ' · ' +
-            KK.t('Stock') + ': ' + KK.qty(left, unit) + '</p>' +
+        var w = KK.sheet('<form><div class="head">' + KK.pic(p, 'mid') + '<div><h3 data-raw>' + KK.esc(p.name) + '</h3><p class="muted" data-raw>' + KK.inr(p.sell_price) + (unit ? ' / ' + unit : '') + ' · ' +
+            KK.t('Stock') + ': ' + KK.qty(left, unit) + '</p></div></div>' +
             (p.is_expired ? '<p class="note bad">' + KK.t('Expired on') + ' ' + KK.esc(p.expiry_date) + '</p>' : '') +
             (left <= 0 ? '<p class="note warn">' + KK.t('Stock shows 0. You can still sell it.') + '</p>' : '') +
             '<div data-form style="margin-top:12px"></div><p class="err" role="alert"></p>' +

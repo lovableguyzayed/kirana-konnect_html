@@ -80,7 +80,7 @@
 
     // ---------------------------------------------------------------- what is kept
     function pickFields(o, names) { var out = {}; names.forEach(function (n) { if (o[n] !== undefined) out[n] = o[n]; }); return out; }
-    var ITEM = ['id', 'name', 'barcode', 'category', 'sell_price', 'is_weight_based', 'stock_quantity', 'reorder_level', 'expiry_date', 'gst_rate', 'hsn_code', 'offer_percent', 'measure', 'unit'];
+    var ITEM = ['id', 'name', 'barcode', 'category', 'sell_price', 'is_weight_based', 'stock_quantity', 'reorder_level', 'expiry_date', 'gst_rate', 'hsn_code', 'offer_percent', 'measure', 'unit', 'photo'];
     var KEEP = {
         '/api/products': ['items', function (d) { return d.products.map(function (p) { return pickFields(p, ITEM); }); }],
         '/api/customers/with-balance?all=1': ['people', function (d) { return d.customers; }],

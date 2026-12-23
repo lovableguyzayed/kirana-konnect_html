@@ -15,12 +15,15 @@
         KK.api('/api/products/' + encodeURIComponent(id)).then(function (d) {
             var p = d.product, t = KK.t, unit = p.is_weight_based ? (p.measure === 'ltr' ? 'L' : 'kg') : '', per = ' (₹' + (unit ? ' / ' + unit : '') + ')';
             function box(id, label, value, more) { return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" autocomplete="off" value="' + KK.esc(value == null ? '' : value) + '" ' + (more || 'inputmode="decimal"') + '></div>'; }
-            var w = KK.sheet('<form><h3>' + t('Change item') + '</h3>' + box('pe-name', t('Item name'), p.name, 'maxlength="100"') +
+            var w = KK.sheet('<form><h3>' + t('Change item') + '</h3><div data-photo></div>' + box('pe-name', t('Item name'), p.name, 'maxlength="100"') +
                 '<div class="two">' + box('pe-price', t('Selling price') + per, p.sell_price) + box('pe-cost', t('Buying price') + per, p.cost_price ? KK.round(p.cost_price) : '') + '</div>' +
                 '<div class="two">' + box('pe-stock', t('Stock now') + (unit ? ' (' + unit + ')' : ''), KK.round(p.stock_quantity, 3)) + box('pe-low', t('Tell me when left'), KK.round(p.reorder_level, 3)) + '</div>' +
                 '<div class="two">' + box('pe-exp', t('Expiry date'), toIso(p.expiry_date), 'type="date"') + box('pe-bar', t('Barcode'), p.barcode, 'inputmode="numeric" maxlength="50"') + '</div>' +
                 '<div class="two"><div><label for="pe-gst">GST %</label><select id="pe-gst">' + KKGstOptions(p.gst_rate) + '</select></div>' + box('pe-hsn', t('HSN code'), p.hsn_code, 'inputmode="numeric" maxlength="12"') + '</div>' +
+                '<label for="pe-cat">' + t('Type of item') + '</label><select id="pe-cat">' + KKItems.options(p.category) + '</select>' +
                 '<p class="err" role="alert"></p><button type="submit" class="btn">' + t('Save') + '</button></form>');
+            var photo = KKPhoto.field(w.q('[data-photo]'), function () { return w.q('#pe-cat').value; }, p.photo);
+            w.q('#pe-cat').addEventListener('change', photo.paint);
             var v = function (x) { return w.q('#pe-' + x).value.trim(); };
             function save(body) {
                 return KK.api('/api/products/' + encodeURIComponent(id), 'PUT', body).catch(function (e) {
@@ -39,11 +42,12 @@
                 // Only what was really changed: a sale in between must not be undone,
                 // and a buying price like 17.1429 must not become 17.14.
                 if (w.q('#pe-cost').value !== w.q('#pe-cost').defaultValue) body.cost_price = cost;
+                if (v('cat') !== p.category) body.category = v('cat');
                 if (stock !== KK.round(p.stock_quantity, 3)) body.stock_quantity = stock;
                 var ok = cost > price ? KK.ask('Buying price is more than selling price', 'You will lose money on every sale. Save anyway?', 'Save') : Promise.resolve(true);
                 return ok.then(function (yes) {
                     if (!yes) return;
-                    return save(body).then(function (d) { w.close(); KK.toast('Item saved.', 'ok'); if (after) after(d.product); });
+                    return save(body).then(function (d) { return photo.save(id).then(function () { return d; }); }).then(function (d) { w.close(); KK.toast('Item saved.', 'ok'); if (after) after(d.product); });
                 });
             });
         }).catch(function (e) { KK.toast(e.message, 'error'); });

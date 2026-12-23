@@ -8,8 +8,9 @@
 <header class="top"><div class="bar"><a class="ib" id="up" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Stock came</h1></div></header>
 <main>
     <form id="f" hidden>
-        <section class="card"><h2 id="name" data-raw style="font-size:20px"></h2><p class="muted" data-raw id="now"></p>
-            <label for="n"><span>How much came?</span> <span class="muted" data-raw id="unit"></span></label><input id="n" inputmode="decimal" autocomplete="off">
+        <section class="card"><div style="display:flex;gap:12px;align-items:center"><span id="pic"></span><div style="min-width:0"><h2 id="name" data-raw style="font-size:20px"></h2><p class="muted" data-raw id="now"></p></div></div>
+            <label for="n"><span>How much came?</span> <span class="muted" data-raw id="unit"></span></label>
+            <div class="seg" id="size" hidden style="margin-bottom:8px"><button type="button" data-size="1" aria-pressed="true" id="s-big"></button><button type="button" data-size="1000" aria-pressed="false" id="s-small"></button></div><input id="n" inputmode="decimal" autocomplete="off">
             <p class="hint" data-raw id="after"></p></section>
         <section class="card" id="money"><h2>How much did it cost?</h2>
             <div class="seg" id="by"><button type="button" data-by="total" aria-pressed="true">Total bill</button><button type="button" data-by="one" aria-pressed="false" id="by-one">Rate of 1</button></div>
@@ -31,9 +32,12 @@
     if (!/^\d+$/.test(id || '')) { KK.toast('Choose the item first.', 'ok'); location.replace('/inventory'); return; }
     let p = null, u = '';
     const by = KK.segment($('by'), 'by', paint);
-    const one = () => { const c = num($('c').value), n = num($('n').value); return !(c > 0) ? null : by() === 'one' ? c : n > 0 ? c / n : null; };
+    // Typed in kg or in gram (litre or ml); always counted in kg / litre.
+    const size = KK.segment($('size'), 'size', v => { const n = num($('n').value); if (n > 0) $('n').value = round(v === '1000' ? n * 1000 : n / 1000, 3); $('unit').textContent = '(' + (v === '1000' ? $('s-small') : $('s-big')).textContent + ')'; paint(); $('n').focus(); });
+    const came = () => { const n = num($('n').value); return u ? round(n / size(), 3) : n; };
+    const one = () => { const c = num($('c').value), n = came(); return !(c > 0) ? null : by() === 'one' ? c : n > 0 ? c / n : null; };
     function paint() {
-        const n = num($('n').value), c = one(), s = num($('s').value) || p.sell_price, per = u || t('piece');
+        const n = came(), c = one(), s = num($('s').value) || p.sell_price, per = u || t('piece');
         $('after').textContent = n > 0 ? t('Stock will be') + ': ' + qty(p.stock_quantity + n, u) : '';
         $('c-label').textContent = by() === 'one' ? t('Rate of 1 {unit}', { unit: per }) + ' (₹)' : t('Total paid for this stock (₹)');
         $('each').textContent = by() === 'total' && c ? '1 ' + per + ' = ' + inr(c) : !c && p.cost_price ? t('Last time') + ': 1 ' + per + ' = ' + inr(p.cost_price) : '';
@@ -42,7 +46,8 @@
     }
     KK.api('/api/products/' + id).then(d => {
         p = d.product; u = KKItems.unit(p);
-        $('name').textContent = p.name; $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); $('unit').textContent = '(' + (u || t('pieces')) + ')';
+        $('pic').innerHTML = KK.pic(p, 'mid'); $('name').textContent = p.name;
+        if (u) { $('size').hidden = false; $('s-big').textContent = t(u === 'L' ? 'Litre' : 'Kilo (kg)'); $('s-small').textContent = t(u === 'L' ? 'ml' : 'Gram'); } $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); $('unit').textContent = '(' + (u || t('pieces')) + ')';
         $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') }); $('s-label').textContent = t('Selling price') + ' (₹' + (u ? ' / ' + u : '') + ')';
         $('s').value = p.sell_price; $('low').value = round(p.reorder_level, 3); $('bar').value = p.barcode || ''; $('up').href = '/product-details?id=' + p.id;
         $('load').hidden = true; $('f').hidden = false; paint(); $('n').focus();
@@ -54,7 +59,7 @@
     ['n', 'c', 's'].forEach(x => $(x).addEventListener('input', paint));
     window.KK_SCAN_TARGET = null; $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; window.KK_SCAN_TARGET = null; }; KKScan.open(); };
     KK.submit($('f'), async () => {
-        const n = num($('n').value), c = $('c').value.trim() === '' ? null : num($('c').value), s = num($('s').value), low = num($('low').value);
+        const n = came(), c = $('c').value.trim() === '' ? null : num($('c').value), s = num($('s').value), low = num($('low').value);
         KK.need(n > 0, 'Enter how much came.'); KK.need(c === null || c >= 0, 'Buying price must be a number'); KK.need(s > 0, 'Enter the selling price.');
         const body = { quantity: n };
         if (c > 0) body[by() === 'one' ? 'cost_price' : 'total_cost'] = c;

@@ -370,7 +370,8 @@
         save: function (shop, always) {
             return copies.list(shop.phone).then(function (have) {
                 if (!always && have[0] && Date.now() - have[0].at < 6 * 36e5) return have[0];
-                return fetch('/export/backup.json', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+                // The daily copy goes without photos (mobile data); the one made just before a restore has all.
+                return fetch('/export/backup.json' + (always ? '' : '?photos=0'), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
                     if (!r.ok) throw new Error('backup ' + r.status);
                     return r.text();
                 }).then(function (text) {
@@ -382,9 +383,19 @@
         }
     };
 
+    // ---------------------------------------------------------------- picture of an item
+    // Its own photo, else a picture for its type. The type picture lies under the
+    // photo, so it also shows while the photo loads and without internet.
+    var TYPES = { grains: '🌾', rice: '🍚', pulses: '🍲', oils: '🍯', spices: '🌶️', snacks: '🍪', beverages: '☕', dairy: '🥛', household: '🏠', personal: '🛁', medical: '💊' };
+    function emoji(category) { return TYPES[category] || '📦'; }
+    function pic(item, size) {
+        return '<span class="ph ' + (size || '') + '" data-raw aria-hidden="true">' + emoji(item && item.category) + (item && item.photo ? '<img src="' + esc(item.photo) + '" alt="" loading="lazy" decoding="async">' : '') + '</span>';
+    }
+    document.addEventListener('error', function (e) { var x = e.target; if (x && x.parentNode && x.tagName === 'IMG' && /^ph( |$)/.test(x.parentNode.className)) x.remove(); }, true);
+
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies,
-                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder };
+                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic };
 
 
     // ---------------------------------------------------------------- staff mode

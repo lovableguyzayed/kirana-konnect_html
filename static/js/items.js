@@ -10,6 +10,11 @@
     window.KKItems = {
         categories: ['general', 'grains', 'rice', 'pulses', 'oils', 'spices', 'snacks', 'beverages', 'dairy', 'personal', 'household', 'medical'],
         category: function (c) { c = c || 'general'; return NAMES[c] ? t(NAMES[c]) : c.charAt(0).toUpperCase() + c.slice(1).replace(/_/g, ' '); },
+        // <option>s of all types, with `now` chosen; more = types this shop made itself
+        options: function (now, more) {
+            var all = this.categories.concat(more || []); if (all.indexOf(now) < 0) all.push(now);
+            return all.map(function (c) { return '<option value="' + esc(c) + '"' + (c === now ? ' selected' : '') + '>' + KK.emoji(c) + ' ' + esc(KKItems.category(c)) + '</option>'; }).join('');
+        },
         unit: function (p) { return p.is_weight_based ? (p.measure === 'ltr' ? 'L' : 'kg') : ''; },
         per: function (p) { var u = this.unit(p); return u ? '/' + u : ''; },
         days: function (p) {  // days until expiry, null when no date

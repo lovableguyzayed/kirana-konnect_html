@@ -3,6 +3,7 @@
 <head>
     {% include '_head.html' %}
     <script src="{{ asset('js/items.js') }}"></script>
+    <script src="{{ asset('js/photo.js') }}"></script>
     <script src="{{ asset('js/product-edit.js') }}"></script>
 </head>
 <body>
@@ -11,7 +12,8 @@
     <a class="list it" href="/ready-items" id="ready" style="margin-top:0"><span class="pic">{{ icon('stock') }}</span><span class="mid"><span class="t">Pick from the ready list</span><span class="muted">Atta, dal, soap... only type the price</span></span>{{ icon('right') }}</a>
     <form id="f" autocomplete="off">
         <section class="card">
-            <label for="name" style="margin-top:0">Item name</label><input id="name" maxlength="100" placeholder="e.g. Parle-G 10 Rs">
+            <div id="photo"></div>
+            <label for="name">Item name</label><input id="name" maxlength="100" placeholder="e.g. Parle-G 10 Rs">
             <label for="bar">Barcode <span class="muted">(optional)</span></label><div class="with"><input id="bar" inputmode="numeric" maxlength="50" style="padding-left:12px!important"><button type="button" class="ib" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button></div>
             <span class="lbl">How do you sell it?</span>
             <div class="seg" id="kind"><button type="button" data-k="pcs" aria-pressed="true">By count (packet, bottle)</button><button type="button" data-k="kg" aria-pressed="false">Loose, by kg</button><button type="button" data-k="ltr" aria-pressed="false">Loose, by litre</button></div>
@@ -43,10 +45,10 @@
     const $ = id => document.getElementById(id), { t, esc, inr, num } = KK, params = new URLSearchParams(location.search);
     $('name').value = params.get('name') || ''; $('bar').value = params.get('barcode') || '';
     let last = 'general'; try { last = localStorage.getItem('kk_last_cat') || last; } catch (e) {}
-    const fill = list => { $('cat').innerHTML = list.map(c => `<option value="${esc(c)}"${c === last ? ' selected' : ''}>${esc(KKItems.category(c))}</option>`).join(''); };
-    fill(KKItems.categories);
-    KK.api('/api/products').then(d => { const more = [...new Set(d.products.map(p => p.category))].filter(c => !KKItems.categories.includes(c) && c !== 'others'); if (more.length) { last = $('cat').value; fill(KKItems.categories.concat(more.sort())); } }).catch(() => {});
+    $('cat').innerHTML = KKItems.options(KKItems.categories.includes(last) ? last : 'general');
+    KK.api('/api/products').then(d => { const more = [...new Set(d.products.map(p => p.category))].filter(c => !KKItems.categories.includes(c) && c !== 'others'); if (more.length) $('cat').innerHTML = KKItems.options(more.includes(last) && $('cat').value === 'general' ? last : $('cat').value, more.sort()); }).catch(() => {});
     $('gst').innerHTML = KKGstOptions(null);
+    const photo = KKPhoto.field($('photo'), () => $('cat').value); $('cat').addEventListener('change', photo.paint);
     const kind = KK.segment($('kind'), 'k', paint), by = KK.segment($('by'), 'by', paint);
     const unit = () => kind() === 'kg' ? 'kg' : kind() === 'ltr' ? 'L' : '';
     const one = () => { const c = num($('cost').value), n = num($('stock').value); return !(c > 0) ? null : by() === 'one' ? c : n > 0 ? c / n : null; };
@@ -86,9 +88,10 @@
             cost_price: c ? KK.round(c, 4) : 0, stock_quantity: stock, reorder_level: low, expiry_date: $('exp').value || null, gst_rate: $('gst').value === '' ? null : Number($('gst').value), hsn_code: $('hsn').value.trim() });
         if (!d) return;
         try { localStorage.setItem('kk_last_cat', $('cat').value); } catch (e) {}
+        await photo.save(d.product.id);
         KK.toast(t('{name} saved.', { name: d.product.name }), 'ok');
         if (!next) { location.href = '/product-details?id=' + d.product.id; return; }
-        ['name', 'bar', 'price', 'stock', 'cost', 'exp', 'hsn'].forEach(x => { $(x).value = ''; }); paint(); scrollTo(0, 0); $('name').focus();
+        ['name', 'bar', 'price', 'stock', 'cost', 'exp', 'hsn'].forEach(x => { $(x).value = ''; }); photo.clear(); paint(); scrollTo(0, 0); $('name').focus();
     });
 })();
 </script>

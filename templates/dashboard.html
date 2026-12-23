@@ -12,7 +12,7 @@
     </style>
 </head>
 <body>
-<header class="top"><div class="bar"><h1 id="shop" data-raw style="padding-left:12px">{{ current_user.shop_name or '' }}</h1>
+<header class="top"><div class="bar"><img src="{{ asset('icons/icon-192.png') }}" alt="" width="40" height="40" style="border-radius:11px;margin-left:8px"><h1 id="shop" data-raw>{{ current_user.shop_name or '' }}</h1>
     <a class="ib" href="/notifications" aria-label="Alerts">{{ icon('bell') }}<span class="dot" id="bell" hidden data-raw></span></a><a class="ib" href="/profile" aria-label="Profile and settings" id="to-profile">{{ icon('user') }}</a></div></header>
 <main>
     <div id="notes"></div>
@@ -20,6 +20,7 @@
     <div id="normal">
         <section class="card sale"><span class="muted">Today's sale</span> <span class="muted" id="bills" data-raw></span><b class="n" id="sale" data-raw><span class="skt"></span></b>
             <div class="three"><div><b id="cash" data-raw><span class="skt" style="width:3em"></span></b>Cash</div><div><b id="online" data-raw><span class="skt" style="width:3em"></span></b>UPI</div><div><b id="credit" data-raw><span class="skt" style="width:3em"></span></b>Udhar</div></div>
+            <p class="line" id="gain" hidden style="margin-top:8px"><span>Today's profit</span><span class="in" id="gain-n" data-raw></span></p>
             <p class="muted" id="got" hidden style="margin-top:8px" data-raw></p></section>
         <a class="btn" href="/cart" style="min-height:64px;font-size:20px;margin-top:0">{{ icon('plus') }}New bill</a>
         <div class="two" style="margin-bottom:12px"><button type="button" class="btn red" id="give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="take">{{ icon('cash') }}Money received</button></div>
@@ -54,6 +55,7 @@
             $('sale').textContent = inr(d.total_sales); $('cash').textContent = inr(d.today_cash); $('online').textContent = inr(d.today_online); $('credit').textContent = inr(d.today_udhar);
             $('bills').textContent = '· ' + (d.transaction_count === 1 ? t('1 bill') : t('{n} bills', { n: d.transaction_count }));
             $('got').hidden = !d.udhar_received_today; $('got').textContent = t('Old udhar received today') + ': ' + inr(d.udhar_received_today);
+            $('gain').hidden = !d.today_profit; $('gain-n').textContent = inr(d.today_profit); $('gain-n').className = d.today_profit < 0 ? 'out' : 'in';
             $('owe').textContent = inr(d.outstanding_amount); $('owe-n').textContent = t('from {n} customers', { n: d.customers_with_credit });
             $('low-row').hidden = !d.low_stock_products; $('low').textContent = d.low_stock_products; $('exp-row').hidden = !d.expired_products; $('exp').textContent = d.expired_products;
         } catch (e) {
