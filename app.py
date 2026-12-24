@@ -1940,7 +1940,12 @@ def get_products():
             'pages': pagination.pages
         })
 
-    return jsonify({'products': [_product_to_dict(p) for p in query.all()]})
+    # On how many bills of the last 60 days: the bill screen offers these first.
+    sold = dict(db.session.query(BillItem.product_id, db.func.count(db.distinct(BillItem.bill_id)))
+                .join(Bill, Bill.id == BillItem.bill_id)
+                .filter(Bill.created_at >= datetime.utcnow() - timedelta(days=60), Bill.payment_status != 'cancelled',
+                        BillItem.product_id.isnot(None)).group_by(BillItem.product_id).all())
+    return jsonify({'products': [dict(_product_to_dict(p), sold=sold.get(p.id, 0)) for p in query.all()]})
 
 def _parse_date(value):
     """Parse a date string in ISO (YYYY-MM-DD) or DD/MM/YYYY format."""

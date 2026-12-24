@@ -59,10 +59,9 @@
         box.insertAdjacentHTML('beforeend', rows.slice(shown, shown + 60).map(row).join('')); shown += 60;
     }
     function paint() {
-        const q = $('q').value.toLowerCase().split(/\s+/).filter(Boolean), test = filter.startsWith('c:') ? p => p.category === filter.slice(2) : (FILTERS[filter] || FILTERS.all)[1];
-        rows = all.filter(p => (q.length ? q.every(w => p.name.toLowerCase().includes(w)) || p.barcode === q[0] : test(p)));
-        if (q.length) rows.sort((a, b) => b.name.toLowerCase().startsWith(q[0]) - a.name.toLowerCase().startsWith(q[0]));
-        else if (filter === 'soon' || filter === 'exp') rows.sort((a, b) => KKItems.days(a) - KKItems.days(b));
+        const q = $('q').value.trim(), test = filter.startsWith('c:') ? p => p.category === filter.slice(2) : (FILTERS[filter] || FILTERS.all)[1];
+        rows = q ? KK.search(q, all, KK.search.item) : all.filter(test);
+        if (!q && (filter === 'soon' || filter === 'exp')) rows.sort((a, b) => KKItems.days(a) - KKItems.days(b));
         shown = 0; $('count').textContent = t('{n} items', { n: rows.length });
         $('list').innerHTML = rows.length ? '<div class="list"></div>' : `<div class="empty">${KK.icon('stock')}<p><b>${esc(t(all.length ? 'No item with this name' : 'No items in your stock yet'))}</b></p><p>${esc(t(all.length ? 'Check the spelling or add it as a new item.' : 'Add your first item. The name and selling price are enough.'))}</p></div>`;
         more();

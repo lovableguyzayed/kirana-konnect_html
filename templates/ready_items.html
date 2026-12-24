@@ -44,8 +44,8 @@
                 <div><label for="s${x.i}">${esc(t('Stock'))}${u ? ' (' + u + ')' : ''}</label><input id="s${x.i}" data-s inputmode="decimal" autocomplete="off" value="${esc(p.stock)}" placeholder="0"></div></div>` : ''}</div>`;
     }
     function paint() {
-        const q = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
-        const rows = all.filter(x => q.length ? q.every(w => x.name.toLowerCase().includes(w) || x.hi.includes(w)) : cat === 'all' || (cat === 'picked' ? pick[x.name] : x.cat === cat));
+        const q = $('q').value.trim();
+        const rows = q ? KK.search(q, all, x => ({ name: x.name + ' ' + x.hi })) : all.filter(x => cat === 'all' || (cat === 'picked' ? pick[x.name] : x.cat === cat));
         const at = document.activeElement.id;  // the stock list may arrive while a price is being typed
         $('list').innerHTML = rows.length ? '<div class="list">' + rows.map(row).join('') + '</div>' : `<p class="empty">${esc(t('No item with this name'))}</p>`;
         if (/^[ps]\d+$/.test(at) && $(at)) { const x = $(at); x.focus({ preventScroll: true }); x.setSelectionRange(x.value.length, x.value.length); }

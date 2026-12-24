@@ -63,7 +63,7 @@
             var w = KK.sheet('<h3>' + t(title || 'Which customer?') + '</h3><div class="with" style="margin-top:12px">' + KK.icon('search') +
                 '<input type="search" autocomplete="off" placeholder="' + t('Name or mobile number') + '" aria-label="' + t('Search customer') + '" data-focus></div>' +
                 '<div data-new style="margin-top:10px"></div><div class="list" data-list style="margin:10px 0 0;min-height:120px"></div>', { onClose: function (v) { resolve(v || null); } });
-            var input = w.q('input'), list = w.q('[data-list]'), all = [], timer, asked = 0;
+            var input = w.q('input'), list = w.q('[data-list]'), all = [], loaded = false;
             function paint(rows) {
                 var q = input.value.trim();
                 w.q('[data-new]').innerHTML = '<button type="button" class="btn line-b" data-add style="margin:0">' + KK.icon('plus') + '<span data-raw>' + (q ? esc(t('Add "{name}" as new customer', { name: q })) : t('New customer')) + '</span></button>' +
@@ -72,14 +72,13 @@
                 list._rows = rows;
             }
             function search() {
-                var q = input.value.trim(), turn = ++asked;
-                if (!q) { paint(all); return; }
-                KK.api('/api/search-customers?q=' + encodeURIComponent(q)).then(function (d) { if (turn === asked) paint(d.customers); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+                var q = input.value.trim();
+                if (loaded) paint((q ? KK.search(q, all, KK.search.person) : all).slice(0, 30));
             }
             paint([]); list.innerHTML = '<div class="sk" style="margin:10px"></div><div class="sk" style="margin:10px"></div>';
             // Those who took udhar last come first: they are the regular ones.
-            KK.api('/api/customers/with-balance?all=1').then(function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }).slice(0, 30); if (!input.value.trim()) paint(all); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
-            input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(search, 220); });
+            KK.api('/api/customers/with-balance?all=1').then(function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }); loaded = true; search(); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+            input.addEventListener('input', search);
             w.addEventListener('click', function (e) {
                 var b = e.target.closest('button'); if (!b) return;
                 if (b.dataset.id) w.close((list._rows || []).filter(function (c) { return String(c.id) === b.dataset.id; })[0]);

@@ -9,7 +9,8 @@
  */
 (function () {
     'use strict';
-    var KEY = 'kiranakonnect_persistent_cart', QUEUE = 'kiranakonnect_cart', SHOP = 'kk_cart_shop';
+    var KEY = 'kiranakonnect_persistent_cart', QUEUE = 'kiranakonnect_cart', SHOP = 'kk_cart_shop',
+        CUSTOMER = 'kk_bill_customer', EXTRA = 'kk_bill_extra';
 
     function load(key) { try { var v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
     function isLoose(item) { return item.unit === 'Kg' || item.unit === 'Ltr'; }
@@ -34,7 +35,17 @@
             try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) { KK.toast('This phone has no space left. Free some space and try again.', 'error'); }
             this.badge();
         },
-        clear: function () { this.write([]); },
+        // What else belongs to this bill: the customer, and the offer, GST % and way
+        // of paying. Kept with the items, so closing the app loses nothing.
+        part: function (name, value) {
+            var k = name === 'customer' ? CUSTOMER : EXTRA;
+            try {
+                if (value === undefined) return JSON.parse(localStorage.getItem(k) || 'null');
+                if (value === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(value));
+            } catch (e) {}
+            return null;
+        },
+        clear: function () { this.write([]); this.part('customer', null); this.part('extra', null); },
         // own_rate: rate typed for this bill (no offer on top, stays when the stock
         // price changes). own_total: "₹20 ka de do", the line total is fixed.
         // dates: {mfg, exp} typed for this bill (yyyy-mm-dd, may be empty); null = as in the stock.
@@ -64,8 +75,8 @@
     KK.me.then(function (st) {
         if (!st.shop_id) return;
         var was = localStorage.getItem(SHOP);
-        if (was && was !== String(st.shop_id) && KKCart.read().length) { KKCart.clear(); if (/^\/cart/.test(location.pathname)) location.reload(); }
         localStorage.setItem(SHOP, String(st.shop_id));
+        if (was && was !== String(st.shop_id)) { var had = KKCart.read().length; KKCart.clear(); if (had && /^\/cart/.test(location.pathname)) location.reload(); }
     }).catch(function () {});
 
     // ---------------------------------------------------------- quantity form

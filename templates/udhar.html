@@ -48,9 +48,9 @@
     const sort = KK.segment($('sort'), 's', paintList);
     function since(c) { const d = c.due_since || c.last_credit_at; return d ? t('since {when}', { when: KK.ago(d) }) : ''; }
     function paintList() {
-        const q = $('q').value.trim().toLowerCase(), s = sort();
-        let rows = all.filter(c => q ? c.name.toLowerCase().includes(q) || (c.phone || '').includes(q) : s === 'all' || c.balance > 0.004);
-        rows = rows.slice().sort(s === 'old' ? (a, b) => String(a.due_since || '9').localeCompare(String(b.due_since || '9')) : s === 'all' && !q ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.balance - a.balance);
+        const q = $('q').value.trim(), s = sort();
+        let rows = q ? KK.search(q, all, KK.search.person) : all.filter(c => s === 'all' || c.balance > 0.004);
+        if (!q) rows.sort(s === 'old' ? (a, b) => String(a.due_since || '9').localeCompare(String(b.due_since || '9')) : s === 'all' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.balance - a.balance);
         $('list').innerHTML = rows.length ? '<div class="list">' + rows.slice(0, 200).map(c => `<button type="button" class="it" data-id="${c.id}" data-raw><span class="pic">${esc(c.name.trim().charAt(0).toUpperCase())}</span>
             <span class="mid"><span class="t">${esc(c.name)}</span><span class="muted">${esc(c.balance > 0.004 ? since(c) : c.phone || t('No mobile number'))}</span></span><span class="end">${KKUdhar.balance(c.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' +
             (rows.length > 200 ? `<p class="muted" style="text-align:center">${esc(t('Type a name to see more.'))}</p>` : '')
