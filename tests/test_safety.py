@@ -177,12 +177,13 @@ def test_database_away(client, monkeypatch):
     assert 'Internet nahi hai' in client.get('/offline').get_data(as_text=True)
     monkeypatch.setattr(app_module.db.session, 'execute', away)
     seen = client.get('/healthz').get_json()
-    assert seen['database'] == 'ERROR' and seen['database_trouble'] == 'user name or password in DATABASE_URL is wrong'
+    assert seen['database_setting'] in ('DATABASE_URL', 'OLD_DATABASE_URL', 'none')
+    assert seen['database'] == 'ERROR' and seen['database_trouble'] == 'the user name or password of the database is wrong'
 
 
 def test_database_trouble_never_shows_an_address():
     say = lambda text: app_module.database_trouble(Exception(text))
     assert say('ERROR:  Your project has exceeded the compute time quota.') == 'the free limit of the database is used up'
-    assert say('could not translate host name "ep-geheim.neon.tech" to address') == 'the server name in DATABASE_URL does not exist'
+    assert say('could not translate host name "ep-geheim.neon.tech" to address') == 'the database server does not exist (deleted, switched off or a wrong address)'
     odd = say('strange at "ep-geheim" ep-geheim.neon.tech (1.2.3.4) user=kk_owner password=npg_x postgresql://kk:npg_x@h/db \'npg_x\' 5432')
     assert odd.startswith('other: Exception strange at') and not any(x in odd for x in ('geheim', 'kk_owner', 'npg_x', '1.2', '5432'))

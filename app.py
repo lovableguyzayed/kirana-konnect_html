@@ -199,6 +199,8 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 # every Render deploy fails (this is what kept the July build live).
 from move_database import database_address
 database_url = database_address(os.environ.get("DATABASE_URL") or os.environ.get("OLD_DATABASE_URL"))
+# Which setting the address came from (for /healthz): without DATABASE_URL the old database is used.
+DATABASE_SETTING = next((k for k in ("DATABASE_URL", "OLD_DATABASE_URL") if os.environ.get(k)), "none")
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 _engine_options = {
     "pool_recycle": 300,
@@ -383,7 +385,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-database"
+APP_VERSION = "2026-12-25-database2"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -436,10 +438,10 @@ def offline_page():
 # What a database says when it does not let us in -> what the owner of the server can do.
 _DATABASE_TROUBLE = [
     (r'quota|exceeded the', 'the free limit of the database is used up'),
-    (r'password authentication failed|no password supplied', 'user name or password in DATABASE_URL is wrong'),
+    (r'password authentication failed|no password supplied', 'the user name or password of the database is wrong'),
     (r'endpoint.*(disabled|not be found|not found)|project.*(not found|deleted)', 'this Neon project does not exist any more or is switched off'),
-    (r'translate host name|name or service|nodename', 'the server name in DATABASE_URL does not exist'),
-    (r'does not exist', 'the database or user in DATABASE_URL does not exist'),
+    (r'translate host name|name or service|nodename', 'the database server does not exist (deleted, switched off or a wrong address)'),
+    (r'does not exist', 'the database or its user does not exist'),
     (r'too many connections|connection slots|queuepool', 'too many connections'),
     (r'timeout|timed out', 'no answer in time'), (r'refused', 'connection refused'), (r'ssl', 'secure connection failed')]
 
@@ -461,6 +463,7 @@ def healthz():
     try:
         from sqlalchemy import text
         info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'render' if '-postgres.render.com' in (database_url or '') or '@dpg-' in (database_url or '') else 'other'
+        info['database_setting'] = DATABASE_SETTING
         db.session.execute(text('SELECT 1'))
         info['database'] = 'connected'
         info['products'] = Product.query.count()
