@@ -245,6 +245,7 @@ class User(UserMixin, db.Model):
     upi_id = db.Column(db.String(100))  # shop's UPI ID for "Scan to pay" QR
     bill_seq = db.Column(db.Integer, default=0)  # this shop's last bill number
     gst_inclusive = db.Column(db.Boolean, default=True)  # prices already contain GST (like MRP)
+    gst_default = db.Column(db.Float)  # GST % that is already filled in on every new bill
     demo_at = db.Column(db.DateTime)  # sample data was added at this moment
     recovery_hash = db.Column(db.String(256))    # this shop's own "forgot password" code
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -300,6 +301,7 @@ STAFF_BLOCKED_API = {
     ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
     ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
+    ('save_gst_default', 'POST'),
 }
 
 def staff_mode_on():
@@ -318,7 +320,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-23-hisab"
+APP_VERSION = "2026-12-24-bill"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -411,6 +413,7 @@ def auth_status():
         payload['shop_address'] = current_user.shop_address
         payload['upi_id'] = current_user.upi_id
         payload['gst_inclusive'] = current_user.gst_inclusive is not False
+        payload['gst_default'] = current_user.gst_default
         payload['shop_id'] = current_user.id
         payload['demo'] = bool(current_user.demo_at)
         payload['is_admin'] = _is_server_owner(current_user) and not staff_mode_on()
@@ -854,6 +857,17 @@ def auth_update_profile():
         app.logger.error(f"Profile update error: {e}")
         return jsonify({'success': False, 'error': 'Could not save the profile'}), 500
 
+@app.route('/api/gst-default', methods=['POST'])
+def save_gst_default():
+    """GST % that every new bill starts with; empty = no fixed %."""
+    raw = (request.get_json(silent=True) or {}).get('rate')
+    rate = _bill_gst_rate(raw)
+    if rate is None and raw not in (None, ''):
+        return jsonify({'success': False, 'error': 'GST % must be between 0 and 100'}), 400
+    current_user.gst_default = rate
+    db.session.commit()
+    return jsonify({'success': True, 'rate': rate})
+
 @app.route('/api/auth/change-password', methods=['POST'])
 def auth_change_password():
     """Change password; the current password must be entered first."""
@@ -1040,6 +1054,7 @@ class Bill(ShopScoped, db.Model):
     tax_amount = db.Column(db.Float, default=0)
     discount_amount = db.Column(db.Float, default=0)
     total_amount = db.Column(db.Float, nullable=False)
+    round_off = db.Column(db.Float)  # paise added or taken to reach whole rupees; None = not rounded
     
     # Payment details
     payment_mode = db.Column(db.String(20), nullable=False)  # cash, online, split, credit
@@ -1079,6 +1094,8 @@ class BillItem(ShopScoped, db.Model):
     unit = db.Column(db.String(8))       # 'kg', 'ltr' or 'pcs' (how this line was sold)
     cost_price = db.Column(db.Float)     # buying price per unit ON THE DAY OF SALE (None = not known)
     stock_taken = db.Column(db.Float)    # what really left the stock (less than sold when stock was short)
+    mfg_date = db.Column(db.Date)        # printed under the item when the shopkeeper wants dates on the bill
+    exp_date = db.Column(db.Date)
 
 class Payment(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1959,6 +1976,15 @@ def _gst_rate(value):
         return None
     return v if v in GST_RATES else None
 
+def _bill_gst_rate(value):
+    """GST % of a bill line. Typed by the shopkeeper, so a new government rate
+    works at once: any number from 0 to 100, or None."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(v, 2) if 0 <= v <= 100 else None
+
 def _product_to_dict(product):
     is_low_stock = (product.stock_quantity or 0) <= (product.reorder_level or 0)
     is_expired = bool(product.expiry_date and product.expiry_date < ist_today())
@@ -2595,6 +2621,11 @@ def save_bill(data):
             tax = _money(data.get('tax_amount') or 0)
             discount = _money(data.get('discount_amount') or 0)
             total = _money(data['total_amount'])
+            round_off = data.get('round_off')
+            if round_off is not None:
+                round_off = float(round_off)
+                if not abs(round_off) < 0.51:
+                    raise ValueError
             items = data.get('items') or []
             if not isinstance(items, list):
                 raise ValueError
@@ -2611,11 +2642,14 @@ def save_bill(data):
         if not items:
             return {'error': 'Add at least one item to the bill'}, 400
         # Totals must add up (1 rupee tolerance for rounding).
-        if abs(items_sum - subtotal) > 1 or abs(subtotal + (0 if inclusive else tax) - discount - total) > 1:
+        before = subtotal + (0 if inclusive else tax) - discount
+        if abs(items_sum - subtotal) > 1 or abs(before + (round_off or 0) - total) > 1:
             return {'error': 'Bill totals do not add up. Please refresh the cart and try again.'}, 400
+        if round_off is not None:
+            round_off = round(total - before, 2)
         if inclusive:  # GST hidden in the prices: worked out here, not taken from the phone
             keep = (subtotal - discount) / subtotal if subtotal else 0
-            rates = [_gst_rate(it.get('gst_rate')) or 0 for it in items]
+            rates = [_bill_gst_rate(it.get('gst_rate')) or 0 for it in items]
             tax = round(sum(float(it['total_price']) * keep * r / (100 + r) for it, r in zip(items, rates)), 2)
         if mode not in ('cash', 'online', 'upi', 'card', 'split', 'credit'):
             return {'error': 'Unknown payment mode'}, 400
@@ -2658,6 +2692,7 @@ def save_bill(data):
             customer_id=customer.id if customer else None,
             customer_name=customer.name if customer else ((data.get('customer_name') or '').strip()[:100] or 'Walk-in Customer'),
             subtotal=subtotal, tax_amount=tax, discount_amount=discount, total_amount=total, tax_inclusive=inclusive,
+            round_off=round_off,
             payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
             generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
@@ -2686,7 +2721,8 @@ def save_bill(data):
                 quantity=float(it['quantity']), unit_price=_money(it['unit_price']), total_price=_money(it['total_price']),
                 weight=float(it['weight']) if it.get('weight') else None, price_per_kg=it.get('price_per_kg'),
                 unit=_unit_code(it), cost_price=(p.cost_price or None) if p is not None else None, stock_taken=round(taken, 3),
-                gst_rate=_gst_rate(it.get('gst_rate')) if tax else None,
+                gst_rate=_bill_gst_rate(it.get('gst_rate')) if tax else None,
+                mfg_date=_parse_date(it.get('mfg_date')), exp_date=_parse_date(it.get('exp_date')),
                 hsn_code=(str(it.get('hsn_code') or '').strip()[:12] or None)))
 
         if customer is not None:
@@ -2780,7 +2816,7 @@ def api_get_bill(bill_number):
     returns = BillReturn.query.filter_by(bill_id=bill.id).order_by(BillReturn.created_at).all()
     return jsonify(dict(
         _bill_dict(bill), success=True, subtotal=bill.subtotal, tax_amount=bill.tax_amount,
-        discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive),
+        discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive), round_off=bill.round_off,
         generated_by=bill.generated_by, include_dates=bill.include_dates,
         returns=[{'amount': r.amount, 'mode': r.refund_mode, 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
         items=[{
@@ -2794,7 +2830,9 @@ def api_get_bill(bill_number):
             'price_per_kg': item.price_per_kg,
             'unit': item.unit,
             'gst_rate': item.gst_rate,
-            'hsn_code': item.hsn_code
+            'hsn_code': item.hsn_code,
+            'mfg_date': item.mfg_date.strftime('%d/%m/%Y') if item.mfg_date else None,
+            'exp_date': item.exp_date.strftime('%d/%m/%Y') if item.exp_date else None
         } for item in bill.items]))
 
 @app.route('/api/bills', methods=['GET'])
@@ -2915,6 +2953,9 @@ def return_bill_items(bill_number):
         bill.tax_amount = round((bill.tax_amount or 0) * ratio, 2)
         bill.discount_amount = round((bill.discount_amount or 0) * ratio, 2)
         bill.total_amount = round(new_sub + (0 if bill.tax_inclusive else bill.tax_amount) - bill.discount_amount, 2)
+        if bill.round_off is not None:  # a bill in whole rupees stays one, so no paise are given back
+            whole = float(int(bill.total_amount + 0.5)) or bill.total_amount
+            bill.round_off, bill.total_amount = round(whole - bill.total_amount, 2), whole
         refund = round(old_total - bill.total_amount, 2)
         note = '; '.join(lines)[:300]
         less_udhar = min(refund, due)
@@ -3133,7 +3174,7 @@ def restore_backup():
         current_user.bill_seq = max([current_user.bill_seq or 0] + used)
         current_user.demo_at = None
         old_shop = (dump.get('shop') or [{}])[0]
-        for field in ('shop_address', 'gst_number', 'upi_id'):  # only fill what is still empty here
+        for field in ('shop_address', 'gst_number', 'upi_id', 'gst_default'):  # only fill what is still empty here
             if not getattr(current_user, field) and old_shop.get(field):
                 setattr(current_user, field, _from_backup(User.__table__.columns[field], old_shop[field]))
         db.session.commit()
@@ -3176,12 +3217,12 @@ def export_csv(kind):
         rows = [[b.bill_number, ist_str(b.created_at, '%d/%m/%Y'), ist_str(b.created_at, '%I:%M %p'),
                  b.customer.name if b.customer else (b.customer_name or 'Walk-in Customer'),
                  b.customer.phone if b.customer else '', b.payment_mode, b.payment_status,
-                 b.subtotal, b.tax_amount or 0, b.discount_amount or 0, b.total_amount, len(b.items),
+                 b.subtotal, b.tax_amount or 0, b.discount_amount or 0, b.round_off or 0, b.total_amount, len(b.items),
                  b.cash_amount or 0, b.online_amount or 0, b.credit_amount or 0, bill_due(b)]
                 for b in Bill.query.options(selectinload(Bill.items), selectinload(Bill.customer))
                 .order_by(Bill.created_at.desc()).all()]
         return _csv_response(f'Bills_{stamp}.csv', ['Bill No', 'Date', 'Time', 'Customer', 'Phone', 'Payment mode',
-                             'Status', 'Subtotal (Rs)', 'GST (Rs)', 'Discount (Rs)', 'Total (Rs)', 'Items',
+                             'Status', 'Subtotal (Rs)', 'GST (Rs)', 'Discount (Rs)', 'Round off (Rs)', 'Total (Rs)', 'Items',
                              'Cash (Rs)', 'Online (Rs)', 'Udhar (Rs)', 'Still due (Rs)'], rows)
     if kind == 'udhar':
         balances = udhar_balances()
@@ -3337,6 +3378,7 @@ def bill_pdf(bill_number):
             extra.append(f"HSN {pdf_text(item.hsn_code)}")
         if bill.tax_amount and item.gst_rate is not None:
             extra.append(f"GST {item.gst_rate:g}%")
+        extra += [f"{word} {day.strftime('%d/%m/%Y')}" for word, day in (('MFG', item.mfg_date), ('EXP', item.exp_date)) if day]
         name_html = pdf_text(item.item_name) + (f"<br/><font size='7.5' color='#777777'>{' · '.join(extra)}</font>" if extra else '')
         rows.append([Paragraph(str(i), cell), Paragraph(name_html, cell),
                      Paragraph(qty, cell_r), Paragraph(inr(item.unit_price), cell_r),
@@ -3366,6 +3408,9 @@ def bill_pdf(bill_number):
         inside = ' (included)' if bill.tax_inclusive else ''
         for part in ('CGST', 'SGST'):
             totals_rows.append([Paragraph(part + inside, tot_lbl), Paragraph(inr(bill.tax_amount / 2), tot_val)])
+    if bill.round_off:
+        totals_rows.append([Paragraph('Round off', tot_lbl),
+                            Paragraph(('+ ' if bill.round_off > 0 else '- ') + inr(abs(bill.round_off)), tot_val)])
     totals_rows.append([Paragraph('TOTAL', grand_l), Paragraph(inr(bill.total_amount), grand_l)])
     grand_row = len(totals_rows) - 1
     due = bill_due(bill)

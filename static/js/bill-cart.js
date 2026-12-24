@@ -21,7 +21,7 @@
         unit = /^(ltr|litre|liter|l)$/.test(unit) ? 'Ltr' : unit === 'kg' || x.isWeightBased ? 'Kg' : 'Piece';
         return { product_id: x.product_id || x.id || null, name: x.name, quantity: KK.round(q, 3), unit: unit,
                  unit_price: Number(x.unit_price) || KK.round(total / q), price: KK.round(total), custom: !!x.custom,
-                 own_rate: !!x.own_rate, own_total: !!x.own_total };
+                 own_rate: !!x.own_rate, own_total: !!x.own_total, dates: x.dates || null };
     }
     window.KKCart = {
         loose: isLoose,
@@ -37,6 +37,7 @@
         clear: function () { this.write([]); },
         // own_rate: rate typed for this bill (no offer on top, stays when the stock
         // price changes). own_total: "₹20 ka de do", the line total is fixed.
+        // dates: {mfg, exp} typed for this bill (yyyy-mm-dd, may be empty); null = as in the stock.
         // quantity in pieces / kg / litre; amount = the fixed line total, if any
         add: function (p, quantity, amount) {
             var loose = !!p.is_weight_based, rate = p.sell_price, items = this.read();

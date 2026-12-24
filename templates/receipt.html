@@ -46,6 +46,8 @@
     if (params.get('new') === '1') history.replaceState(null, '', '/receipt?' + (no ? 'bill=' + encodeURIComponent(no) : 'wait=' + encodeURIComponent(wait)));
     const unitOf = i => i.unit === 'ltr' ? 'L' : i.unit === 'kg' || i.weight ? 'kg' : '';
     const amountOf = i => qty(i.weight || i.quantity, unitOf(i));
+    const datesOf = i => [i.mfg_date && 'MFG ' + i.mfg_date, i.exp_date && 'EXP ' + i.exp_date].filter(Boolean).join(' · ');
+    const roundOf = b => b.round_off ? (b.round_off > 0 ? '+ ' : '− ') + inr(Math.abs(b.round_off)) : '';
     const nameOf = i => i.item_name === 'Saaman' ? t('Goods') : i.item_name;
     const paidHow = b => [[b.cash_amount, 'Cash'], [b.online_amount, 'UPI'], [b.credit_amount, 'Udhar']].filter(x => x[0] > 0.004);
 
@@ -55,11 +57,12 @@
             <p class="muted c">${[shop.shop_address, shop.phone && t('Phone') + ' ' + shop.phone, b.tax_amount && shop.gst_number && 'GSTIN ' + shop.gst_number].filter(Boolean).map(esc).join('<br>')}</p>
             ${off ? `<p class="stamp">${esc(t('CANCELLED'))}</p>` : ''}
             <p class="line" style="margin-top:8px"><span class="muted">${esc(KK.when(b.created_at))}</span><span>${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span></p>
-            ${b.items.map(i => `<div class="itm"><span>${esc(nameOf(i))}<br><span class="muted">${amountOf(i)}${i.item_name === 'Saaman' ? '' : ' × ' + inr(i.unit_price)}${b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''}</span></span><span>${inr(i.total_price)}</span></div>`).join('') || `<p class="muted" style="padding:10px 0">${esc(t('All items were returned.'))}</p>`}
+            ${b.items.map(i => `<div class="itm"><span>${esc(nameOf(i))}<br><span class="muted">${amountOf(i)}${i.item_name === 'Saaman' ? '' : ' × ' + inr(i.unit_price)}${b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''}${datesOf(i) ? '<br>' + esc(datesOf(i)) : ''}</span></span><span>${inr(i.total_price)}</span></div>`).join('') || `<p class="muted" style="padding:10px 0">${esc(t('All items were returned.'))}</p>`}
             <div style="border-top:1px solid var(--ink);margin-top:6px;padding-top:4px">
-            ${b.discount_amount || (b.tax_amount && !b.tax_inclusive) ? line('Items total', inr(b.subtotal)) : ''}
+            ${b.discount_amount || roundOf(b) || (b.tax_amount && !b.tax_inclusive) ? line('Items total', inr(b.subtotal)) : ''}
             ${b.discount_amount ? line('Discount', '− ' + inr(b.discount_amount), 'in') : ''}
-            ${b.tax_amount ? line(b.tax_inclusive ? 'GST (in the price)' : 'GST', inr(b.tax_amount)) : ''}</div>
+            ${b.tax_amount ? line(b.tax_inclusive ? 'GST (in the price)' : 'GST', inr(b.tax_amount)) : ''}
+            ${roundOf(b) ? line('Round off', roundOf(b)) : ''}</div>
             <p class="big" style="margin-top:0"><span>${esc(t('Total'))}</span><span>${inr(b.total_amount)}</span></p>
             ${off ? '' : paidHow(b).map(x => line(x[1], inr(x[0]), x[1] === 'Udhar' ? 'out' : '')).join('')}
             ${!off && b.credit_amount > 0 && b.due < b.credit_amount - 0.004 ? line('Still to pay on this bill', inr(b.due), b.due > 0 ? 'out' : 'in') : ''}
@@ -98,7 +101,7 @@
         const b = bill, date = new Date(b.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
         return [`🧾 *${shop.shop_name || 'Bill'}*`, `Bill ${b.bill_number ? b.bill_number + ' · ' : ''}${date}`, '',
             ...b.items.map(i => `• ${i.item_name}${i.item_name === 'Saaman' ? '' : ' × ' + amountOf(i)} = ${inr(i.total_price)}`), '',
-            b.discount_amount ? `Discount: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, `*Total: ${inr(b.total_amount)}*`,
+            b.discount_amount ? `Discount: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, roundOf(b) ? `Round off: ${roundOf(b)}` : null, `*Total: ${inr(b.total_amount)}*`,
             b.payment_status === 'cancelled' ? 'Yeh bill CANCEL ho gaya hai.' : b.due > 0 ? `Is bill ka udhar: ${inr(b.due)}` : 'Poora paisa mil gaya ✅',
             b.payment_status !== 'cancelled' && b.balance > 0 && Math.abs(b.balance - b.due) > 0.01 ? `Kul baaki: ${inr(b.balance)}` : null,
             b.due > 0 && shop.upi_id ? `UPI: ${shop.upi_id}` : null, 'Dhanyavaad! 🙏'].filter(x => x !== null).join('\n');
@@ -133,11 +136,12 @@
         out.push({ line: 1 }, { l: b.bill_number ? 'Bill ' + b.bill_number : 'Bill', small: 1 }, { l: KK.when(b.created_at), small: 1 });
         if (b.customer_name && b.customer_name !== 'Walk-in Customer') out.push({ l: t('Customer name') + ': ' + b.customer_name });
         out.push({ line: 1 });
-        b.items.forEach(i => { out.push({ l: nameOf(i), r: inr(i.total_price), bold: 1 }); if (i.item_name !== 'Saaman') out.push({ l: amountOf(i) + ' × ' + inr(i.unit_price) + (b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''), small: 1 }); });
+        b.items.forEach(i => { out.push({ l: nameOf(i), r: inr(i.total_price), bold: 1 }); if (i.item_name !== 'Saaman') out.push({ l: amountOf(i) + ' × ' + inr(i.unit_price) + (b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''), small: 1 }); if (datesOf(i)) out.push({ l: datesOf(i), small: 1 }); });
         out.push({ line: 1 });
-        if (b.discount_amount || (b.tax_amount && !b.tax_inclusive)) out.push({ l: t('Items total'), r: inr(b.subtotal) });
+        if (b.discount_amount || roundOf(b) || (b.tax_amount && !b.tax_inclusive)) out.push({ l: t('Items total'), r: inr(b.subtotal) });
         if (b.discount_amount) out.push({ l: t('Discount'), r: '- ' + inr(b.discount_amount) });
         if (b.tax_amount) out.push({ l: t(b.tax_inclusive ? 'GST (in the price)' : 'GST'), r: inr(b.tax_amount) });
+        if (roundOf(b)) out.push({ l: t('Round off'), r: roundOf(b).replace('−', '-') });
         out.push({ l: t('Total'), r: inr(b.total_amount), big: 1 });
         if (!off) paidHow(b).forEach(x => out.push({ l: t(x[1]), r: inr(x[0]) }));
         if (!off && b.balance > 0.004) out.push({ l: t('Total udhar of this customer'), r: inr(b.balance), bold: 1 });

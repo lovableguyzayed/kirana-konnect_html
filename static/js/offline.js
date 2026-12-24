@@ -413,15 +413,16 @@
     }
 
     // ---------------------------------------------------------------- a waiting bill for the receipt screen
+    function dmy(iso) { return iso ? iso.split('-').reverse().join('/') : null; }
     function bill(key) {  // {bill} while it waits, {number} once it is saved, null when unknown
         return KK.me.then(function (me) { return Promise.all([waiting(me.shop_id), read('sent')]); }).then(function (r) {
             var e = r[0].filter(function (x) { return x.key === key; })[0], s = ((r[1] && r[1].data) || []).filter(function (x) { return x.key === key; })[0];
             if (!e) return s && s.bill ? { number: s.bill } : null;
             var b = e.body, credit = udharOf(e), online = b.payment_mode === 'split' ? b.split.online : b.payment_mode === 'online' ? b.total_amount : 0;
             return { bill: { bill_number: '', waiting: true, customer_id: null, customer_name: e.customer ? e.customer.name : b.customer_name || 'Walk-in Customer', customer_phone: e.customer ? e.customer.phone : '',
-                created_at: new Date(e.at).toISOString(), subtotal: b.subtotal, discount_amount: b.discount_amount, tax_amount: b.tax_amount, tax_inclusive: b.tax_inclusive, total_amount: b.total_amount,
+                created_at: new Date(e.at).toISOString(), subtotal: b.subtotal, discount_amount: b.discount_amount, tax_amount: b.tax_amount, tax_inclusive: b.tax_inclusive, round_off: b.round_off, total_amount: b.total_amount,
                 payment_status: credit > 0 ? 'pending' : 'paid', credit_amount: credit, online_amount: online, cash_amount: round(b.total_amount - credit - online), due: credit, generated_by: b.generated_by, returns: [],
-                items: b.items.map(function (i) { return { item_name: i.name, quantity: i.quantity, unit_price: i.unit_price, total_price: i.total_price, weight: i.weight, unit: i.unit === 'Ltr' ? 'ltr' : i.unit === 'Kg' ? 'kg' : 'pcs', gst_rate: i.gst_rate }; }) } };
+                items: b.items.map(function (i) { return { item_name: i.name, quantity: i.quantity, unit_price: i.unit_price, total_price: i.total_price, weight: i.weight, unit: i.unit === 'Ltr' ? 'ltr' : i.unit === 'Kg' ? 'kg' : 'pcs', gst_rate: i.gst_rate, mfg_date: dmy(i.mfg_date), exp_date: dmy(i.exp_date) }; }) } };
         });
     }
     function realId(id) {  // of a customer added without internet, once known
