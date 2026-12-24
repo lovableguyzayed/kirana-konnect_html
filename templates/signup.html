@@ -34,7 +34,7 @@
     });
     window.addEventListener('pageshow', () => { $('go').disabled = false; });
     const code = new URLSearchParams(location.search).get('error');
-    if (code) say(code === 'server' ? 'Could not open the account right now. Please try again in a minute.' : 'Please check your name, mobile number, shop name and password.');
+    if (code) say(code === 'busy' ? 'Many new shops were opened from this internet just now. Please try again in an hour.' : code === 'server' ? 'Could not open the account right now. Please try again in a minute.' : 'Please check your name, mobile number, shop name and password.');
     fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' }).then(r => r.json()).then(st => { if (st.authenticated) location.replace('/dashboard'); }).catch(() => {});
 })();
 </script>

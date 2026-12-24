@@ -358,6 +358,13 @@
             const k = KK.key(); localStorage.setItem('kk_bill_key', JSON.stringify({ sig, key: k })); return k;
         } catch (e) { return KK.key(); }
     }
+    // Staff mode: is this bill further below the shop's own prices than the owner allows?
+    // (The server checks it again.)
+    function staffOver(s) {
+        if (!shop.staff_mode || shop.staff_discount == null) return false;
+        const full = items.reduce((n, x) => { const p = x.custom ? null : stock[x.product_id]; return n + (p ? x.quantity * p.sell_price * (100 - (p.offer_percent || 0)) / 100 : x.price); }, 0);
+        return full - (s.sub - s.discount) > full * shop.staff_discount / 100 + 1;
+    }
     function problemText(p) {
         const u = p.unit === 'Ltr' ? 'L' : p.unit === 'kg' ? 'kg' : '';
         return p.kind === 'expired' ? t('{name}: expired on {date}', p) : t('{name}: only {stock} in stock, you are selling {wanted}', { name: p.name, stock: qty(p.stock, u), wanted: qty(p.wanted, u) });
@@ -368,6 +375,7 @@
         if (!items.length) return;
         if (parts && parts.credit < -0.004) { KK.toast('Cash + UPI is more than the total.', 'error'); $('s-cash').focus(); return; }
         if ((m === 'credit' || (parts && parts.credit > 0)) && !(customer && customer.id)) { chooseCustomer('Who is taking udhar?'); return; }
+        if (staffOver(s)) { KK.toast(t('Staff can give at most {n}% off. Ask the owner to unlock.', { n: shop.staff_discount }), 'error'); return; }
         const body = {
             customer_id: customer ? customer.id : null, customer_name: customer ? customer.name : null, payment_mode: m,
             subtotal: s.sub, discount_amount: s.discount, tax_amount: s.gst, tax_inclusive: s.gstOn && s.inside, round_off: $('ro').checked ? s.off : null, total_amount: s.total, include_dates: datesOn(),

@@ -7,6 +7,7 @@ os.environ['SESSION_SECRET'] = 'test-secret'
 os.environ['OWNER_RESET_CODE'] = 'RESET-123456'
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app as app_module  # noqa: E402
+app_module.NEW_SHOPS_PER_HOUR = 100000  # the tests open many shops
 
 
 @pytest.fixture(scope='session')

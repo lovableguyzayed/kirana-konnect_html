@@ -1,0 +1,116 @@
+"""Old phones after a new password, what staff may give away, new-shop limit, headers."""
+import app as app_module
+from test_money import bill, shop  # noqa: F401  (shop is a fixture)
+
+
+def sign_in(app, phone, password):
+    c = app.test_client()
+    c.post('/signin', data={'identifier': phone, 'password': password})
+    return c
+
+
+def ok(c):
+    return c.get('/api/products').status_code == 200
+
+
+def test_new_password_signs_out_every_other_phone(shop, flask_app):
+    lost = sign_in(flask_app, shop.phone, 'secret123')
+    assert ok(lost)
+    assert shop.post('/api/auth/change-password', json={'current_password': 'secret123', 'new_password': 'naya12345'}).status_code == 200
+    assert ok(shop)                                      # this phone stays in
+    assert lost.get('/api/products').status_code == 401  # the lost phone is out
+    assert lost.get('/export/backup.json').status_code == 302
+    assert not lost.get('/api/auth/status').get_json()['authenticated']
+    # The long-lived cookie alone does not help either.
+    lost.delete_cookie('session')
+    assert lost.get('/api/products').status_code == 401
+    shop.delete_cookie('session')
+    assert ok(shop)
+    again = sign_in(flask_app, shop.phone, 'naya12345')
+    assert ok(again)
+
+
+def test_recovery_code_signs_out_the_old_phone(shop, flask_app):
+    code = shop.post('/api/auth/recovery-code', json={'password': 'secret123'}).get_json()['code']
+    new_phone = flask_app.test_client()
+    r = new_phone.post('/api/auth/reset-password', json={'identifier': shop.phone, 'recovery_code': code, 'new_password': 'phirse123'})
+    assert r.status_code == 200 and ok(new_phone)
+    assert shop.get('/api/products').status_code == 401
+
+
+def test_broken_sign_in_cookies_are_refused(flask_app):
+    with flask_app.app_context():
+        for bad in ('', 'x', '1.x', '1.7', '999999', '.'):
+            assert app_module.load_user(bad) is None
+
+
+def item(c, name, price, **more):
+    return c.post('/api/products', json=dict({'name': name, 'price': price, 'cost_price': price * .8, 'stock_quantity': 500}, **more)).get_json()['product']['id']
+
+
+def sell(c, pid, name, rate, quantity=1, **more):
+    total = rate * quantity - more.get('discount_amount', 0)
+    line = {'product_id': pid, 'name': name, 'quantity': quantity, 'unit_price': rate, 'total_price': rate * quantity}
+    return c.post('/api/bills', json=dict({'payment_mode': 'cash', 'subtotal': rate * quantity, 'total_amount': total, 'items': [line]}, **more))
+
+
+def test_staff_cannot_give_the_shop_away(shop):
+    pid = item(shop, 'Ghee 1 L', 600)
+    offer = item(shop, 'Biscuit', 100)
+    assert shop.put(f'/api/products/{offer}', json={'offer_percent': 40}).status_code == 200
+    # The owner may do everything.
+    r = sell(shop, pid, 'Ghee 1 L', 600, discount_amount=600)
+    assert r.status_code == 201 and shop.get('/api/bills/' + r.get_json()['bill_number']).get_json()['staff_cut'] is None
+    assert shop.post('/api/staff-mode/lock', json={'pin': '4321'}).status_code == 200
+    assert shop.get('/api/auth/status').get_json()['staff_discount'] == 10
+    for r in (sell(shop, pid, 'Ghee 1 L', 600, discount_amount=600), sell(shop, pid, 'Ghee 1 L', 1), sell(shop, pid, 'Ghee 1 L', 600, discount_amount=100)):
+        assert r.status_code == 403 and r.get_json()['staff_mode'] and '10%' in r.get_json()['error']
+    assert sell(shop, pid, 'Ghee 1 L', 600).status_code == 201
+    small = sell(shop, pid, 'Ghee 1 L', 600, discount_amount=60)
+    assert small.status_code == 201
+    # The owner's own offer is not something the staff gave.
+    assert sell(shop, offer, 'Biscuit', 100, discount_amount=40).status_code == 201
+    # A sale made without internet has happened: kept, and the owner sees it.
+    late = sell(shop, pid, 'Ghee 1 L', 600, discount_amount=300, age_seconds=900, client_key='late-1')
+    assert late.status_code == 201
+    # Staff neither sees the alert nor can change the limit.
+    assert [n for n in shop.get('/api/notifications').get_json()['notifications'] if n['type'] == 'staff'] == []
+    assert shop.get('/api/bills/' + small.get_json()['bill_number']).get_json()['staff_cut'] is None
+    assert shop.post('/api/staff-discount', json={'percent': 100}).status_code == 403
+    shop.post('/api/notifications/mark-all-read')
+    assert shop.post('/api/staff-mode/unlock', json={'pin': '4321'}).status_code == 200
+    alerts = [n for n in shop.get('/api/notifications').get_json()['notifications'] if n['type'] == 'staff']
+    assert [n['title'] for n in alerts] == ['2 bills, 360 rupees']
+    assert shop.get('/api/bills/' + small.get_json()['bill_number']).get_json()['staff_cut'] == 60
+
+
+def test_owner_chooses_the_staff_limit(shop):
+    pid = item(shop, 'Tel 1 L', 200)
+    for wrong in (-1, 101, 'x', None):
+        assert shop.post('/api/staff-discount', json={'percent': wrong}).status_code == 400
+    assert shop.post('/api/staff-discount', json={'percent': 0}).status_code == 200
+    shop.post('/api/staff-mode/lock', json={'pin': '4321'})
+    assert sell(shop, pid, 'Tel 1 L', 200, discount_amount=5).status_code == 403
+    assert sell(shop, pid, 'Tel 1 L', 200, discount_amount=0.5).status_code == 201  # paise are not a discount
+    assert sell(shop, pid, 'Tel 1 L', 250).status_code == 201
+
+
+def test_new_shops_per_network_are_limited(flask_app, monkeypatch):
+    monkeypatch.setattr(app_module, 'NEW_SHOPS_PER_HOUR', 2)
+    app_module._RATE_BUCKETS.pop(('signup_ip', '127.0.0.1'), None)
+    def new(phone, form=True):
+        who = {'owner_name': 'Nayi', 'phone': phone, 'password': 'secret123', 'shop_name': 'Nayi Dukaan'}
+        return flask_app.test_client().post('/signup', data=who) if form else flask_app.test_client().post('/api/auth/signup', json=who)
+    assert new('7200010001').location.endswith('/dashboard')
+    assert new('7200010002', form=False).status_code == 201
+    assert 'error=busy' in new('7200010003').location
+    assert new('7200010004', form=False).status_code == 429
+    app_module._RATE_BUCKETS.pop(('signup_ip', '127.0.0.1'), None)
+
+
+def test_headers(client):
+    r = client.get('/signin')
+    assert r.headers['X-Frame-Options'] == 'DENY' and "frame-ancestors 'none'" in r.headers['Content-Security-Policy']
+    assert r.headers['X-Content-Type-Options'] == 'nosniff' and 'Strict-Transport-Security' not in r.headers
+    assert 'Strict-Transport-Security' in client.get('/signin', base_url='https://shop.example').headers
+    assert client.get('/static/css/kk.css').headers['X-Content-Type-Options'] == 'nosniff'

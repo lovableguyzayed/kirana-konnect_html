@@ -303,6 +303,7 @@ def test_every_shop_has_its_own_recovery_code(shop, client, owner, auth):
     assert reset(shop.phone, 'RESET-123456').status_code == 401                  # the server code opens only the first shop
     assert reset(owner['phone'], code).status_code == 401
     assert reset(shop.phone, code.lower().replace('-', ' ')).status_code == 200
+    shop.post('/signin', data={'identifier': shop.phone, 'password': 'naya1234'})  # the reset signed this phone out
     # The server owner can issue a fresh code for one shop, nobody else can.
     ask = {'phone': shop.phone, 'admin_code': 'RESET-123456'}
     assert shop.post('/api/admin/recovery', json=ask).status_code == 404

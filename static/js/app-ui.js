@@ -170,7 +170,8 @@
             return get && off.kept(url) ? off.get(url).then(function (d) { if (d) return { ok: true, d: d, kept: true }; throw lost(); }) : Promise.reject(lost());
         }).then(function (r) {
             if (r.kept) return r.d;
-            if (r.status === 401) { location.href = '/signin'; return new Promise(function () {}); }
+            if (r.status === 401) { location.href = '/logout';  // also clears the screens kept on this phone
+                return new Promise(function () {}); }
             off.online();
             if (r.ok && r.d.success !== false) { if (get) off.keep(url, r.d); else off.changed(url); return r.d; }
             var e = new Error(serverText(r.d.error || 'Something went wrong. Please try again.')); e.data = r.d; e.status = r.status; throw e;
@@ -183,6 +184,8 @@
             var at = m.lastIndexOf(NAMED[i]);
             if (at > 0 && at + NAMED[i].length === m.length) return t('{name}' + NAMED[i], { name: m.slice(0, at) });
         }
+        var staff = /^Staff can give at most ([\d.]+)% off\./.exec(m);
+        if (staff) return t('Staff can give at most {n}% off. Ask the owner to unlock.', { n: staff[1] });
         return t(m);
     }
 

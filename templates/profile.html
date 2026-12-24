@@ -29,9 +29,10 @@
     <h2 class="h"><span>Safety</span></h2>
     <div class="list">
         <button type="button" class="it" id="staffmode"><span class="pic">{{ icon('lock') }}</span><span class="mid"><span class="t">Turn on staff mode</span><span class="muted">Hides profit, report and settings behind a PIN</span></span></button>
+        <button type="button" class="it" id="limit"><span class="pic a">{{ icon('percent') }}</span><span class="mid"><span class="t">How much can staff take off?</span><span class="muted" id="limit-now"></span></span>{{ icon('right') }}</button>
         <button type="button" class="it" id="pin"><span class="pic">{{ icon('edit') }}</span><span class="mid"><span class="t">Change owner PIN</span></span>{{ icon('right') }}</button>
         <button type="button" class="it" id="code"><span class="pic a">{{ icon('key') }}</span><span class="mid"><span class="t">Make a new recovery code</span><span class="muted" id="code-info"></span></span>{{ icon('right') }}</button>
-        <button type="button" class="it" id="pass"><span class="pic">{{ icon('shield') }}</span><span class="mid"><span class="t">Change password</span></span>{{ icon('right') }}</button>
+        <button type="button" class="it" id="pass"><span class="pic">{{ icon('shield') }}</span><span class="mid"><span class="t">Change password</span><span class="muted">Phone lost? This signs out every other phone.</span></span>{{ icon('right') }}</button>
         <button type="button" class="it" id="admin" hidden><span class="pic b">{{ icon('help') }}</span><span class="mid"><span class="t">Help a shopkeeper</span><span class="muted">New recovery code for a shop on your server</span></span>{{ icon('right') }}</button>
     </div>
 
@@ -59,6 +60,11 @@
         try { me = await KK.me; } catch (e) { KK.toast('No internet. Please try again.', 'error'); return; }
         $('shop-lines').innerHTML = line('Address', me.shop_address) + line('UPI ID', me.upi_id) + line('GSTIN', me.gst_number);
         $('gst').hidden = !me.gst_number; $('admin').hidden = !me.is_admin; $('code-info').textContent = t(me.recovery_set ? 'The old code stops working' : 'Not made yet - please make one');
+        const limit = () => { $('limit-now').textContent = t('At most {n}% on one bill, in staff mode', { n: me.staff_discount }); }; limit();
+        $('limit').onclick = () => {
+            const w = KK.sheet(`<form><h3>${t('How much can staff take off?')}</h3><label for="sl">${t('At most, in % of the bill')}</label><input id="sl" class="amt" inputmode="decimal" autocomplete="off" value="${me.staff_discount}" data-focus><p class="hint">${t('0 = no discount and no lower rate in staff mode. You get an alert when staff takes something off.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
+            KK.submit(w.q('form'), () => { const n = KK.num(val(w, 'sl')); KK.need(n >= 0 && n <= 100, 'Enter a number from 0 to 100.'); return KK.api('/api/staff-discount', 'POST', { percent: n }).then(d => { me.staff_discount = d.percent; limit(); w.close(); KK.toast('Saved.', 'ok'); }); });
+        };
         copies = await KK.copies.list(me.phone);
         $('auto').textContent = copies[0] ? t('Last copy on this phone: {date}', { date: KK.when(copies[0].at) }) : t('The app keeps a copy on this phone once a day.');
         KK.api('/api/notification-settings').then(d => { const s = d.settings || d; document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = false; }); }).catch(() => {});
@@ -119,8 +125,8 @@
         KK.submit(w.q('form'), () => KK.api('/api/staff-mode/reset-pin', 'POST', { password: w.q('#pp').value, pin: val(w, 'pn') }).then(() => { me.owner_pin_set = true; w.close(); KK.toast('PIN saved.', 'ok'); }));
     };
     $('pass').onclick = () => {
-        const w = KK.sheet(`<form><h3>${t('Change password')}</h3>${passwordBox('p1', 'Password now')}${passwordBox('p2', 'New password', 'new-password')}<p class="hint">${t('At least 6 letters or numbers.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
-        KK.submit(w.q('form'), () => KK.api('/api/auth/change-password', 'POST', { current_password: w.q('#p1').value, new_password: w.q('#p2').value }).then(() => { w.close(); KK.toast('Password changed.', 'ok'); }));
+        const w = KK.sheet(`<form><h3>${t('Change password')}</h3><p class="note">${t('All other phones are signed out. They need the new password.')}</p>${passwordBox('p1', 'Password now')}${passwordBox('p2', 'New password', 'new-password')}<p class="hint">${t('At least 6 letters or numbers.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
+        KK.submit(w.q('form'), () => KK.api('/api/auth/change-password', 'POST', { current_password: w.q('#p1').value, new_password: w.q('#p2').value }).then(() => { w.close(); KK.toast('Password changed. All other phones are signed out.', 'ok'); }));
     };
     function showCode(code, shop) {
         const w = KK.sheet(`<h3>${shop ? '<span data-raw>' + esc(shop) + '</span>: ' : ''}${t('Your recovery code')}</h3><p style="font-size:28px;font-weight:800;text-align:center;letter-spacing:.06em;margin:16px 0;user-select:text;-webkit-user-select:text" data-raw>${esc(code)}</p><p>${t(shop ? 'Read it out to the shopkeeper. They use it under "Forgot password?" on the sign-in page.' : 'Write it down on paper and keep it safe. It is shown only once. If you forget the password, this code opens your shop again.')}</p><button type="button" class="btn" data-close>${t('I have written it down')}</button>`);

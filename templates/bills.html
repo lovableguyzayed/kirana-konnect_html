@@ -26,7 +26,7 @@
         const tag = TAG[b.payment_status], pic = b.payment_status === 'pending' || b.payment_status === 'partial' ? ['r', 'udhar'] : b.payment_mode === 'cash' ? ['', 'cash'] : ['b', 'online'];
         return `<a class="it ${b.payment_status === 'cancelled' ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="pic ${pic[0]}">${KK.icon(pic[1])}</span>
             <span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}</span></span>
-            <span class="end">${inr(b.total_amount)}${tag ? `<br><span class="tagx ${tag[1]}">${esc(t(tag[0]))}</span>` : ''}</span></a>`;
+            <span class="end">${inr(b.total_amount)}${tag ? `<br><span class="tagx ${tag[1]}">${esc(t(tag[0]))}</span>` : ''}${b.staff_cut ? `<br><span class="tagx a">${esc(t('Staff'))} −${inr(b.staff_cut)}</span>` : ''}</span></a>`;
     }
     async function load(reset) {
         const mine = ++turn, f = filter();

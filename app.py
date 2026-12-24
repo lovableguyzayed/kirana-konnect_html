@@ -248,17 +248,31 @@ class User(UserMixin, db.Model):
     gst_default = db.Column(db.Float)  # GST % that is already filled in on every new bill
     demo_at = db.Column(db.DateTime)  # sample data was added at this moment
     recovery_hash = db.Column(db.String(256))    # this shop's own "forgot password" code
+    login_round = db.Column(db.Integer)  # goes up with every new password, see get_id
+    staff_discount = db.Column(db.Float)  # % off that staff may give in staff mode; None = STAFF_DISCOUNT
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
+        if self.id is not None:
+            self.login_round = (self.login_round or 0) + 1
+
+    def get_id(self):
+        """What the sign-in cookies hold. A new password starts a new round, so
+        every phone that signed in with the old password is out at once."""
+        return f'{self.id}.{self.login_round}' if self.login_round else str(self.id)
 
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
 
 @login_manager.user_loader
 def load_user(user_id):
-    return db.session.get(User, int(user_id))
+    number, _, login_round = str(user_id).partition('.')
+    try:
+        user = db.session.get(User, int(number))
+        return user if user and (user.login_round or 0) == int(login_round or 0) else None
+    except ValueError:
+        return None
 
 # Endpoints reachable without a session. Everything else requires login:
 # pages redirect to /signin, API calls get a 401 JSON response.
@@ -301,8 +315,14 @@ STAFF_BLOCKED_API = {
     ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
     ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
-    ('save_gst_default', 'POST'),
+    ('save_gst_default', 'POST'), ('save_staff_discount', 'POST'),
 }
+
+STAFF_DISCOUNT = 10.0  # % off a bill in staff mode, until the owner chooses another limit
+
+def staff_discount_limit():
+    given = current_user.staff_discount
+    return STAFF_DISCOUNT if given is None else given
 
 def staff_mode_on():
     from flask import session
@@ -414,6 +434,7 @@ def auth_status():
         payload['upi_id'] = current_user.upi_id
         payload['gst_inclusive'] = current_user.gst_inclusive is not False
         payload['gst_default'] = current_user.gst_default
+        payload['staff_discount'] = staff_discount_limit()
         payload['shop_id'] = current_user.id
         payload['demo'] = bool(current_user.demo_at)
         payload['is_admin'] = _is_server_owner(current_user) and not staff_mode_on()
@@ -439,6 +460,8 @@ def auth_signup():
         taken = _account_taken(phone, email)
         if taken:
             return jsonify({'success': False, 'error': taken}), 409
+        if _too_many_new_shops():
+            return jsonify({'success': False, 'error': 'Many new shops were opened from this internet just now. Please try again in an hour.'}), 429
 
         user = User(owner_name=owner_name, phone=phone, email=email,
                     shop_name=shop_name,
@@ -699,9 +722,16 @@ def _account_taken(phone, email):
         return 'This email already has a shop account. Please sign in.'
     return None
 
+# One network address (many phones can share the address of a mobile network).
+NEW_SHOPS_PER_HOUR = int(os.environ.get('NEW_SHOPS_PER_HOUR') or 20)
+
+def _too_many_new_shops():
+    return _rate_limited('signup_ip', request.remote_addr, limit=NEW_SHOPS_PER_HOUR, window=3600)
+
 def _after_new_shop(user):
     """The very first shop on a server keeps the data that was there before
     shops were separated (rows with no shop_id)."""
+    _rate_hit('signup_ip', request.remote_addr)
     enter_shop(user)
     if User.query.count() == 1:
         claim_unowned_rows(user.id)
@@ -719,6 +749,8 @@ def form_signup():
     if _account_taken(phone, email):
         # This number already has a shop: send them to sign in with a clear message.
         return redirect(url_for('signin', error='exists', phone=phone))
+    if _too_many_new_shops():
+        return redirect(url_for('signup', error='busy'))
     try:
         user = User(owner_name=owner_name, phone=phone,
                     email=email,
@@ -868,6 +900,16 @@ def save_gst_default():
     db.session.commit()
     return jsonify({'success': True, 'rate': rate})
 
+@app.route('/api/staff-discount', methods=['POST'])
+def save_staff_discount():
+    """How many % below the normal price a bill may go in staff mode."""
+    limit = _bill_gst_rate((request.get_json(silent=True) or {}).get('percent'))  # any number from 0 to 100
+    if limit is None:
+        return jsonify({'success': False, 'error': 'Enter a number from 0 to 100.'}), 400
+    current_user.staff_discount = limit
+    db.session.commit()
+    return jsonify({'success': True, 'percent': limit})
+
 @app.route('/api/auth/change-password', methods=['POST'])
 def auth_change_password():
     """Change password; the current password must be entered first."""
@@ -882,6 +924,8 @@ def auth_change_password():
         return jsonify({'success': False, 'error': 'New password must be at least 6 characters'}), 400
     current_user.set_password(new_password)
     db.session.commit()
+    # This phone stays signed in; all others have to use the new password.
+    login_user(current_user._get_current_object(), remember='remember_token' in request.cookies)
     return jsonify({'success': True})
 
 # --- Public policy, help and account-deletion pages ----------------------------
@@ -1001,7 +1045,10 @@ def staff_mode_reset_pin():
     data = request.get_json() or {}
     if staff_mode_on():
         return jsonify({'success': False, 'error': 'Unlock first, or sign out and sign in again.'}), 403
+    if _rate_limited('chpw', current_user.id, limit=5, window=900):
+        return jsonify({'success': False, 'error': 'Too many attempts. Please wait 15 minutes.'}), 429
     if not current_user.check_password(data.get('password') or ''):
+        _rate_hit('chpw', current_user.id)
         return jsonify({'success': False, 'error': 'Password is wrong'}), 400
     pin = str(data.get('pin') or '').strip()
     if not (pin.isdigit() and 4 <= len(pin) <= 6):
@@ -1072,6 +1119,7 @@ class Bill(ShopScoped, db.Model):
     generated_by = db.Column(db.String(100))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     include_dates = db.Column(db.Boolean, default=True)  # Whether to show dates on the receipt
+    staff_cut = db.Column(db.Float)  # rupees below the normal price, given in staff mode
 
     # Relationships
     items = db.relationship('BillItem', backref='bill', lazy=True, cascade='all, delete-orphan')
@@ -2597,6 +2645,31 @@ def _sold_units(item, product):
         return qty / 1000
     return qty
 
+def _staff_cut(items, products, subtotal, discount):
+    """(rupees below the shop's own prices, rupees that staff may give). The
+    owner's offers count as the normal price; lines without an item cannot be compared."""
+    normal = own = 0.0
+    for it, p in zip(items, products):
+        if p is None:
+            own += float(it['total_price'])
+            continue
+        rate = ((p.price_per_kg or p.price) if p.is_weight_based else p.price) or 0
+        offer = 0 if p.expiry_date and p.expiry_date < ist_today() else p.offer_percent or 0
+        normal += _sold_units(it, p) * rate * (100 - offer) / 100
+    return round(normal + own - (subtotal - discount), 2), round((normal + own) * staff_discount_limit() / 100 + 1, 2)
+
+def tell_owner_about_staff():
+    """One alert a day: how much was given below the normal price in staff mode."""
+    start = ist_day_start_utc(ist_today())
+    bills, rupees = db.session.query(db.func.count(Bill.id), db.func.sum(Bill.staff_cut)).filter(
+        Bill.created_at >= start, Bill.staff_cut.isnot(None), Bill.payment_status != 'cancelled').one()
+    note = Notification.query.filter(Notification.type == 'staff', Notification.created_at >= start).first()
+    if note is None:
+        note = Notification(type='staff', priority='high', title='', message='')
+        db.session.add(note)
+    note.title, note.message, note.is_read = f'{bills} bills, {rupees or 0:g} rupees', '', False
+    db.session.commit()
+
 def _saved_bill(client_key):
     """The bill a lost reply belongs to (same key = same tap on 'Make bill')."""
     bill = Bill.query.filter_by(client_key=client_key).first() if client_key else None
@@ -2690,6 +2763,12 @@ def save_bill(data):
                 db.session.rollback()
                 return {'error': 'Please check these items first', 'needs_confirm': True, 'problems': problems}, 409
 
+        cut = _staff_cut(items, products, subtotal, discount) if staff_mode_on() else None
+        # A sale made without internet has already happened: it is saved, and the owner sees it.
+        if cut and cut[0] > cut[1] and not data.get('age_seconds'):
+            db.session.rollback()
+            return {'error': f'Staff can give at most {staff_discount_limit():g}% off. Ask the owner to unlock.', 'staff_mode': True}, 403
+
         import uuid
         made_at = _made_at(data)
         bill = Bill(
@@ -2701,7 +2780,7 @@ def save_bill(data):
             payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
             generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
-            client_key=client_key, created_at=made_at)
+            client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None)
         db.session.add(bill)
         db.session.flush()
         # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
@@ -2747,6 +2826,8 @@ def save_bill(data):
 
     # Selling stock may have pushed products under their reorder level.
     try:
+        if cut and cut[0] >= 1:
+            tell_owner_about_staff()
         check_low_stock([p.id for p in products if p is not None])
     except Exception as check_error:
         db.session.rollback()
@@ -2809,6 +2890,7 @@ def _bill_dict(b):
         'payment_status': b.payment_status,
         'cash_amount': b.cash_amount or 0, 'online_amount': b.online_amount or 0,
         'credit_amount': b.credit_amount or 0, 'due': bill_due(b),
+        'staff_cut': None if staff_mode_on() else b.staff_cut,
         'created_at': utc_iso(b.created_at)
     }
 
@@ -3499,6 +3581,10 @@ def undo_payment(payment_id):
         db.session.commit()
     return jsonify({'success': True, 'balance': udhar_balances([payment.customer_id]).get(payment.customer_id, 0.0)})
 
+def _alerts_for_me():
+    """In staff mode without the alerts that are about the staff."""
+    return Notification.query.filter(Notification.type != 'staff') if staff_mode_on() else Notification.query
+
 @app.route('/api/notifications')
 def get_notifications():
     """Unread alerts, most urgent first."""
@@ -3508,7 +3594,7 @@ def get_notifications():
     except Exception as check_error:
         db.session.rollback()
         app.logger.warning(f"Alert checks failed: {type(check_error).__name__}: {check_error}")
-    rows = Notification.query.filter_by(is_read=False).all()
+    rows = _alerts_for_me().filter_by(is_read=False).all()
     products = {p.id: p for p in Product.query.filter(Product.id.in_([n.product_id for n in rows if n.product_id]))}
     rank = {'urgent': 0, 'high': 1}
     rows.sort(key=lambda n: (rank.get(n.priority, 2), -(n.created_at or datetime.min).timestamp() if n.created_at else 0))
@@ -3524,7 +3610,7 @@ def get_notifications():
 @app.route('/api/notifications/<int:notification_id>/mark-read', methods=['POST'])
 def mark_notification_read(notification_id):
     """Mark a notification as read"""
-    notification = db.session.get(Notification, notification_id)
+    notification = _alerts_for_me().filter_by(id=notification_id).first()
     if not notification:
         return jsonify({'success': False, 'error': 'Alert not found'}), 404
     notification.is_read = True
@@ -3534,7 +3620,7 @@ def mark_notification_read(notification_id):
 @app.route('/api/notifications/mark-all-read', methods=['POST'])
 def mark_all_notifications_read():
     """Mark all notifications as read"""
-    n = Notification.query.filter_by(is_read=False).update({'is_read': True}, synchronize_session=False)
+    n = _alerts_for_me().filter_by(is_read=False).update({'is_read': True}, synchronize_session=False)
     db.session.commit()
     return jsonify({'success': True, 'message': f'Marked {n} notifications as read', 'count': n})
 
@@ -3875,6 +3961,15 @@ def no_cache_html(response):
         response.headers['Pragma'] = 'no-cache'
     elif request.args.get('v') == ASSET_VERSION:
         response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    # No other site may show this app inside itself (hidden buttons), files are
+    # only what they say they are, and links out do not tell which screen was open.
+    response.headers['X-Frame-Options'] = 'DENY'
+    if response.mimetype == 'text/html':
+        response.headers['Content-Security-Policy'] = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    if request.is_secure:
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000'
     return _squeeze(response)
 
 SQUEEZABLE = ('text/', 'application/json', 'application/javascript', 'image/svg')

@@ -15,6 +15,8 @@
     function about(n) {
         const p = n.product, m = /^(\d+) expired, (\d+) expiring/.exec(n.title);
         if (n.type === 'inventory' && p) return ['stock', p.stock <= 0 ? 'r' : 'a', p.name, t(p.stock <= 0 ? 'Finished' : 'Low stock') + ' · ' + t('Left') + ': ' + qty(p.stock, p.unit === 'Piece' ? '' : p.unit), '/refill-stock?id=' + p.id];
+        const s = n.type === 'staff' && /^(\d+) bills, ([\d.]+) rupees/.exec(n.title);
+        if (s) return ['percent', 'a', t('Staff gave {rs} off', { rs: KK.inr(s[2]) }), t(s[1] === '1' ? '1 bill' : '{n} bills', { n: s[1] }) + ' · ' + KK.when(n.created_at), '/bills'];
         if (m) return ['calendar', Number(m[1]) ? 'r' : 'a', t('Expiry'), [Number(m[1]) && t('{n} items expired', { n: m[1] }), Number(m[2]) && t('{n} items expire in 7 days', { n: m[2] })].filter(Boolean).join(' · '), '/expiry-alert'];
         return ['bell', 'b', t(n.title), n.message || '', '/dashboard'];
     }
