@@ -170,7 +170,7 @@
             return get && off.kept(url) ? off.get(url).then(function (d) { if (d) return { ok: true, d: d, kept: true }; throw lost(); }) : Promise.reject(lost());
         }).then(function (r) {
             if (r.kept) return r.d;
-            if (r.status === 401) { location.href = '/logout';  // also clears the screens kept on this phone
+            if (r.status === 401) { location.href = '/logout?again=1';  // also clears the screens kept on this phone
                 return new Promise(function () {}); }
             off.online();
             if (r.ok && r.d.success !== false) { if (get) off.keep(url, r.d); else off.changed(url); return r.d; }

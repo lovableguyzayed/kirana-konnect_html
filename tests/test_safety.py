@@ -133,3 +133,27 @@ def test_sign_in_says_which_part_is_wrong(client):
     client.get('/logout')
     where = lambda number: client.post('/signin', data={'identifier': number, 'password': 'wrong-one'}).headers['Location']
     assert where('9777700004').endswith('error=1') and where('9777700005').endswith('error=nobody')
+
+
+def test_every_worker_has_the_same_sign_in_key():
+    key, neon = app_module.sign_in_key, 'postgresql://kk:s3cret@ep-x.neon.tech/kk?sslmode=require'
+    assert key({'SESSION_SECRET': ' abc\n', 'DATABASE_URL': neon}) == ('abc', 'set')
+    made, how = key({'DATABASE_URL': neon})
+    assert how == 'from database address' and len(made) == 64 and 's3cret' not in made
+    assert key({'DATABASE_URL': neon, 'SESSION_SECRET': ''})[0] == made
+    assert key({'DATABASE_URL': neon.replace('s3cret', 'other')})[0] != made
+    for open_to_all in ({}, {'DATABASE_URL': 'sqlite:///x.db'}, {'DATABASE_URL': 'postgresql://kk@localhost/kk'}):
+        assert key(open_to_all)[1] == 'random' and key(open_to_all)[0] != key(open_to_all)[0]
+
+
+def test_a_lost_sign_in_is_never_silent(client):
+    go = lambda **headers: client.get('/dashboard', headers=headers).headers['Location']
+    assert go(Referer='https://x.example/signin').endswith('error=forgotten')
+    assert go(Referer='https://x.example/login?error=1').endswith('error=forgotten')
+    assert go().endswith('/login') and go(Referer='https://x.example/cart').endswith('/login')
+    client.set_cookie('session', 'signed-by-another-worker')
+    assert go(Referer='https://x.example/signin').endswith('error=forgotten')
+    seen = client.get('/healthz').get_json()
+    assert seen['sign_in_key'] == 'set'
+    assert {'sign-in forgotten, cookie not sent x2', 'sign-in forgotten, cookie not readable x1'} <= set(seen['errors_7_days'])
+    assert client.get('/logout?again=1').headers['Location'].endswith('error=again')

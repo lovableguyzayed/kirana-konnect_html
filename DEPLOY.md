@@ -106,7 +106,7 @@ never deleted or rewritten by a start-up or an update.
 | `OLD_DATABASE_URL` | Render | Render's own database, read once for the move to Neon |
 | `BACKUP_DATABASE_URL` | you | A second database for the daily copy, see Backups |
 | `NEW_SHOPS_PER_HOUR` | you, optional | New shops allowed per hour from one internet address (20) |
-| `SESSION_SECRET` | Render (random) | Signs the login cookie. Changing it signs everybody out. |
+| `SESSION_SECRET` | Render (random) | Signs the login cookie. Changing it signs everybody out. Not set: made from `DATABASE_URL` (`/healthz` says which in `sign_in_key`). |
 | `OWNER_RESET_CODE` | Render (random) | Your master code, see below. Never give it to a shop. |
 | `SUPPORT_NAME`, `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | you | Shown on the Help and Privacy pages |
 | `SMS_PROVIDER`, `MSG91_AUTHKEY`, `MSG91_OTP_TEMPLATE_ID` | you, optional | Switches on login by SMS code |

@@ -278,4 +278,6 @@ window.KK_WORDS = {
     'A newer app is ready. Your data stays as it is.': ['Naya app aa gaya hai. Aapka data waisa hi rahega.', 'नया ऐप आ गया है। आपका डेटा वैसा ही रहेगा।'], 'Update': ['Update karo', 'अपडेट करें'],
     'There is no shop with this mobile number. Check the number, or open a new shop below.': ['Is mobile number se koi dukaan nahi hai. Number dobara dekho, ya neeche nayi dukaan kholo.', 'इस मोबाइल नंबर से कोई दुकान नहीं है। नंबर दोबारा देखें, या नीचे नई दुकान खोलें।'],
     'The password is wrong. Tap the eye to see what you type.': ['Password galat hai. Aankh dabao aur dekho kya likha hai.', 'पासवर्ड गलत है। आँख दबाएँ और देखें क्या लिखा है।'],
+    'This phone was signed out. Please sign in again.': ['Yeh phone sign out ho gaya tha. Dobara sign in karo.', 'यह फ़ोन साइन आउट हो गया था। दोबारा साइन इन करें।'],
+    'The password is right, but the sign-in was lost on the way. Please try again. If it happens again, open Help.': ['Password sahi hai, par login beech me kho gaya. Phir koshish karo. Phir bhi na ho to Madad kholo.', 'पासवर्ड सही है, पर लॉगिन बीच में खो गया। फिर कोशिश करें। फिर भी न हो तो मदद खोलें।'],
 };

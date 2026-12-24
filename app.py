@@ -151,17 +151,27 @@ class Base(DeclarativeBase):
 
 # Create the Flask app
 app = Flask(__name__)
-# The session secret signs the login cookie. A well-known fallback would let
-# anyone forge a logged-in session, so if SESSION_SECRET is missing we use a
-# random per-boot key instead (users simply have to sign in again after a
-# restart) and log a loud warning.
-_session_secret = os.environ.get("SESSION_SECRET")
-if not _session_secret:
-    import secrets as _secrets
-    _session_secret = _secrets.token_hex(32)
-    logging.warning("SESSION_SECRET is not set - using a random key; "
+def sign_in_key(env):
+    """The secret that signs the login cookie, and where it comes from.
+
+    Every worker must have the same one. With a random key each, the worker that
+    checked the password was the only one that knew the shop: sign-in went
+    straight back to the sign-in page, without a word. So without SESSION_SECRET
+    the key is made from the database address, which holds a password and is the
+    same for all workers and after every restart. (Never a well-known fallback:
+    with that anyone could make a signed-in cookie.)"""
+    if (env.get('SESSION_SECRET') or '').strip():
+        return env['SESSION_SECRET'].strip(), 'set'
+    address = env.get('DATABASE_URL') or ''
+    if _re.match(r'postgres[\w+]*://[^:/@]+:[^@]+@', address):
+        import hmac
+        return hmac.new(address.encode(), b'kirana-konnect sign-in', 'sha256').hexdigest(), 'from database address'
+    import secrets
+    logging.warning("SESSION_SECRET is not set - using a random key: run one worker only; "
                     "everyone will be signed out on every restart.")
-app.secret_key = _session_secret
+    return secrets.token_hex(32), 'random'
+
+app.secret_key, SIGN_IN_KEY = sign_in_key(os.environ)
 # Cookie hardening: not readable by JS, not sent on cross-site POSTs, and
 # HTTPS-only when the app is served over HTTPS (Render). Locally over plain
 # HTTP set COOKIE_SECURE=0.
@@ -324,6 +334,10 @@ def require_login():
         return _enforce_staff_mode()
     if request.path.startswith('/api/'):
         return jsonify({'success': False, 'error': 'Authentication required'}), 401
+    if _re.search(r'//[^/]+/(signin|signup|login)\b', request.referrer or ''):
+        # Signed in a moment ago, and already unknown. Never send people round in silence.
+        record_error('sign-in forgotten, cookie ' + ('not readable' if 'session' in request.cookies else 'not sent'), '', request.path)
+        return redirect(url_for('signin', error='forgotten'))
     return redirect(url_for('signin'))
 
 # --- Staff mode ---------------------------------------------------------------
@@ -369,7 +383,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-login"
+APP_VERSION = "2026-12-25-login2"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -426,7 +440,7 @@ def healthz():
     Visit /healthz to confirm the latest code is deployed and the database is
     reachable - both without needing to log in.
     """
-    info = {'version': APP_VERSION, 'login_type': 'form-post'}
+    info = {'version': APP_VERSION, 'login_type': 'form-post', 'sign_in_key': SIGN_IN_KEY}
     try:
         from sqlalchemy import text
         db.session.execute(text('SELECT 1'))
@@ -1101,7 +1115,7 @@ def logout():
     from flask import session
     logout_user()
     session.pop('staff_mode', None)
-    return redirect(url_for('signin'))
+    return redirect(url_for('signin', error='again') if request.args.get('again') else url_for('signin'))
 
 # Database Models
 class Customer(ShopScoped, db.Model):

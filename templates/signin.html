@@ -39,7 +39,7 @@
     window.addEventListener('pageshow', () => { $('signin-btn').disabled = false; $('signin-btn').textContent = t('Sign in'); });
     if (params.has('error')) {
         const c = params.get('error');
-        say(c === 'locked' ? 'Too many wrong attempts. Please wait 15 minutes.' : c === 'exists' ? 'This mobile number already has a shop. Please sign in.' : c === 'nobody' ? 'There is no shop with this mobile number. Check the number, or open a new shop below.' : 'The password is wrong. Tap the eye to see what you type.');
+        say(c === 'locked' ? 'Too many wrong attempts. Please wait 15 minutes.' : c === 'exists' ? 'This mobile number already has a shop. Please sign in.' : c === 'again' ? 'This phone was signed out. Please sign in again.' : c === 'forgotten' ? 'The password is right, but the sign-in was lost on the way. Please try again. If it happens again, open Help.' : c === 'nobody' ? 'There is no shop with this mobile number. Check the number, or open a new shop below.' : 'The password is wrong. Tap the eye to see what you type.');
         try { $('identifier').value = params.get('phone') || sessionStorage.getItem('kk_id') || ''; } catch (x) {}
     }
 
