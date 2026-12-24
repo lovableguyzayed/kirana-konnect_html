@@ -383,7 +383,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-login2"
+APP_VERSION = "2026-12-25-database"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -433,6 +433,23 @@ def service_worker():
 def offline_page():
     return render_template('offline.html')
 
+# What a database says when it does not let us in -> what the owner of the server can do.
+_DATABASE_TROUBLE = [
+    (r'quota|exceeded the', 'the free limit of the database is used up'),
+    (r'password authentication failed|no password supplied', 'user name or password in DATABASE_URL is wrong'),
+    (r'endpoint.*(disabled|not be found|not found)|project.*(not found|deleted)', 'this Neon project does not exist any more or is switched off'),
+    (r'translate host name|name or service|nodename', 'the server name in DATABASE_URL does not exist'),
+    (r'does not exist', 'the database or user in DATABASE_URL does not exist'),
+    (r'too many connections|connection slots|queuepool', 'too many connections'),
+    (r'timeout|timed out', 'no answer in time'), (r'refused', 'connection refused'), (r'ssl', 'secure connection failed')]
+
+def database_trouble(error):
+    """Safe to show on /healthz: never an address, a name or a number."""
+    text = str(getattr(error, 'orig', None) or error)
+    known = next((what for pattern, what in _DATABASE_TROUBLE if _re.search(pattern, text, _re.I)), None)
+    return known or 'other: ' + type(getattr(error, 'orig', None) or error).__name__ + ' ' + clean_error(
+        _re.sub(r'"[^"]*"|\'[^\']*\'|\S*[.@/=]\S*', '#', text), 160)
+
 @app.route('/healthz')
 def healthz():
     """Public diagnostic: which build is live and whether the DB works.
@@ -443,9 +460,9 @@ def healthz():
     info = {'version': APP_VERSION, 'login_type': 'form-post', 'sign_in_key': SIGN_IN_KEY}
     try:
         from sqlalchemy import text
+        info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'render' if '-postgres.render.com' in (database_url or '') or '@dpg-' in (database_url or '') else 'other'
         db.session.execute(text('SELECT 1'))
         info['database'] = 'connected'
-        info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'other'
         info['products'] = Product.query.count()
         info['account_exists'] = db.session.query(User.id).first() is not None
         info['daily_backup'] = backup_state()
@@ -456,6 +473,7 @@ def healthz():
         # Don't echo raw DB errors (they can include host names) publicly.
         app.logger.error(f"healthz DB check failed: {e}")
         info['database'] = 'ERROR'
+        info['database_trouble'] = database_trouble(e)
 
     return jsonify(info)
 
@@ -4287,10 +4305,15 @@ def handle_404(e):
 
 @app.errorhandler(500)
 def handle_500(e):
+    from sqlalchemy import exc
     db.session.rollback()
+    # 503 = the database is away: the phone then works from its own copy (offline.js, sw.js).
+    status = 503 if isinstance(getattr(e, 'original_exception', None), (exc.OperationalError, exc.InterfaceError, exc.TimeoutError)) else 500
     if request.path.startswith('/api/'):
-        return jsonify({'success': False, 'error': 'Internal server error'}), 500
-    return redirect(url_for('dashboard'))
+        return jsonify({'success': False, 'error': 'Internal server error'}), status
+    if request.method == 'POST' and request.endpoint in ('form_login', 'form_signup'):
+        return redirect(url_for('signin' if request.endpoint == 'form_login' else 'signup', error='server'))
+    return render_template('offline.html', trouble=True), status  # never a redirect: Home may fail too
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=True)
