@@ -281,7 +281,7 @@ PUBLIC_ENDPOINTS = {
     'auth_login', 'auth_signup', 'auth_status', 'logout',
     'form_login', 'form_signup', 'healthz', 'auth_reset_password',
     'privacy', 'terms', 'contact', 'account_deletion',
-    'otp_send', 'otp_verify', 'service_worker', 'offline_page'
+    'otp_send', 'otp_verify', 'service_worker', 'offline_page', 'client_error'
 }
 
 @app.before_request
@@ -315,7 +315,7 @@ STAFF_BLOCKED_API = {
     ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
     ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
-    ('save_gst_default', 'POST'), ('save_staff_discount', 'POST'),
+    ('save_gst_default', 'POST'), ('save_staff_discount', 'POST'), ('server_copies', 'GET'),
 }
 
 STAFF_DISCOUNT = 10.0  # % off a bill in staff mode, until the owner chooses another limit
@@ -405,6 +405,10 @@ def healthz():
         info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'other'
         info['products'] = Product.query.count()
         info['account_exists'] = db.session.query(User.id).first() is not None
+        info['daily_backup'] = backup_state()
+        save_errors()
+        week = AppError.query.filter(AppError.last_at >= datetime.utcnow() - timedelta(days=7))
+        info['errors_7_days'] = [f'{e.place} x{e.times}' for e in week.order_by(AppError.last_at.desc()).limit(10)]
     except Exception as e:
         # Don't echo raw DB errors (they can include host names) publicly.
         app.logger.error(f"healthz DB check failed: {e}")
@@ -967,6 +971,11 @@ def delete_all_shop_data(user):
     """Erase ONE shop: its account and every row it owns. Other shops on the
     server are untouched (explicit shop_id filter, not only the auto-scope)."""
     uid = user.id
+    if BACKUP:
+        try:
+            BACKUP.forget(shop_key(user))
+        except Exception as e:  # BACKUP.tidy removes them later
+            app.logger.error(f"Daily copies not deleted yet: {type(e).__name__}")
     enter_shop(user)
     _erase_shop_rows(uid)
     OtpCode.query.filter(OtpCode.phone == user.phone).delete(synchronize_session=False)
@@ -1247,6 +1256,82 @@ class NotificationSettings(ShopScoped, db.Model):
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class AppError(db.Model):
+    """Something in the app broke, on a phone or on the server. One row per
+    place, counted. No names, numbers or amounts: see clean_error."""
+    id = db.Column(db.Integer, primary_key=True)
+    place = db.Column(db.String(120), nullable=False, unique=True)  # "cart.html:120" or "app.py:900"
+    text = db.Column(db.String(160))
+    screen = db.Column(db.String(60))
+    times = db.Column(db.Integer, default=1)
+    first_at = db.Column(db.DateTime, default=datetime.utcnow)
+    last_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+_new_errors = []
+
+def clean_error(value, length):
+    """Only what helps to find the fault: no quoted text, no numbers, no names in
+    other letters."""
+    value = _re.sub(r'"[^"]*"|\'[^\']*\'|“[^”]*”|`[^`]*`', "'..'", str(value or '').split('\n')[0])
+    value = _re.sub(r'\S+@\S+|\d+', '#', value)
+    return _re.sub(r'[^\x20-\x7e]+', '?', value)[:length]
+
+def record_error(place, text, screen):
+    if len(_new_errors) < 50:
+        _new_errors.append((place[:120], clean_error(text, 160), clean_error(screen, 60)))
+
+def save_errors():
+    """Write down what record_error collected. Never fails itself."""
+    if _new_errors:
+        db.session.rollback()  # nothing half-done of the request that failed may be saved with it
+    while _new_errors:
+        place, text, screen = _new_errors.pop(0)
+        try:
+            row = AppError.query.filter_by(place=place).first()
+            if row is None and AppError.query.count() < 500:
+                row = AppError(place=place, times=0)
+                db.session.add(row)
+            if row is not None:
+                row.text, row.screen, row.times, row.last_at = text, screen, (row.times or 0) + 1, datetime.utcnow()
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+
+class _ErrorRecorder(logging.Handler):
+    """Everything the server logs as an error is counted too."""
+    def emit(self, record):
+        place, what = f'{record.filename}:{record.lineno}', record.getMessage()
+        if record.exc_info and record.exc_info[0]:  # the place inside the app, not inside Flask
+            import traceback
+            own = [f for f in traceback.extract_tb(record.exc_info[2]) if f.filename.startswith(app.root_path) and 'site-packages' not in f.filename]
+            if own:
+                place = f'{os.path.basename(own[-1].filename)}:{own[-1].lineno}'
+            what = record.exc_info[0].__name__
+        try:
+            screen = request.endpoint
+        except RuntimeError:
+            screen = 'background'
+        record_error(place, what, screen)
+
+app.logger.addHandler(_ErrorRecorder(level=logging.ERROR))
+
+@app.route('/api/client-error', methods=['POST'])
+def client_error():
+    """A screen broke on a phone (static/js/errors.js)."""
+    if _rate_limited('err', request.remote_addr, limit=30, window=600) or _rate_limited('err', 'all', limit=300, window=3600):
+        return '', 204
+    _rate_hit('err', request.remote_addr)
+    _rate_hit('err', 'all')
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        name, line = _re.sub(r'[^\w.-]', '', str(data.get('file') or '').split('?')[0].split('/')[-1])[-40:], str(data.get('line') or '')
+        screen = _re.sub(r'\d+', '#', str(data.get('screen') or ''))[:60]
+        # An error in the page itself has the page's address as its file name.
+        place = f"{name if '.js' in name else 'screen ' + (screen or '?')}:{line if line.isdigit() and len(line) < 7 else '?'}"
+        record_error(place, data.get('text'), screen)
+        app.logger.warning(f"SCREEN ERROR at {place}: {clean_error(data.get('text'), 160)}")
+    return '', 204
 
 # --- Khata: expenses, suppliers, day book (galla closing) ----------------------
 # Added Nov 2026. New tables only (created automatically by db.create_all()).
@@ -3151,6 +3236,20 @@ BACKUP_TABLES = (
     ('day_closings', DayClose, {}))
 SHOP_SECRETS = ('password_hash', 'owner_pin_hash', 'recovery_hash')
 
+def shop_dump(user, photos=True, secrets=False):
+    """Everything of ONE shop as plain values. photos=False leaves them out."""
+    def rows(table, where, skip=()):
+        cols = [c for c in table.columns if c.name not in skip]
+        return [{c.name: v.isoformat() if hasattr(v, 'isoformat') else v for c, v in zip(cols, r)}
+                for r in db.session.execute(db.select(*cols).where(where).order_by(table.c.id))]
+    shop = User.__table__
+    dump = {'app': 'Kirana Konnect', 'version': APP_VERSION, 'exported_at_ist': ist_now().strftime('%d/%m/%Y %I:%M %p'),
+            'shop': rows(shop, shop.c.id == user.id, () if secrets else SHOP_SECRETS)}
+    for name, model, _ in BACKUP_TABLES:
+        if photos or name != 'product_photos':
+            dump[name] = rows(model.__table__, model.__table__.c.shop_id == user.id, ('aadhar_number',))
+    return dump
+
 @app.route('/export/backup.json')
 def export_backup():
     """Full copy of the shop's data in one file (kept on the phone / Drive).
@@ -3158,23 +3257,10 @@ def export_backup():
     import base64
     import json
     from flask import Response
-    def rows(model, skip=()):
-        cols = [c.name for c in model.__table__.columns if c.name not in skip]
-        out = []
-        for r in model.query.order_by(model.id):
-            row = {}
-            for c in cols:
-                v = getattr(r, c)
-                row[c] = v.isoformat() if hasattr(v, 'isoformat') else base64.b64encode(v).decode() if isinstance(v, bytes) else v
-            out.append(row)
-        return out
-    dump = {'app': 'Kirana Konnect', 'version': APP_VERSION, 'exported_at_ist': ist_now().strftime('%d/%m/%Y %I:%M %p'),
-            'shop': [u for u in rows(User, skip=SHOP_SECRETS) if u.get('id') == current_user.id]}
-    for name, model, _ in BACKUP_TABLES:
-        # The daily copy on the phone goes without photos, to save mobile data.
-        if name == 'product_photos' and request.args.get('photos') == '0':
-            continue
-        dump[name] = rows(model, skip=('aadhar_number',))
+    # The daily copy on the phone goes without photos, to save mobile data.
+    dump = shop_dump(current_user, photos=request.args.get('photos') != '0')
+    for p in dump.get('product_photos', ()):
+        p['data'] = base64.b64encode(p['data']).decode()
     name = f"KiranaKonnect_Backup_{ist_now().strftime('%d-%b-%Y')}.json"
     return Response(json.dumps(dump, ensure_ascii=False), mimetype='application/json',
                     headers={'Content-Disposition': f'attachment; filename="{name}"'})
@@ -3203,6 +3289,56 @@ def _from_backup(col, value):
         return v
     return str(value)[:getattr(col.type, 'length', None)]
 
+def put_back(dump, user):
+    """Replace everything in the shop of `user` by a backup file. Returns the
+    number of rows per table. The caller commits, or rolls all of it back."""
+    uid = user.id
+    # A copy without photos: the photos that are here now stay with the items of the same name.
+    here = {} if 'product_photos' in dump else {
+        n.strip().lower(): d for n, d in db.session.query(Product.name, ProductPhoto.data).join(ProductPhoto, ProductPhoto.product_id == Product.id)}
+    _erase_shop_rows(uid)
+    ids, counts = {}, {}
+    for name, model, links in BACKUP_TABLES:
+        cols = [c for c in model.__table__.columns if c.name not in ('id', 'shop_id', 'aadhar_number')]
+        made = []
+        for row in dump.get(name) or []:
+            values, lost = {}, False
+            for c in cols:
+                if c.name not in row:
+                    continue
+                v = _from_backup(c, row[c.name])
+                if v is not None and c.name in links:
+                    v = ids[links[c.name]].get(v)
+                    lost = lost or (v is None and not c.nullable)
+                if v is not None:
+                    values[c.name] = v
+            if not lost:
+                made.append((row.get('id'), model(shop_id=uid, **values)))
+        db.session.add_all([m for _, m in made])
+        db.session.flush()
+        ids[name] = {old: m.id for old, m in made}
+        counts[name] = len(made)
+        if name == 'products':
+            for _, p in made:
+                data = here.pop(p.name.strip().lower(), None)
+                p.photo = _photo_mark(data) if data else None
+                if data:
+                    db.session.add(ProductPhoto(shop_id=uid, product_id=p.id, data=data))
+        elif name == 'product_photos':
+            items = {m.product_id: _photo_mark(m.data) for _, m in made}
+            for p in Product.query.filter(Product.shop_id == uid, Product.id.in_(items)) if items else ():
+                p.photo = items[p.id]
+    # Never give out a bill number that is already used in the file.
+    own = _re.compile(rf'^KK{uid}-\d{{4}}-(\d+)$')
+    used = [int(m.group(1)) for m in (own.match(str(b.get('bill_number'))) for b in dump['bills']) if m]
+    user.bill_seq = max([user.bill_seq or 0] + used)
+    user.demo_at = None
+    old_shop = (dump.get('shop') or [{}])[0]
+    for field in ('shop_address', 'gst_number', 'upi_id', 'gst_default'):  # only fill what is still empty here
+        if not getattr(user, field) and old_shop.get(field):
+            setattr(user, field, _from_backup(User.__table__.columns[field], old_shop[field]))
+    return counts
+
 @app.route('/api/restore', methods=['POST'])
 def restore_backup():
     """Put a backup file back. It REPLACES this shop's data (the app saves a
@@ -3215,55 +3351,17 @@ def restore_backup():
         _rate_hit('restore', current_user.id)
         return jsonify({'success': False, 'error': 'Password is wrong'}), 400
     dump = data.get('backup')
+    if data.get('server_copy'):
+        try:
+            dump = BACKUP and BACKUP.read(int(data['server_copy']), shop_key(current_user))
+        except Exception as e:
+            app.logger.error(f"Server copy not readable: {type(e).__name__}")
+            return jsonify({'success': False, 'error': 'Could not read that copy right now. Please try again.'}), 503
     if not isinstance(dump, dict) or dump.get('app') != 'Kirana Konnect' or not isinstance(dump.get('bills'), list) \
             or not isinstance(dump.get('products'), list):
         return jsonify({'success': False, 'error': 'This is not a Kirana Konnect backup file'}), 400
-    uid = current_user.id
     try:
-        # A copy without photos: the photos that are here now stay with the items of the same name.
-        here = {} if 'product_photos' in dump else {
-            n.strip().lower(): d for n, d in db.session.query(Product.name, ProductPhoto.data).join(ProductPhoto, ProductPhoto.product_id == Product.id)}
-        _erase_shop_rows(uid)
-        ids, counts = {}, {}
-        for name, model, links in BACKUP_TABLES:
-            cols = [c for c in model.__table__.columns if c.name not in ('id', 'shop_id', 'aadhar_number')]
-            made = []
-            for row in dump.get(name) or []:
-                values, lost = {}, False
-                for c in cols:
-                    if c.name not in row:
-                        continue
-                    v = _from_backup(c, row[c.name])
-                    if v is not None and c.name in links:
-                        v = ids[links[c.name]].get(v)
-                        lost = lost or (v is None and not c.nullable)
-                    if v is not None:
-                        values[c.name] = v
-                if not lost:
-                    made.append((row.get('id'), model(shop_id=uid, **values)))
-            db.session.add_all([m for _, m in made])
-            db.session.flush()
-            ids[name] = {old: m.id for old, m in made}
-            counts[name] = len(made)
-            if name == 'products':
-                for _, p in made:
-                    data = here.pop(p.name.strip().lower(), None)
-                    p.photo = _photo_mark(data) if data else None
-                    if data:
-                        db.session.add(ProductPhoto(shop_id=uid, product_id=p.id, data=data))
-            elif name == 'product_photos':
-                items = {m.product_id: _photo_mark(m.data) for _, m in made}
-                for p in Product.query.filter(Product.shop_id == uid, Product.id.in_(items)) if items else ():
-                    p.photo = items[p.id]
-        # Never give out a bill number that is already used in the file.
-        own = _re.compile(rf'^KK{uid}-\d{{4}}-(\d+)$')
-        used = [int(m.group(1)) for m in (own.match(str(b.get('bill_number'))) for b in dump['bills']) if m]
-        current_user.bill_seq = max([current_user.bill_seq or 0] + used)
-        current_user.demo_at = None
-        old_shop = (dump.get('shop') or [{}])[0]
-        for field in ('shop_address', 'gst_number', 'upi_id', 'gst_default'):  # only fill what is still empty here
-            if not getattr(current_user, field) and old_shop.get(field):
-                setattr(current_user, field, _from_backup(User.__table__.columns[field], old_shop[field]))
+        counts = put_back(dump, current_user)
         db.session.commit()
     except Exception as e:
         db.session.rollback()
@@ -3275,6 +3373,132 @@ def restore_backup():
 @app.route('/bills')
 def bills_page():
     return render_template('bills.html')
+
+# --- The daily copy in a second database (daily_backup.py) ----------------------
+from daily_backup import Backup
+try:
+    BACKUP = Backup(os.environ.get('BACKUP_DATABASE_URL'), database_url)
+except Exception as backup_error:  # a wrong address must not keep the shops closed
+    BACKUP = None
+    app.logger.error(f"BACKUP_DATABASE_URL is not usable, NO daily backup: {type(backup_error).__name__}")
+_backup = {'next': 0.0, 'state': None if BACKUP else 'wrong address' if os.environ.get('BACKUP_DATABASE_URL') else 'off'}
+
+def shop_key(user):
+    """Name of a shop in the second database. Not only the id: a new, empty first
+    database starts again with shop 1."""
+    return f"{user.id}-{user.created_at:%Y%m%d%H%M%S}" if user.created_at else str(user.id)
+
+@app.before_request
+def daily_backup_if_due():
+    """The first visit of the day starts the copy, a little later and in the
+    background, so nobody waits for it."""
+    if BACKUP and _time.time() >= _backup['next']:
+        import threading
+        _backup['next'] = _time.time() + 3600  # also: try again in an hour when it fails
+        job = threading.Timer(60, run_daily_backup)
+        job.daemon = True
+        job.start()
+
+def run_daily_backup():
+    """Copy every shop that has no copy of today yet. Returns how many were made."""
+    made = failed = 0
+    try:
+        with app.app_context(), BACKUP.only_one() as mine:
+            if not mine:
+                return 0
+            today = ist_today()
+            done, shops = BACKUP.done(today), {shop_key(u): u.id for u in User.query.all()}
+            for key, uid in shops.items():
+                if key in done:
+                    continue
+                try:
+                    dump = shop_dump(db.session.get(User, uid), secrets=True)
+                    photos = {}
+                    for p in dump['product_photos']:
+                        mark = _photo_mark(p['data'])
+                        photos[mark], p['data'] = p['data'], mark
+                    BACKUP.save(key, today, dump, photos)
+                    made += 1
+                except Exception as e:  # the other shops still get theirs
+                    failed += 1
+                    app.logger.error(f"Daily backup of a shop failed: {type(e).__name__}")
+                finally:
+                    db.session.remove()
+            BACKUP.tidy(set(shops), today)
+            _backup['state'] = f'{failed} failed' if failed else str(today)
+            if not failed:  # next one after midnight in India
+                _backup['next'] = _time.time() + (datetime.combine(today + timedelta(days=1), datetime.min.time()) - ist_now()).total_seconds() + 60
+            app.logger.info(f"Daily backup: {made} shops copied, {failed} failed")
+    except Exception as e:
+        _backup['state'] = 'failed'
+        app.logger.error(f"Daily backup failed: {type(e).__name__}")
+    return made
+
+def backup_state():
+    """'off', 'failed', or the day of the newest copy (for /healthz)."""
+    if _backup['state'] is None:
+        try:
+            _backup['state'] = str(BACKUP.last_day() or 'not yet')
+        except Exception:
+            _backup['state'] = 'failed'
+    return _backup['state']
+
+@app.route('/api/server-copies')
+def server_copies():
+    """The copies of this shop in the second database, newest first."""
+    try:
+        rows = BACKUP.list(shop_key(current_user)) if BACKUP else []
+    except Exception as e:
+        app.logger.error(f"Server copies not readable: {type(e).__name__}")
+        rows = []
+    return jsonify({'on': bool(BACKUP), 'copies': [dict(r, made_at=utc_iso(r['made_at'])) for r in rows]})
+
+def bring_all_shops_back():
+    """The first database is lost and a new, empty one is set. With
+    RESTORE_ALL_SHOPS=yes the start fills it from the newest copy of every shop,
+    with the same sign-ins - all shops, or nothing and an error."""
+    from sqlalchemy import text as _text
+    if User.query.first() is not None:
+        return 0
+    if not BACKUP:
+        raise RuntimeError('RESTORE_ALL_SHOPS needs BACKUP_DATABASE_URL')
+    copies = BACKUP.newest_of_every_shop()
+    try:
+        for copy_id in copies:
+            dump = BACKUP.read(copy_id)
+            user = User(**{c.name: _from_backup(c, dump['shop'][0].get(c.name)) for c in User.__table__.columns if c.name in dump['shop'][0]})
+            db.session.add(user)
+            db.session.flush()
+            demo = user.demo_at
+            enter_shop(user)
+            counts = put_back(dump, user)
+            user.demo_at = demo
+            missing = [n for n, *_ in BACKUP_TABLES if counts[n] != len(dump.get(n) or [])]
+            if missing:
+                raise RuntimeError('not complete: ' + ', '.join(missing))
+        if copies and db.engine.dialect.name == 'postgresql':
+            db.session.execute(_text("SELECT setval(pg_get_serial_sequence('\"user\"', 'id'), (SELECT max(id) FROM \"user\"))"))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    finally:
+        enter_shop(None)
+    app.logger.info(f"All shops brought back from the daily backup: {len(copies)}")
+    return len(copies)
+
+if os.environ.get('RESTORE_ALL_SHOPS', '').strip().lower() == 'yes':
+    # Two workers start together: the second waits and then finds the shops there.
+    from sqlalchemy import text as _lt2
+    with app.app_context(), db.engine.connect() as _turn:
+        _lock = db.engine.dialect.name == 'postgresql'
+        if _lock:
+            _turn.execute(_lt2('SELECT pg_advisory_lock(727276)'))
+        try:
+            bring_all_shops_back()
+        finally:
+            if _lock:
+                _turn.execute(_lt2('SELECT pg_advisory_unlock(727276)'))
 
 # --- Excel-friendly CSV exports (open in Excel / Google Sheets) -----------------
 def _csv_response(filename, header, rows):
@@ -3968,6 +4192,8 @@ def no_cache_html(response):
         response.headers['Content-Security-Policy'] = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    if _new_errors:
+        save_errors()
     if request.is_secure:
         response.headers['Strict-Transport-Security'] = 'max-age=31536000'
     return _squeeze(response)

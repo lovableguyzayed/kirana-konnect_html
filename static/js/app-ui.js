@@ -334,6 +334,20 @@
         var a = w.querySelector('a'); a.href = href || '/dashboard'; a.textContent = t(label || 'Go to Home');
         (document.body || document.documentElement).appendChild(w);
     }
+    // ---------------------------------------------------------------- send a file (WhatsApp, Drive...)
+    // true = the phone's own "share" was opened (or closed again by the person),
+    // false = this phone cannot share such a file.
+    function sendFile(blob, name, text) {
+        if (window.KKNative && KKNative.share) {  // our Android app (mobile/kk-native)
+            return new Promise(function (ok, no) { var x = new FileReader(); x.onload = function () { ok(x.result.split(',')[1]); }; x.onerror = no; x.readAsDataURL(blob); })
+                .then(function (data) { return !!KKNative.share(data, name, blob.type, text || ''); }).catch(function () { return false; });
+        }
+        try {
+            var file = new File([blob], name, { type: blob.type });
+            if (!navigator.canShare || !navigator.canShare({ files: [file] })) return Promise.resolve(false);
+            return navigator.share({ files: [file], text: text || '' }).then(function () { return true; }, function (e) { return e && e.name === 'AbortError'; });
+        } catch (e) { return Promise.resolve(false); }
+    }
     // ---------------------------------------------------------------- phone copy
     // The server can fail or be deleted; this phone then still has the books.
     // Copies stay after sign-out (that is when they are needed) but are only
@@ -354,6 +368,21 @@
                     tx.oncomplete = function () { db.close(); ok(req && req.result); }; tx.onerror = tx.onabort = function () { db.close(); no(tx.error); };
                 });
             });
+        },
+        // Send today's copy away from this phone. Resolves true when it left (or was downloaded).
+        send: function (me) {
+            return copies.list(me.phone).then(function (have) { return have[0] && Date.now() - have[0].at < 864e5 ? have[0] : copies.save(me); }).then(function (c) {
+                var name = 'KiranaKonnect_Backup_' + new Date(c.at + 198e5).toISOString().slice(0, 10) + '.json';
+                return sendFile(new Blob([c.text], { type: 'application/json' }), name, 'Kirana Konnect backup').then(function (sent) {
+                    if (!sent) { location.href = '/export/backup.json'; toast('Backup file is downloading. Keep it in Google Drive or send it to yourself on WhatsApp.', 'ok'); }
+                    copies.sentAt(me, Date.now()); return true;
+                });
+            });
+        },
+        // When a copy last left this phone (the first look starts the clock).
+        sentAt: function (me, at) {
+            var k = 'kk_backup_sent_' + me.shop_id;
+            try { if (at || !localStorage.getItem(k)) localStorage.setItem(k, at || Date.now()); return Number(localStorage.getItem(k)); } catch (e) { return Date.now(); }
         },
         list: function (phone) {
             return copies.run('readonly', function (st) { return st.getAll(); }).then(function (all) {
@@ -397,7 +426,7 @@
     document.addEventListener('error', function (e) { var x = e.target; if (x && x.parentNode && x.tagName === 'IMG' && /^ph( |$)/.test(x.parentNode.className)) x.remove(); }, true);
 
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
-                  api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies,
+                  api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile,
                   whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic };
 
 

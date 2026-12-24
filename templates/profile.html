@@ -14,7 +14,9 @@
 
     <section class="card" id="backup"><h2>Backup</h2>
         <p class="note" id="auto"></p>
-        <a class="btn" href="/export/backup.json" id="save-file">{{ icon('download') }}Download backup file</a><p class="hint">Send this file to your Google Drive or WhatsApp. It opens your shop again on any phone.</p>
+        <p class="muted" id="server-copy" hidden style="margin:0 0 8px"></p>
+        <button type="button" class="btn" id="send-file">{{ icon('whatsapp') }}Send backup to Drive / WhatsApp</button><p class="hint">Do it once a week. This file opens your shop again on any phone.</p>
+        <a class="btn line-b" href="/export/backup.json" id="save-file">{{ icon('download') }}Download backup file</a>
         <button type="button" class="btn line-b" id="restore">{{ icon('undo') }}Bring data back from a backup</button></section>
 
     <h2 class="h"><span>Download</span></h2>
@@ -52,7 +54,7 @@
 {% include '_nav.html' %}
 <script>
 (function () {
-    const $ = id => document.getElementById(id), { t, esc } = KK; let me = {}, copies = [];
+    const $ = id => document.getElementById(id), { t, esc } = KK; let me = {}, copies = [], kept = [];
     const line = (a, b) => `<p class="line"><span>${esc(t(a))}</span><span data-raw style="white-space:normal;text-align:right;font-weight:600">${b ? esc(b) : '<span class="muted">' + esc(t('Not set')) + '</span>'}</span></p>`;
     const text = (id, label, value, more) => `<label for="${id}">${t(label)}</label><input id="${id}" autocomplete="off" value="${esc(value || '')}" ${more || ''}>`;
     const val = (w, id) => w.q('#' + id).value.trim();
@@ -67,6 +69,7 @@
         };
         copies = await KK.copies.list(me.phone);
         $('auto').textContent = copies[0] ? t('Last copy on this phone: {date}', { date: KK.when(copies[0].at) }) : t('The app keeps a copy on this phone once a day.');
+        KK.api('/api/server-copies').then(d => { kept = d.copies; if (kept[0]) { $('server-copy').hidden = false; $('server-copy').textContent = t('Last copy on the second server: {date}', { date: KK.when(kept[0].made_at) }); } }).catch(() => {});
         KK.api('/api/notification-settings').then(d => { const s = d.settings || d; document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = false; }); }).catch(() => {});
         if (location.hash === '#backup' || /highlight=backup/.test(location.search)) $('backup').scrollIntoView({ block: 'center' });
         if (/highlight=notifications/.test(location.search)) document.querySelector('[data-alert]').scrollIntoView({ block: 'center' });
@@ -85,23 +88,30 @@
     };
 
     // ---------------------------------------------------------------- restore
+    $('send-file').onclick = e => { const b = e.currentTarget; b.disabled = true; KK.copies.send(me).catch(x => KK.toast(x.message, 'error')).then(() => { b.disabled = false; }); };
     $('restore').onclick = () => {
+        const server = kept.map(c => `<label class="it" style="margin:0"><input type="radio" name="src" value="s${c.id}" style="width:24px;height:24px"><span class="mid" data-raw>${esc(KK.when(c.made_at))}<br><span class="muted">${esc(t('{a} items, {b} customers, {c} bills.', { a: c.products, b: c.customers, c: c.bills }))}</span></span></label>`).join('');
         const w = KK.sheet(`<form><h3>${t('Bring data back from a backup')}</h3>${copies.length ? `<span class="lbl">${t('Copies on this phone')}</span><div class="list" style="margin:0">${copies.map((c, i) => `<label class="it" style="margin:0"><input type="radio" name="src" value="${i}" ${i ? '' : 'checked'} style="width:24px;height:24px"><span class="mid" data-raw>${esc(KK.when(c.at))}</span></label>`).join('')}</div>` : ''}
-            <label for="rf">${t(copies.length ? 'Or choose a backup file' : 'Choose the backup file')}</label><input id="rf" type="file" accept=".json,application/json" style="padding:9px"><p class="note warn">${t('This REPLACES everything in the shop now: items, customers, bills and udhar.')}</p>
+            ${server ? `<span class="lbl">${t('Copies on the second server')}</span><div class="list" style="margin:0">${server}</div>` : ''}
+            <label for="rf">${t(copies.length || server ? 'Or choose a backup file' : 'Choose the backup file')}</label><input id="rf" type="file" accept=".json,application/json" style="padding:9px"><p class="note warn">${t('This REPLACES everything in the shop now: items, customers, bills and udhar.')}</p>
             <label for="rp">${t('Password')}</label><input id="rp" type="password" autocomplete="current-password"><p class="err" role="alert"></p><button type="submit" class="btn red">${t('Bring data back')}</button></form>`);
         KK.submit(w.q('form'), async () => {
             const file = w.q('#rf').files[0], pick = w.q('[name=src]:checked'); let raw, dump;
             KK.need(file || pick, 'Choose the backup file.'); KK.need(w.q('#rp').value, 'Enter your password');
-            try { raw = file ? await file.text() : copies[pick.value].text; dump = JSON.parse(raw); } catch (e) { throw new Error(t('This is not a Kirana Konnect backup file')); }
-            KK.need(dump && Array.isArray(dump.bills) && Array.isArray(dump.products), 'This is not a Kirana Konnect backup file');
+            const far = !file && pick.value[0] === 's' && kept.find(c => 's' + c.id === pick.value);
+            if (!far) {
+                try { raw = file ? await file.text() : copies[pick.value].text; dump = JSON.parse(raw); } catch (e) { throw new Error(t('This is not a Kirana Konnect backup file')); }
+                KK.need(dump && Array.isArray(dump.bills) && Array.isArray(dump.products), 'This is not a Kirana Konnect backup file');
+            }
+            const has = far || { products: dump.products.length, customers: (dump.customers || []).length, bills: dump.bills.length };
             await KK.offline.sync(true);
             if ((await KK.offline.waiting()).length) throw new Error(t('Some entries are only on this phone. Send or remove them first (strip on top).'));
             const now = await KK.api('/api/dashboard/stats', 'GET', undefined, 60000);
             if (now.total_products + now.total_customers > 0) {
-                if (!await KK.ask('Replace everything?', t('Now: {a} items, {b} customers. From the backup: {c} items, {d} customers, {e} bills.', { a: now.total_products, b: now.total_customers, c: dump.products.length, d: (dump.customers || []).length, e: dump.bills.length }), 'Yes, replace', true)) return;
+                if (!await KK.ask('Replace everything?', t('Now: {a} items, {b} customers. From the backup: {c} items, {d} customers, {e} bills.', { a: now.total_products, b: now.total_customers, c: has.products, d: has.customers, e: has.bills }), 'Yes, replace', true)) return;
                 try { await KK.copies.save(me, true); } catch (e) { throw new Error(t('Could not keep a copy of the present data, so nothing was changed.')); }
             }
-            const d = await KK.api('/api/restore', 'POST', { password: w.q('#rp').value, backup: dump });
+            const d = await KK.api('/api/restore', 'POST', Object.assign({ password: w.q('#rp').value }, far ? { server_copy: far.id } : { backup: dump }), 120000);
             w.close(); KK.sheet(`<h3>${KK.icon('check')} ${t('Your data is back')}</h3><p style="margin-top:6px" data-raw>${esc(t('{a} items, {b} customers, {c} bills.', { a: d.counts.products || 0, b: d.counts.customers || 0, c: d.counts.bills || 0 }))}</p><a class="btn" href="/dashboard">${t('Open Home')}</a>`, { noX: true, onClose: () => { location.href = '/dashboard'; } });
         });
     };

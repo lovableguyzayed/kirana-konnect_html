@@ -268,4 +268,11 @@ window.KK_WORDS = {
     'All other phones are signed out. They need the new password.': ['Baaki sab phone sign out ho jayenge. Unme naya password lagega.', 'बाकी सब फ़ोन साइन आउट हो जाएँगे। उनमें नया पासवर्ड लगेगा।'],
     'Password changed. All other phones are signed out.': ['Password badal gaya. Baaki sab phone sign out ho gaye.', 'पासवर्ड बदल गया। बाकी सब फ़ोन साइन आउट हो गए।'],
     'Many new shops were opened from this internet just now. Please try again in an hour.': ['Is internet se abhi bahut nayi dukaane khuli hain. 1 ghante baad phir koshish karo.', 'इस इंटरनेट से अभी बहुत नई दुकानें खुली हैं। 1 घंटे बाद फिर कोशिश करें।'],
+    // Backup outside this phone and this server
+    'Could not read that copy right now. Please try again.': ['Woh copy abhi nahi khuli. Phir koshish karo.', 'वह कॉपी अभी नहीं खुली। फिर कोशिश करें।'],
+    'Send backup to Drive / WhatsApp': ['Backup Drive / WhatsApp par bhejo', 'बैकअप Drive / WhatsApp पर भेजें'],
+    'Do it once a week. This file opens your shop again on any phone.': ['Hafte me ek baar karo. Is file se kisi bhi phone par aapki dukaan phir khul jati hai.', 'हफ़्ते में एक बार करें। इस फ़ाइल से किसी भी फ़ोन पर आपकी दुकान फिर खुल जाती है।'],
+    'Last copy on the second server: {date}': ['Doosre server par aakhri copy: {date}', 'दूसरे सर्वर पर आख़िरी कॉपी: {date}'], 'Copies on the second server': ['Doosre server par rakhi copy', 'दूसरे सर्वर पर रखी कॉपी'],
+    'Backup file is downloading. Keep it in Google Drive or send it to yourself on WhatsApp.': ['Backup file download ho rahi hai. Ise Google Drive me rakho ya khud ko WhatsApp karo.', 'बैकअप फ़ाइल डाउनलोड हो रही है। इसे Google Drive में रखें या खुद को WhatsApp करें।'],
+    'Phone lost = accounts lost? Send a backup out of this phone once a week.': ['Phone kho gaya to hisab na khoye: hafte me ek baar backup bahar bhejo.', 'फ़ोन खो जाए तो हिसाब न खोए: हफ़्ते में एक बार बैकअप बाहर भेजें।'], 'Send now': ['Abhi bhejo', 'अभी भेजें'], 'Expiring items and offers': ['Expiry wala saaman aur offer', 'एक्सपायरी वाला सामान और ऑफ़र'],
 };

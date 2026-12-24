@@ -44,12 +44,42 @@ When it has run well for some days: remove `OLD_DATABASE_URL` and the
 
 | What | Where | Who does it |
 |------|-------|-------------|
+| Copy of every shop in a **second database**, once a day, last 7 kept | another Neon project | the server, by itself, once it is set up (below) |
 | Copy on the shopkeeper's phone, once a day, last 3 days kept | inside the app's storage | the app, by itself, when Home is opened |
-| Backup file to keep on Drive / WhatsApp | Shop settings -> Backup -> Download | the shopkeeper |
+| Backup file to keep on Drive / WhatsApp | Shop settings -> Backup -> Send (Home reminds once a week) | the shopkeeper |
 | Put a backup back | Shop settings -> Backup -> Restore (needs the password) | the shopkeeper |
 
-If the whole database is lost: create the account again with the same mobile
-number on the same phone, then Shop settings -> Backup -> Restore.
+### Switching on the daily copy (free, 5 minutes)
+
+1. <https://neon.com> -> **New project**, for example `kirana-backup`. Leave it
+   empty. Better still with another e-mail address: then a lost Neon account
+   does not take both.
+2. **Connect** -> copy the connection string.
+3. Render -> `kirana-konnect` -> **Environment** -> add `BACKUP_DATABASE_URL`,
+   paste, save. It must not be the same database as `DATABASE_URL`.
+4. Open the app, wait 2 minutes, open `/healthz`: `"daily_backup"` shows today's
+   date. `off` = not set, `failed` = the string is wrong or Neon did not answer.
+
+The first visit of a day starts the copy, one minute later, in the background.
+A shop deleted by its owner is deleted there too.
+
+### When something was lost
+
+- **One shop** (deleted by mistake, a wrong restore): in that shop, Shop settings
+  -> Backup -> Bring data back -> *Copies on the second server*.
+- **The whole first database**: make a new, empty Neon project, put its string in
+  `DATABASE_URL`, add `RESTORE_ALL_SHOPS` = `yes`, deploy. All shops are back as
+  they were at the last copy, with the same passwords. Then remove
+  `RESTORE_ALL_SHOPS`.
+- **No second database was set up**: each shopkeeper creates the account again with
+  the same mobile number on the same phone, then Shop settings -> Backup ->
+  Bring data back.
+
+## When something breaks
+
+`/healthz` shows `errors_7_days`: the places in the program that failed on any
+phone or on the server, and how often. Render -> Logs has the details; look for
+`SCREEN ERROR` and `ERROR`. Names, numbers and amounts are removed first.
 
 ## First deployment
 
@@ -74,6 +104,8 @@ never deleted or rewritten by a start-up or an update.
 |----------|--------|---------|
 | `DATABASE_URL` | you | The database in use (Neon connection string) |
 | `OLD_DATABASE_URL` | Render | Render's own database, read once for the move to Neon |
+| `BACKUP_DATABASE_URL` | you | A second database for the daily copy, see Backups |
+| `NEW_SHOPS_PER_HOUR` | you, optional | New shops allowed per hour from one internet address (20) |
 | `SESSION_SECRET` | Render (random) | Signs the login cookie. Changing it signs everybody out. |
 | `OWNER_RESET_CODE` | Render (random) | Your master code, see below. Never give it to a shop. |
 | `SUPPORT_NAME`, `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | you | Shown on the Help and Privacy pages |
