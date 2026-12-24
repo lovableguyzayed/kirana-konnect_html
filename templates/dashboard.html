@@ -76,6 +76,7 @@
         if (!me.recovery_set && !me.staff_mode) later += `<div class="note warn ban"><p>${esc(t('Save your recovery code. Without it a forgotten password cannot be changed.'))}</p><button type="button" class="btn sm" data-a="code">${esc(t('Get code'))}</button></div>`;
         else if (!empty && !me.staff_mode && !stats.demo && !me.offline && Date.now() - KK.copies.sentAt(me) > 7 * 864e5) later += `<div class="note warn ban"><p>${esc(t('Phone lost = accounts lost? Send a backup out of this phone once a week.'))}</p><button type="button" class="btn sm" data-a="send">${esc(t('Send now'))}</button></div>`;
         $('notes').innerHTML = html; $('later').innerHTML = later;
+        if (!me.staff_mode) KK.newApp().then(link => { if (link) $('later').insertAdjacentHTML('afterbegin', `<div class="note ban"><p>${esc(t('A newer app is ready. Your data stays as it is.'))}</p><a class="btn sm" href="${link}">${esc(t('Update'))}</a></div>`); });
         if (empty && !me.staff_mode) {
             const old = copies[0];
             $('normal').hidden = true; $('start').hidden = false;

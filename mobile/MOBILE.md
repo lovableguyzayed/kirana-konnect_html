@@ -63,36 +63,44 @@ adb install -r platforms/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 …or copy the `.apk` to the phone and open it (enable "Install unknown apps").
 
-## 4. Signed APK for shopkeepers / Play Store (asli app)
+## 4. The real app for shopkeepers, and its updates
 
-The test APK is only for trying. Shopkeepers need an APK signed with **your own
-key**. You make the key once; GitHub then builds the signed files by itself.
+**Most changes need no new APK.** The app opens the live site, so a change of the
+website is in every installed app the next time it is opened. A new APK is only
+needed when something in `mobile/` changes (icon, camera, printer, downloads).
 
-> Keep `kirana.keystore` and its password safe (Google Drive **and** a pen
-> drive). If you lose them you can never update the installed app again.
-> Never put them in git: this repository can be read by everybody.
+The newest APK is always at this address:
 
-1. On a computer with Java, once:
-   ```bash
-   keytool -genkeypair -v -keystore kirana.keystore -alias kirana -keyalg RSA -keysize 2048 -validity 10000
-   base64 -w0 kirana.keystore > key.txt        # Mac: base64 -i kirana.keystore -o key.txt
-   ```
-2. GitHub -> this repository -> Settings -> Secrets and variables -> Actions ->
-   *New repository secret*, four times:
+    https://github.com/lovableguyzayed/kirana-konnect_html/releases/latest/download/kirana-konnect.apk
 
-   | Name | Value |
-   |---|---|
-   | `ANDROID_KEYSTORE_BASE64` | everything inside `key.txt` |
-   | `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
-   | `ANDROID_KEY_ALIAS` | `kirana` |
-   | `ANDROID_KEY_PASSWORD` | the key password (same as above if you did not choose another) |
+GitHub builds and publishes it by itself after a change in `mobile/` on `main`.
+It installs over the old app; the data stays. Installed apps say on Home that a
+newer one is ready (`KK.newApp` in `static/js/app-ui.js`).
 
-   Then delete `key.txt`.
-3. GitHub -> Actions -> *Build Android APK* -> *Run workflow*. When it is green,
-   download **kirana-konnect-signed**: `app-release.apk` to install directly,
-   `app-release.aab` to upload to the Play Store.
+For this, every APK must be signed with **the same key**. It is one line of text
+(`password:keystore in base64`, alias `kirana`) in the repository secret
+`ANDROID_SIGNING_KEY`: GitHub -> this repository -> Settings -> Secrets and
+variables -> Actions -> *New repository secret*. Without it nothing is published.
 
-A phone that has the test APK must remove it once before the signed one installs.
+> Keep the key file safe (Google Drive **and** a pen drive). If it is lost, the
+> installed apps can never be updated again: everybody would have to remove the
+> app and install it new. Never put it in git: this repository can be read by
+> everybody.
+
+To make a new key (only when no shop has the app yet):
+
+```bash
+P=$(openssl rand -hex 16)
+keytool -genkeypair -keystore kirana.keystore -storepass $P -alias kirana -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Kirana Konnect"
+echo "$P:$(base64 -w0 kirana.keystore)" > ANDROID_SIGNING_KEY.txt
+```
+
+The file for the **Play Store** (`kirana-konnect.aab`) is in the same build:
+GitHub -> Actions -> *Build Android APK* -> the newest run -> *kirana-konnect-signed*.
+A phone cannot update from the APK to the Play Store app, or back, unless the
+same key is given to Google (Play Console -> App signing).
+
+A phone that has the old test APK must remove it once before the real one installs.
 
 ## 5. What the native part does
 

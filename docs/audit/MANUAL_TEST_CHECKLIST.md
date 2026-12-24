@@ -38,7 +38,7 @@ tick karo. Pehle **sample data** ya ek test dukaan par karo.
 - [ ] Dhoop me screen padhi jaaye.
 
 ## 4. Android app (APK)
-- [ ] Purani test app hatao, phir nayi `app-debug.apk` lagao (GitHub -> Actions -> kirana-konnect-test-apk).
+- [ ] Purani test app hatao, phir nayi app lagao (link: mobile/MOBILE.md, part 4).
 - [ ] Nayi app, internet band -> "Internet nahi mila" aur "Phir koshish karo". (Dukaan ek baar khul chuki ho to seedha Home khule.)
 - [ ] App ka logo (hara, safed dukaan aur "KC") phone ki screen par, app khulte waqt, Sign in par aur Home par dikhe.
 - [ ] **Bluetooth printer**: printer chalu karo, phone ki setting -> Bluetooth me jodo (code 0000 ya 1234). App me Dukaan setting -> Bluetooth printer -> Printer chuno -> 58 ya 80 mm -> Test print karo. Hindi aur ₹ saaf chhape, daayi taraf kuch na kate.
@@ -58,7 +58,7 @@ tick karo. Pehle **sample data** ya ek test dukaan par karo.
 - [ ] `SMS_PROVIDER=msg91`, `MSG91_AUTHKEY`, `MSG91_OTP_TEMPLATE_ID` bharo; Jio, Airtel, Vi, BSNL par code 90 second me aaye.
 
 ## 7. Play Store se pehle
-- [ ] Signing key banao aur 2 jagah sambhalo (mobile/MOBILE.md, part 4).
+- [ ] Signing key GitHub me daalo aur file 2 jagah sambhalo (mobile/MOBILE.md, part 4).
 - [ ] `/privacy?lang=en` aur `/account-deletion` ke link Play Console me daalo; Data safety form bharo.
 - [ ] Privacy aur Terms ek baar padho; jo aapke kaam par sahi na ho use badalwao.
 - [ ] Naya personal developer account ho to 12 testers ke saath 14 din ka closed test.

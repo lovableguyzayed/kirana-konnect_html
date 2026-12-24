@@ -348,6 +348,22 @@
             return navigator.share({ files: [file], text: text || '' }).then(function () { return true; }, function (e) { return e && e.name === 'AbortError'; });
         } catch (e) { return Promise.resolve(false); }
     }
+    // ---------------------------------------------------------------- a newer Android app
+    // Screens are always new: the app opens the live site. Only the app around them
+    // (camera, printer, icon) is a file on the phone, and nobody updates that by
+    // itself. Asks once a day whether GitHub has a newer one (mobile/MOBILE.md, 4).
+    var APPS = 'lovableguyzayed/kirana-konnect_html/releases/latest';
+    function newApp() {  // -> address of the newer app, or ''
+        try {
+            var have = window.KKNative && KKNative.version ? KKNative.version() : 0; if (!have) return Promise.resolve('');
+            var link = function (newest) { return newest > have ? 'https://github.com/' + APPS + '/download/kirana-konnect.apk' : ''; };
+            var kept = JSON.parse(localStorage.getItem('kk_app') || '{}'); if (Date.now() - kept.at < 864e5) return Promise.resolve(link(kept.newest));
+            return fetch('https://api.github.com/repos/' + APPS).then(function (r) { return r.json(); }).then(function (d) {
+                var newest = +String(d.tag_name).replace('app-', '') || 0;
+                localStorage.setItem('kk_app', JSON.stringify({ at: Date.now(), newest: newest })); return link(newest);
+            }).catch(function () { return ''; });
+        } catch (e) { return Promise.resolve(''); }
+    }
     // ---------------------------------------------------------------- phone copy
     // The server can fail or be deleted; this phone then still has the books.
     // Copies stay after sign-out (that is when they are needed) but are only
@@ -426,7 +442,7 @@
     document.addEventListener('error', function (e) { var x = e.target; if (x && x.parentNode && x.tagName === 'IMG' && /^ph( |$)/.test(x.parentNode.className)) x.remove(); }, true);
 
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
-                  api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile,
+                  api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
                   whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic };
 
 

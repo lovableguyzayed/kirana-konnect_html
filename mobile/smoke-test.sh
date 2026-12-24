@@ -2,7 +2,7 @@
 # Used by .github/workflows/android-build.yml (job "smoke"). No internet on
 # purpose: the test never touches a real shop.
 set -euo pipefail
-APK="$1"; APP=com.kiranakonnect.app; mkdir -p shots
+APK="$1"; RELEASE="$2"; APP=com.kiranakonnect.app; mkdir -p shots
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" || true; }
 
@@ -31,6 +31,7 @@ until_says() { for _ in $(seq 15); do ask "$1" 2>/dev/null | grep -qE "$2" && re
 until_says '!document.getElementById("offline") || document.getElementById("offline").classList.contains("hidden") ? "hidden" : "shown"' shown
 echo "Page: $(ask 'location.href + " " + document.body.innerText.replace(/\s+/g, " ")')"; shot 1-no-internet
 ask 'typeof window.KKNative' | grep -q object
+echo "Number of this app: $(ask 'KKNative.version()')"; ask 'KKNative.version()' | grep -qE '^2[0-9]{4}$'
 
 ask 'KKNative.share(btoa("%PDF-1.4 test"), "Bill_test.pdf", "application/pdf", "Bill")' | grep -q true
 sleep 4; shot 2-share; echo "After share: $(top)"
@@ -50,4 +51,12 @@ until_says 'window.kkState' '^(connect|off)$'; echo "A printer that is not there
 if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "The app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
 adb shell input keyevent KEYCODE_HOME; sleep 2; adb shell input swipe 160 560 160 80 300; sleep 3; shot 4-launcher
 for f in 0-logo 4-launcher; do echo "Picture $f: $(base64 -w0 "shots/$f.png")"; done  # to look at the logo without downloading
+
+# The app for shopkeepers has another key than the test app, so this one goes first.
+adb uninstall "$APP"; adb install "$RELEASE"; adb logcat -c
+adb shell am start -W -n "$APP/.MainActivity"; sleep 12; shot 5-release
+adb install -r "$RELEASE"  # an update over the installed app
+adb shell am start -W -n "$APP/.MainActivity"; sleep 8
+[ -n "$(adb shell pidof "$APP" | tr -d '\r')" ] || { echo "The release app is not running"; adb logcat -d | grep -A25 "FATAL EXCEPTION" || true; exit 1; }
+if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "The release app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
 echo "App opens; share, print and Bluetooth printer answer."

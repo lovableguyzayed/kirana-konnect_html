@@ -188,6 +188,24 @@ public class KKNative extends CordovaPlugin {
 
     /** Runs on a background thread of the WebView. */
     private class Page {
+        /**
+         * The number of this app, so that a page can say when a newer one is ready.
+         * 0: the Play Store installed it and also updates it.
+         */
+        @JavascriptInterface
+        @SuppressWarnings("deprecation")  // the newer calls need Android 9 and 11
+        public int version() {
+            try {
+                PackageManager pm = cordova.getActivity().getPackageManager();
+                String app = cordova.getActivity().getPackageName();
+                if ("com.android.vending".equals(pm.getInstallerPackageName(app))) return 0;
+                return pm.getPackageInfo(app, 0).versionCode;
+            } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+                Log.w(TAG, "version unknown", e);
+                return 0;
+            }
+        }
+
         @JavascriptInterface
         public void print(String title) {
             cordova.getActivity().runOnUiThread(() -> {
