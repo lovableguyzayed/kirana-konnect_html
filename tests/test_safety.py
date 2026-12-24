@@ -114,3 +114,22 @@ def test_headers(client):
     assert r.headers['X-Content-Type-Options'] == 'nosniff' and 'Strict-Transport-Security' not in r.headers
     assert 'Strict-Transport-Security' in client.get('/signin', base_url='https://shop.example').headers
     assert client.get('/static/css/kk.css').headers['X-Content-Type-Options'] == 'nosniff'
+
+
+def test_password_as_a_phone_keyboard_writes_it(client):
+    """'secret12 ' or 'Secret12' is the same person; another password is not."""
+    for number, chosen in (('9777700001', 'secret12'), ('9777700002', 'Secret12'), ('9777700003', 'secret12 ')):
+        client.post('/signup', data={'owner_name': 'A', 'shop_name': 'S', 'phone': number, 'password': chosen})
+        for typed, right in (('secret12', True), ('Secret12', chosen != 'secret12 '), ('secret12 ', True), (chosen, True),
+                             ('SECRET12', False), ('secret1', False), ('secret 12', False), (' ', False), ('', False)):
+            client.get('/logout')
+            r = client.post('/signin', data={'identifier': number, 'password': typed})
+            assert r.headers['Location'].endswith('/dashboard') is right, (chosen, typed)
+            app_module._RATE_BUCKETS.clear()
+
+
+def test_sign_in_says_which_part_is_wrong(client):
+    client.post('/signup', data={'owner_name': 'A', 'shop_name': 'S', 'phone': '9777700004', 'password': 'secret12'})
+    client.get('/logout')
+    where = lambda number: client.post('/signin', data={'identifier': number, 'password': 'wrong-one'}).headers['Location']
+    assert where('9777700004').endswith('error=1') and where('9777700005').endswith('error=nobody')

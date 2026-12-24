@@ -287,7 +287,12 @@ class User(UserMixin, db.Model):
         return f'{self.id}.{self.login_round}' if self.login_round else str(self.id)
 
     def check_password(self, password):
-        return check_password_hash(self.password_hash, password)
+        """A phone keyboard may add a space at the end or write the first letter
+        big (when the password is shown), today or when it was chosen."""
+        typed = str(password or '')
+        word = typed.strip()
+        tries = dict.fromkeys([typed, word, word[:1].swapcase() + word[1:], word + ' '])
+        return bool(typed) and any(check_password_hash(self.password_hash, x) for x in tries)
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -364,7 +369,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-24-app"
+APP_VERSION = "2026-12-25-login"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -738,7 +743,8 @@ def form_login():
     password = request.form.get('password') or ''
     if user is None or not user.check_password(password):
         _login_failed(identifier)
-        return redirect(url_for('signin', error='1'))
+        # Opening a new shop also says whether a number has one, so this tells nobody more.
+        return redirect(url_for('signin', error='1' if user else 'nobody'))
     sign_in(user)
     return redirect(url_for('dashboard'))
 

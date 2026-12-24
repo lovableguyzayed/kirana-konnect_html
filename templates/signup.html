@@ -13,7 +13,7 @@
         <label for="shop_name" style="margin-top:0">Shop name</label><input id="shop_name" name="shop_name" maxlength="100" required autocomplete="organization">
         <label for="owner_name">Your name</label><input id="owner_name" name="owner_name" maxlength="100" required autocomplete="name">
         <label for="phone">Mobile number</label><input id="phone" name="phone" type="tel" inputmode="numeric" maxlength="16" required autocomplete="tel-national"><p class="hint">You sign in with this number.</p>
-        <label for="password">Choose a password</label><div class="with"><input id="password" name="password" type="password" minlength="6" required autocomplete="new-password" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div><p class="hint">At least 6 letters or numbers.</p>
+        <label for="password">Choose a password</label><div class="with"><input id="password" name="password" type="password" minlength="6" required autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div><p class="hint">At least 6 letters or numbers.</p>
         <label class="tick" style="margin-top:12px"><input type="checkbox" id="terms" required> <span><span>I agree to the</span> <a href="/terms">Terms</a> <span>and</span> <a href="/privacy">Privacy Policy</a></span></label>
         <button type="submit" class="btn" id="go">Open my shop</button>
     </form>

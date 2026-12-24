@@ -12,7 +12,7 @@
     <form id="signin-form" method="POST" action="/signin" class="card">
         <p id="signin-error" class="note bad" role="alert" hidden></p>
         <label for="identifier" style="margin-top:0">Mobile number</label><input id="identifier" name="identifier" inputmode="tel" required autocomplete="username">
-        <label for="password">Password</label><div class="with"><input id="password" name="password" type="password" required autocomplete="current-password" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div>
+        <label for="password">Password</label><div class="with"><input id="password" name="password" type="password" required autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="padding-left:12px!important"><button type="button" class="ib" id="eye" aria-label="Show password">{{ icon('eye') }}</button></div>
         <button type="submit" class="btn" id="signin-btn">Sign in</button>
         <button type="button" class="btn line-b" id="otp-btn" hidden>{{ icon('phone') }}Sign in with OTP</button>
         <button type="button" class="btn redtext" id="forgot" style="color:var(--blue)">Forgot password?</button>
@@ -33,13 +33,14 @@
         const id = $('identifier').value.trim();
         if (!id || !$('password').value) { e.preventDefault(); say('Enter your mobile number and password.'); return; }
         if (!id.includes('@')) $('identifier').value = clean(id);
+        try { sessionStorage.setItem('kk_id', $('identifier').value); } catch (x) {}
         setTimeout(() => { $('signin-btn').disabled = true; $('signin-btn').textContent = t('Please wait...'); }, 0);
     });
-    window.addEventListener('pageshow', () => { $('signin-btn').disabled = false; });
+    window.addEventListener('pageshow', () => { $('signin-btn').disabled = false; $('signin-btn').textContent = t('Sign in'); });
     if (params.has('error')) {
         const c = params.get('error');
-        say(c === 'locked' ? 'Too many wrong attempts. Please wait 15 minutes.' : c === 'exists' ? 'This mobile number already has a shop. Please sign in.' : 'Mobile number or password is wrong.');
-        if (params.get('phone')) $('identifier').value = params.get('phone');
+        say(c === 'locked' ? 'Too many wrong attempts. Please wait 15 minutes.' : c === 'exists' ? 'This mobile number already has a shop. Please sign in.' : c === 'nobody' ? 'There is no shop with this mobile number. Check the number, or open a new shop below.' : 'The password is wrong. Tap the eye to see what you type.');
+        try { $('identifier').value = params.get('phone') || sessionStorage.getItem('kk_id') || ''; } catch (x) {}
     }
 
     // Forgotten password: this shop's own recovery code (or OTP when SMS is on).

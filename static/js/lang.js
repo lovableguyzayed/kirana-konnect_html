@@ -276,4 +276,6 @@ window.KK_WORDS = {
     'Backup file is downloading. Keep it in Google Drive or send it to yourself on WhatsApp.': ['Backup file download ho rahi hai. Ise Google Drive me rakho ya khud ko WhatsApp karo.', 'बैकअप फ़ाइल डाउनलोड हो रही है। इसे Google Drive में रखें या खुद को WhatsApp करें।'],
     'Phone lost = accounts lost? Send a backup out of this phone once a week.': ['Phone kho gaya to hisab na khoye: hafte me ek baar backup bahar bhejo.', 'फ़ोन खो जाए तो हिसाब न खोए: हफ़्ते में एक बार बैकअप बाहर भेजें।'], 'Send now': ['Abhi bhejo', 'अभी भेजें'], 'Expiring items and offers': ['Expiry wala saaman aur offer', 'एक्सपायरी वाला सामान और ऑफ़र'], 'GSTIN': ['GST number', 'GST नंबर'],
     'A newer app is ready. Your data stays as it is.': ['Naya app aa gaya hai. Aapka data waisa hi rahega.', 'नया ऐप आ गया है। आपका डेटा वैसा ही रहेगा।'], 'Update': ['Update karo', 'अपडेट करें'],
+    'There is no shop with this mobile number. Check the number, or open a new shop below.': ['Is mobile number se koi dukaan nahi hai. Number dobara dekho, ya neeche nayi dukaan kholo.', 'इस मोबाइल नंबर से कोई दुकान नहीं है। नंबर दोबारा देखें, या नीचे नई दुकान खोलें।'],
+    'The password is wrong. Tap the eye to see what you type.': ['Password galat hai. Aankh dabao aur dekho kya likha hai.', 'पासवर्ड गलत है। आँख दबाएँ और देखें क्या लिखा है।'],
 };
