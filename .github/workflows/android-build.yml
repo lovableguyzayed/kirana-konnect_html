@@ -11,9 +11,12 @@ name: Build Android APK
 on:
   push:
     branches: [main, "claude/**"]
+    # Only when the app itself changes: every run on main is an update that the
+    # shops are asked to install. Start other tries by hand on a branch.
     paths:
       - "mobile/**"
-      - ".github/workflows/android-build.yml"
+      - "!mobile/*.md"
+      - "!mobile/smoke-*"
   workflow_dispatch:
     inputs:
       app_url:

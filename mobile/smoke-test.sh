@@ -8,11 +8,13 @@ top() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|
 
 # Read everything first: with pipefail, "grep -m1" on a long text ends the script.
 net() { local all; all="$(adb shell dumpsys connectivity || true)"; grep -m1 "Active default network" <<< "$all" || echo "network unknown"; }
-# The command returns before the network is really gone. Opened too early, the
-# app would wait for the real server instead of showing its own page.
-echo "Before: $(net)"; adb shell cmd connectivity airplane-mode enable
-for n in $(seq 30); do [[ "$(net)" == *none* ]] && break; sleep 1; done; echo "Offline after $n s: $(net)"
-[[ "$(net)" == *none* ]]
+# A fresh emulator connects some seconds late, and airplane mode needs a moment.
+# Opened too early, the app would wait for the real server instead of showing its
+# own page. So: first online, then offline for 3 looks in a row.
+for n in $(seq 30); do [[ "$(net)" == *none* ]] || break; sleep 1; done; echo "Before, after $n s: $(net)"
+adb shell cmd connectivity airplane-mode enable
+gone=0; for n in $(seq 40); do if [[ "$(net)" == *none* ]]; then gone=$((gone + 1)); else gone=0; fi; [ $gone = 3 ] && break; sleep 1; done
+echo "Offline after $n s: $(net)"; [ $gone = 3 ]
 adb install -r "$APK"
 adb shell pm grant "$APP" android.permission.BLUETOOTH_CONNECT
 adb shell svc bluetooth enable || true  # airplane mode switches it off
