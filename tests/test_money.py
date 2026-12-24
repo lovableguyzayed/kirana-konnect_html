@@ -378,5 +378,5 @@ def test_bill_pdf_says_tax_invoice_only_with_gst(shop):
         return pypdf.PdfReader(io.BytesIO(shop.get(f'/api/bills/{number}/pdf').data)).pages[0].extract_text()
 
     plain, with_gst = pdf(None), pdf(18, tax_inclusive=True)
-    assert 'INVOICE' in plain and 'TAX INVOICE' not in plain and gstin not in plain
+    assert 'BILL' in plain and 'INVOICE' not in plain and gstin not in plain
     assert 'TAX INVOICE' in with_gst and gstin in with_gst

@@ -62,17 +62,36 @@ def inr(amount, decimals=2):
     return f"{sign}₹{whole}" + (f".{frac}" if decimals else '')
 
 import re as _re
-_DEVANAGARI_RUN = _re.compile(r'([\u0900-\u097F\uA8E0-\uA8FF\u200C\u200D]+(?:[ \u0964\u0965]+[\u0900-\u097F\uA8E0-\uA8FF\u200C\u200D]+)*)')
+_DEVANAGARI = _re.compile('[\u0900-\u097F\uA8E0-\uA8FF]')
 
-def pdf_text(value):
-    """Escape user text for ReportLab markup and switch Hindi/Devanagari runs
-    to the bundled Noto Sans Devanagari font (DejaVu has no Hindi letters,
-    so names like 'अरहर दाल' printed as empty boxes)."""
+def pdf_text(value, bold=False):
+    """Escape user text for ReportLab markup and put Hindi words in the bundled
+    Noto Sans Devanagari font (DejaVu has no Hindi letters, so names like
+    'अरहर दाल' printed as empty boxes).
+
+    ReportLab joins the letters of one word with one font. A word of two fonts,
+    like 'दाल(1kg)', came out with boxes in place of '(1kg)'. So figures and
+    signs use the font of the letters before them, and a small gap goes
+    between Hindi and Latin letters: 'दाल(1 kg)'."""
     from xml.sax.saxutils import escape
-    text = escape(str(value or ''))
-    if _PDF_FONTS.get('deva'):
-        text = _DEVANAGARI_RUN.sub(r'<font name="NotoDeva">\1</font>', text)
-    return text
+    text = str(value or '')
+    if not _PDF_FONTS.get('deva') or not _DEVANAGARI.search(text):
+        return escape(text)
+    out = []
+    for word in text.split():
+        if _DEVANAGARI.search(word):
+            kinds = [True if _DEVANAGARI.match(ch) else None if ord(ch) in _PDF_FONTS['deva'] else False for ch in word]
+            parts, now = [], next(k for k in kinds if k is not None)
+            for ch, kind in zip(word, kinds):
+                if not parts or kind not in (None, now):
+                    now = now if kind is None else kind
+                    parts.append([now, ''])
+                parts[-1][1] += ch
+            word = ' '.join(f'<font name="NotoDeva{"-Bold" if bold else ""}">{escape(p)}</font>' if hindi else escape(p) for hindi, p in parts)
+        else:
+            word = escape(word)
+        out.append(word)
+    return ' '.join(out)
 
 _PDF_FONTS = {}
 
@@ -107,11 +126,16 @@ def register_pdf_fonts():
         pdfmetrics.registerFont(TTFont('NotoDeva-Bold', os.path.join(font_dir, 'NotoSansDevanagari-Bold.ttf'), **kw))
         registerFontFamily('NotoDeva', normal='NotoDeva', bold='NotoDeva-Bold',
                            italic='NotoDeva', boldItalic='NotoDeva-Bold')
-        _PDF_FONTS['deva'] = True
+        _PDF_FONTS['deva'] = frozenset(pdfmetrics.getFont('NotoDeva').face.charToGlyph)
     except Exception as font_error:
         app.logger.warning(f"Devanagari PDF font unavailable: {font_error}")
     if shaping:
         ParagraphStyle.defaults['shaping'] = 1
+        try:  # English stays letter by letter: joined "st" and "ff" look wrong and cannot be searched
+            from reportlab.pdfbase.ttfonts import shapeFragWord
+            shapeFragWord.__defaults__[0].update(liga=False, dlig=False)
+        except (AttributeError, IndexError, TypeError):
+            pass
     _PDF_FONTS['done'] = True
 
 def sold_quantity(item):
@@ -1079,7 +1103,6 @@ class Customer(ShopScoped, db.Model):
     name = db.Column(db.String(100), nullable=False)
     phone = db.Column(db.String(15), nullable=False)
     address = db.Column(db.Text)
-    aadhar_number = db.Column(db.String(12))
     email = db.Column(db.String(120))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     client_key = db.Column(db.String(40))  # customer added without internet: sent twice, still one customer
@@ -3247,7 +3270,7 @@ def shop_dump(user, photos=True, secrets=False):
             'shop': rows(shop, shop.c.id == user.id, () if secrets else SHOP_SECRETS)}
     for name, model, _ in BACKUP_TABLES:
         if photos or name != 'product_photos':
-            dump[name] = rows(model.__table__, model.__table__.c.shop_id == user.id, ('aadhar_number',))
+            dump[name] = rows(model.__table__, model.__table__.c.shop_id == user.id)
     return dump
 
 @app.route('/export/backup.json')
@@ -3299,7 +3322,7 @@ def put_back(dump, user):
     _erase_shop_rows(uid)
     ids, counts = {}, {}
     for name, model, links in BACKUP_TABLES:
-        cols = [c for c in model.__table__.columns if c.name not in ('id', 'shop_id', 'aadhar_number')]
+        cols = [c for c in model.__table__.columns if c.name not in ('id', 'shop_id')]
         made = []
         for row in dump.get(name) or []:
             values, lost = {}, False
@@ -3599,8 +3622,20 @@ def customers_with_balance():
     result.sort(key=lambda x: (-x['balance'], x['name'].lower()))
     return jsonify({'customers': result, 'total_due': round(sum(x['outstanding_balance'] for x in result), 2)})
 
-MODE_NAMES = {'credit': 'Udhar', 'online': 'UPI / online', 'upi': 'UPI', 'split': 'Part payment'}
-STATUS_NAMES = {'pending': 'UDHAR', 'partial': 'PART PAID'}
+# Words on the printed bill: English, Hinglish, Hindi (/pdf?lang=en|hinglish|hi).
+BILL_WORDS = {
+    'BILL': ('BILL', 'BILL', 'बिल'), 'TAX INVOICE': ('TAX INVOICE', 'TAX INVOICE', 'टैक्स इनवॉइस'), 'phone': ('Ph', 'Phone', 'फ़ोन'),
+    'customer': ('CUSTOMER', 'GRAHAK', 'ग्राहक'), 'date': ('DATE', 'TAREEKH', 'तारीख'), 'payment': ('PAYMENT', 'PAISA', 'भुगतान'),
+    'item': ('ITEM', 'SAAMAN', 'सामान'), 'qty': ('QTY', 'KITNA', 'कितना'), 'rate': ('RATE', 'DAAM', 'दाम'), 'amount': ('AMOUNT', 'RUPAYE', 'रुपये'),
+    'subtotal': ('Items total', 'Saaman ka total', 'सामान का कुल'), 'discount': ('Discount', 'Chhoot', 'छूट'), 'inside': ('(in the price)', '(daam me shamil)', '(दाम में शामिल)'),
+    'round': ('Round off', 'Round off (paise)', 'राउंड ऑफ़ (पैसे)'), 'total': ('TOTAL', 'TOTAL', 'कुल'),
+    'got_cash': ('Paid in cash', 'Cash mila', 'नकद मिला'), 'got_online': ('Paid by UPI / online', 'UPI se mila', 'UPI से मिला'),
+    'got_later': ('Udhar paid back', 'Udhar wapas mila', 'उधार वापस मिला'), 'due': ('Still to pay', 'Abhi baaki', 'अभी बाकी'),
+    'by': ('Bill made by', 'Bill banaya', 'बिल बनाया'), 'thanks': ('Thank you for shopping with us!', 'Dhanyavaad, phir aaiyega!', 'धन्यवाद, फिर आइएगा!'),
+    'Walk-in Customer': ('Walk-in Customer', 'Aam grahak', 'आम ग्राहक'), 'Saaman': ('Items', 'Saaman', 'सामान'), 'Owner': ('Owner', 'Malik', 'मालिक'),
+    'cash': ('Cash', 'Cash', 'नकद'), 'credit': ('Udhar', 'Udhar', 'उधार'), 'online': ('UPI / online', 'UPI / online', 'UPI / ऑनलाइन'), 'upi': ('UPI', 'UPI', 'UPI'),
+    'card': ('Card', 'Card', 'कार्ड'), 'split': ('Part payment', 'Aadha-aadha', 'आधा-आधा'),
+    'paid': ('PAID', 'PAISA MILA', 'पैसा मिला'), 'pending': ('UDHAR', 'UDHAR', 'उधार'), 'partial': ('PART PAID', 'KUCH BAAKI', 'कुछ बाकी'), 'cancelled': ('CANCELLED', 'CANCEL', 'रद्द')}
 
 @app.route('/api/bills/<bill_number>/pdf')
 def bill_pdf(bill_number):
@@ -3609,6 +3644,8 @@ def bill_pdf(bill_number):
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
 
+    column = {'hinglish': 1, 'hi': 2}.get(request.args.get('lang'), 0)
+    w = lambda key, bold=False, end='': pdf_text((BILL_WORDS[key][column] if key in BILL_WORDS else key) + end, bold)
     shop = current_user if current_user.is_authenticated else None
     shop_name = shop.shop_name if shop else 'Kirana Konnect'
     owner_phone = shop.phone if shop else ''
@@ -3627,7 +3664,7 @@ def bill_pdf(bill_number):
     doc = SimpleDocTemplate(buffer, pagesize=A4,
                             leftMargin=0.7 * inch, rightMargin=0.7 * inch,
                             topMargin=0.6 * inch, bottomMargin=0.6 * inch,
-                            title=f"Invoice {bill.bill_number}")
+                            title=f"Bill {bill.bill_number}")
     styles = getSampleStyleSheet()
     story = []
 
@@ -3638,10 +3675,10 @@ def bill_pdf(bill_number):
     inv_style = ParagraphStyle('Inv', parent=styles['Normal'], fontSize=12, fontName='DejaVu',
                                textColor=colors.white, alignment=2)
     header_inner = Table([
-        [Paragraph(f"<b>{pdf_text(shop_name)}</b>", shop_style),
-         Paragraph("<b>TAX INVOICE</b>" if gst else "<b>INVOICE</b>", inv_style)],
+        [Paragraph(f"<b>{pdf_text(shop_name, True)}</b>", shop_style),
+         Paragraph(f"<b>{w('TAX INVOICE' if gst else 'BILL', True)}</b>", inv_style)],
         [Paragraph((f"{pdf_text(shop.shop_address)}<br/>" if shop and shop.shop_address else "")
-                   + (f"GSTIN: {pdf_text(gst)} &nbsp;&nbsp; " if gst else "") + (f"Ph: +91 {owner_phone}" if owner_phone else ""), sub_style),
+                   + (f"GSTIN: {pdf_text(gst)} &nbsp;&nbsp; " if gst else "") + (f"{w('phone', end=':')} +91 {owner_phone}" if owner_phone else ""), sub_style),
          Paragraph(f"# {bill.bill_number}", inv_style)],
     ], colWidths=[4.5 * inch, 2.6 * inch])
     header_inner.setStyle(TableStyle([
@@ -3658,14 +3695,15 @@ def bill_pdf(bill_number):
     label = ParagraphStyle('Lbl', parent=styles['Normal'], fontSize=8, textColor=GREY, fontName='DejaVu')
     value = ParagraphStyle('Val', parent=styles['Normal'], fontSize=11, textColor=DARK, fontName='DejaVu')
     customer_name = bill.customer.name if bill.customer else (bill.customer_name or 'Walk-in Customer')
+    customer_name = w(customer_name, True) if customer_name == 'Walk-in Customer' else pdf_text(customer_name, True)
     customer_phone = f"+91 {bill.customer.phone}" if bill.customer and bill.customer.phone else ''
     meta = Table([
-        [Paragraph('BILLED TO', label), Paragraph('DATE', label), Paragraph('PAYMENT', label)],
-        [Paragraph(f"<b>{pdf_text(customer_name)}</b><br/>{pdf_text(customer_phone)}", value),
+        [Paragraph(w(k), label) for k in ('customer', 'date', 'payment')],
+        [Paragraph(f"<b>{customer_name}</b><br/>{pdf_text(customer_phone)}", value),
          Paragraph(ist_str(bill.created_at, '%d/%m/%Y, %I:%M %p'), value),
-         Paragraph(f"{MODE_NAMES.get(bill.payment_mode, bill.payment_mode.title())} &bull; "
+         Paragraph(f"{w(bill.payment_mode)} &bull; "
                    f"<font color='{'#2E7D32' if bill.payment_status == 'paid' else '#C62828'}'>"
-                   f"<b>{STATUS_NAMES.get(bill.payment_status, bill.payment_status.upper())}</b></font>", value)],
+                   f"<b>{w(bill.payment_status, True)}</b></font>", value)],
     ], colWidths=[3.0 * inch, 2.05 * inch, 2.05 * inch])
     meta.setStyle(TableStyle([
         ('BOTTOMPADDING', (0, 0), (-1, 0), 2),
@@ -3678,7 +3716,8 @@ def bill_pdf(bill_number):
                           textColor=colors.white, fontName='DejaVu-Bold')
     cell = ParagraphStyle('TD', parent=styles['Normal'], fontSize=10, textColor=DARK, fontName='DejaVu')
     cell_r = ParagraphStyle('TDR', parent=cell, alignment=2)
-    rows = [[Paragraph(h, head) for h in ('#', 'ITEM', 'QTY', 'RATE', 'AMOUNT')]]
+    head_r = ParagraphStyle('THR', parent=head, alignment=2)
+    rows = [[Paragraph('#', head), Paragraph(w('item', True), head)] + [Paragraph(w(k, True), head_r) for k in ('qty', 'rate', 'amount')]]
     for i, item in enumerate(bill.items, 1):
         if item.weight:
             qty = f"{item.weight:g} {'L' if item.unit == 'ltr' else 'kg'}"
@@ -3690,7 +3729,7 @@ def bill_pdf(bill_number):
         if bill.tax_amount and item.gst_rate is not None:
             extra.append(f"GST {item.gst_rate:g}%")
         extra += [f"{word} {day.strftime('%d/%m/%Y')}" for word, day in (('MFG', item.mfg_date), ('EXP', item.exp_date)) if day]
-        name_html = pdf_text(item.item_name) + (f"<br/><font size='7.5' color='#777777'>{' · '.join(extra)}</font>" if extra else '')
+        name_html = (w('Saaman') if item.item_name == 'Saaman' else pdf_text(item.item_name)) + (f"<br/><font size='7.5' color='#777777'>{' · '.join(extra)}</font>" if extra else '')
         rows.append([Paragraph(str(i), cell), Paragraph(name_html, cell),
                      Paragraph(qty, cell_r), Paragraph(inr(item.unit_price), cell_r),
                      Paragraph(inr(item.total_price), cell_r)])
@@ -3712,26 +3751,25 @@ def bill_pdf(bill_number):
     tot_val = ParagraphStyle('TotV', parent=styles['Normal'], fontSize=10, textColor=DARK, alignment=2, fontName='DejaVu')
     grand_l = ParagraphStyle('GrL', parent=styles['Normal'], fontSize=13, alignment=2,
                              textColor=colors.white, fontName='DejaVu-Bold')
-    totals_rows = [[Paragraph('Subtotal', tot_lbl), Paragraph(inr(bill.subtotal), tot_val)]]
+    totals_rows = [[Paragraph(w('subtotal'), tot_lbl), Paragraph(inr(bill.subtotal), tot_val)]]
     if bill.discount_amount:
-        totals_rows.append([Paragraph('Discount', tot_lbl), Paragraph(f"- {inr(bill.discount_amount)}", tot_val)])
+        totals_rows.append([Paragraph(w('discount'), tot_lbl), Paragraph(f"- {inr(bill.discount_amount)}", tot_val)])
     if bill.tax_amount:
-        inside = ' (included)' if bill.tax_inclusive else ''
+        inside = ' ' + w('inside') if bill.tax_inclusive else ''
         for part in ('CGST', 'SGST'):
             totals_rows.append([Paragraph(part + inside, tot_lbl), Paragraph(inr(bill.tax_amount / 2), tot_val)])
     if bill.round_off:
-        totals_rows.append([Paragraph('Round off', tot_lbl),
+        totals_rows.append([Paragraph(w('round'), tot_lbl),
                             Paragraph(('+ ' if bill.round_off > 0 else '- ') + inr(abs(bill.round_off)), tot_val)])
-    totals_rows.append([Paragraph('TOTAL', grand_l), Paragraph(inr(bill.total_amount), grand_l)])
+    totals_rows.append([Paragraph(w('total', True), grand_l), Paragraph(inr(bill.total_amount), grand_l)])
     grand_row = len(totals_rows) - 1
     due = bill_due(bill)
     if bill.payment_status != 'cancelled' and (due or bill.payment_mode == 'split'):
-        for name, amount in (('Paid in cash', bill.cash_amount), ('Paid by UPI / online', bill.online_amount),
-                             ('Udhar paid back', bill.credit_paid)):
+        for name, amount in (('got_cash', bill.cash_amount), ('got_online', bill.online_amount), ('got_later', bill.credit_paid)):
             if amount:
-                totals_rows.append([Paragraph(name, tot_lbl), Paragraph(inr(amount), tot_val)])
+                totals_rows.append([Paragraph(w(name), tot_lbl), Paragraph(inr(amount), tot_val)])
         if due:
-            totals_rows.append([Paragraph('<b>Still to pay</b>', tot_lbl), Paragraph(f'<b>{inr(due)}</b>', tot_val)])
+            totals_rows.append([Paragraph(f"<b>{w('due', True)}</b>", tot_lbl), Paragraph(f'<b>{inr(due)}</b>', tot_val)])
     totals = Table(totals_rows, colWidths=[1.8 * inch, 1.7 * inch], hAlign='RIGHT')
     totals.setStyle(TableStyle([
         ('BACKGROUND', (0, grand_row), (-1, grand_row), GREEN),
@@ -3747,14 +3785,14 @@ def bill_pdf(bill_number):
     foot = ParagraphStyle('Foot', parent=styles['Normal'], fontSize=9,
                           textColor=GREY, alignment=1, fontName='DejaVu')
     if bill.generated_by:
-        story.append(Paragraph(f"Billed by: {pdf_text(bill.generated_by)}", foot))
+        story.append(Paragraph(f"{w('by', end=':')} {w(bill.generated_by) if bill.generated_by == 'Owner' else pdf_text(bill.generated_by)}", foot))
     story.append(Spacer(1, 4))
-    story.append(Paragraph("Thank you for shopping with us!", foot))
+    story.append(Paragraph(w('thanks'), foot))
 
     doc.build(story)
     buffer.seek(0)
     return send_file(buffer, mimetype='application/pdf', as_attachment=False,
-                     download_name=f"Invoice_{bill.bill_number}_{ist_str(bill.created_at, '%d-%b-%Y')}.pdf")
+                     download_name=f"Bill_{bill.bill_number}_{ist_str(bill.created_at, '%d-%b-%Y')}.pdf")
 
 @app.route('/api/payments', methods=['POST'])
 def create_payment():

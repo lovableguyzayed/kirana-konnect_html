@@ -72,7 +72,7 @@
             <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`;
         $('load').hidden = true; $('view').hidden = false;
         $('waits').hidden = !b.waiting; $('pdf').hidden = !!b.waiting;
-        $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf';
+        $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf?lang=' + KK.lang();
         $('ret').hidden = $('cancel').hidden = off || !!b.waiting;
         const ask = off ? 0 : b.due > 0 ? b.due : 0;
         $('upi').hidden = !(ask > 0 && shop.upi_id);
@@ -101,7 +101,7 @@
         const b = bill, date = new Date(b.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
         return [`🧾 *${shop.shop_name || 'Bill'}*`, `Bill ${b.bill_number ? b.bill_number + ' · ' : ''}${date}`, '',
             ...b.items.map(i => `• ${i.item_name}${i.item_name === 'Saaman' ? '' : ' × ' + amountOf(i)} = ${inr(i.total_price)}`), '',
-            b.discount_amount ? `Discount: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, roundOf(b) ? `Round off: ${roundOf(b)}` : null, `*Total: ${inr(b.total_amount)}*`,
+            b.discount_amount ? `Chhoot: − ${inr(b.discount_amount)}` : null, b.tax_amount ? `GST${b.tax_inclusive ? ' (daam me shamil)' : ''}: ${inr(b.tax_amount)}` : null, roundOf(b) ? `Round off: ${roundOf(b)}` : null, `*Total: ${inr(b.total_amount)}*`,
             b.payment_status === 'cancelled' ? 'Yeh bill CANCEL ho gaya hai.' : b.due > 0 ? `Is bill ka udhar: ${inr(b.due)}` : 'Poora paisa mil gaya ✅',
             b.payment_status !== 'cancelled' && b.balance > 0 && Math.abs(b.balance - b.due) > 0.01 ? `Kul baaki: ${inr(b.balance)}` : null,
             b.due > 0 && shop.upi_id ? `UPI: ${shop.upi_id}` : null, 'Dhanyavaad! 🙏'].filter(x => x !== null).join('\n');

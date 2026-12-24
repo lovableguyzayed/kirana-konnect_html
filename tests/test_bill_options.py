@@ -4,6 +4,7 @@ import unicodedata
 
 import pytest
 
+import app as app_module
 from test_money import bill, customer, due, product, shop  # noqa: F401  (shop is a fixture)
 
 
@@ -95,3 +96,37 @@ def test_dates_are_printed_and_survive_a_backup(shop):
     dump = shop.get('/export/backup.json').get_json()
     assert shop.post('/api/restore', json={'password': 'secret123', 'backup': dump}).status_code == 200
     assert shop.get('/api/bills/' + b['bill_number']).get_json()['items'][0]['exp_date'] == '01/01/2027'
+
+
+def test_pdf_speaks_the_language_of_the_shop(shop):
+    who = customer(shop, 'Augustus Stiffler')
+    b = get(shop, bill(shop, [('Coffee', 1, 100.4)], payment_mode='credit', customer_id=who, total_amount=100, round_off=-0.4))
+    pypdf = pytest.importorskip('pypdf')
+    read = lambda lang: pypdf.PdfReader(io.BytesIO(shop.get(f"/api/bills/{b['bill_number']}/pdf{lang}").data)).pages[0].extract_text()
+    english, hinglish, hindi = read(''), read('?lang=hinglish'), read('?lang=hi')
+    # Letters stay single ("st", "ff"), so a name can be found in the file.
+    assert all(x in english for x in ('CUSTOMER', 'Augustus Stiffler', 'Coffee', 'Round off', 'Still to pay'))
+    assert all(x in hinglish for x in ('GRAHAK', 'SAAMAN', 'Abhi baaki', 'Dhanyavaad')) and 'CUSTOMER' not in hinglish
+    assert not any(x in hindi for x in ('CUSTOMER', 'GRAHAK', 'Still to pay', 'Thank you')) and '100.00' in hindi
+    assert shop.get(f"/api/bills/{b['bill_number']}/pdf?lang=xx").status_code == 200
+
+
+def test_a_name_that_is_also_a_word_on_the_bill(shop):
+    b = get(shop, bill(shop, [('total', 1, 10)], customer_name='pending', generated_by='due'))
+    text = pdf_text(shop, b)
+    assert 'pending' in text and 'Bill made by: due' in text
+
+
+def test_pdf_of_names_that_mix_letters(shop):
+    """'दाल(1kg)' once printed boxes after the Hindi letters."""
+    names = ['दाल(1kg)', 'चावल-5kg', '(दाम)', 'Tata नमक/salt 1kg', 'दूध500ml', 'दाल\u00a0चावल', '\u200dदाल', '🍪 बिस्कुट🍪', 'محمد', 'தமிழ்', '<b>शर्मा&Sons', '्a', '₹20 वाला', 'x' * 100, 'क' * 100]
+    who = customer(shop, 'शर्मा&Sons(2)')
+    for language in ('en', 'hi'):
+        for name in names:
+            b = bill(shop, [(name, 1, 10)], payment_mode='credit', customer_id=who).get_json()['bill_number']
+            r = shop.get(f'/api/bills/{b}/pdf?lang={language}')
+            assert r.status_code == 200 and r.data[:5] == b'%PDF-', name
+    app_module.register_pdf_fonts()
+    assert app_module.pdf_text('दाल(1kg)') == '<font name="NotoDeva">दाल(1</font> kg)'
+    assert app_module.pdf_text('(दाम में', True) == '<font name="NotoDeva-Bold">(दाम</font> <font name="NotoDeva-Bold">में</font>'
+    assert app_module.pdf_text('Dal <1kg> & "x"') == 'Dal &lt;1kg&gt; &amp; "x"'
