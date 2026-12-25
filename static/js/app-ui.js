@@ -74,7 +74,7 @@
             'a:active, button:active, [onclick]:active { opacity: .72; transition: opacity 0s; }',
             'button, [onclick] { transition: opacity .12s; cursor: pointer; }',
             // Room for the shared bottom bar on every screen that has it.
-            'body:has(.kk-nav) { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }',
+            'body:has(.kk-nav) { padding-bottom: calc(80px + var(--safe-bottom, 0px)); }',
             '#kk-progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: #2E7D32; z-index: 2147483005; transition: width 6s cubic-bezier(.1,.7,.2,1); }'
         ].join('\n');
         var st = document.createElement('style'); st.id = 'kk-native'; st.textContent = css;
@@ -256,7 +256,7 @@
             host = document.createElement('div');
             host.id = 'kk-toast-host'; host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite');
             // At the top: at the bottom it covered the "Make bill" button.
-            host.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top, 0px));' +
+            host.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(64px + var(--safe-top, 0px));' +
                 'z-index:2147483000;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none';
             (document.body || document.documentElement).appendChild(host);
         }
@@ -485,7 +485,7 @@
         var b = document.createElement('button');
         b.type = 'button';
         b.id = 'kk-staff-banner';
-        b.style.cssText = 'position:fixed;left:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:29;white-space:nowrap;' +
+        b.style.cssText = 'position:fixed;left:12px;bottom:calc(76px + var(--safe-bottom, 0px));z-index:29;white-space:nowrap;' +
             'background:#263238;color:#fff;border:0;border-radius:999px;padding:8px 14px;min-height:40px;font-weight:600;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)';
         b.setAttribute('data-raw', ''); b.innerHTML = icon('lock') + ' ' + esc(t('Staff mode · Unlock'));
         b.onclick = unlockStaffMode;
