@@ -108,6 +108,19 @@ Do grahak banao: "Test Anil" (number ke saath, ₹100 udhar) aur "Test Anil B" (
 | 4 | Udhar list dekho | Test Anil ek hi baar, kul udhar pehle jitna |
 | 5 | Khate me niche "Alag karo" | Dono wapas: ₹100 aur ₹50 |
 
+## A1i. Ek tap me saaman bill me
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Bill kholo (khali), koi packet wala saaman ek baar dabao | Turant 1 juda, koi khidki nahi. Neeche patti me naam aur "Badlo" |
+| 2 | Upar ki patti me wahi saaman (hara) 2 baar aur dabao | Ginti 3, daam 3 guna |
+| 3 | Naam likhkar dhundo, saaman dabao | List band, 1 juda |
+| 4 | Neeche ki patti me "Badlo" dabao | Kitna aur daam badalne ki khidki |
+| 5 | Kilo wala saaman (chini) dabao | Khidki: kilo, gram ya rupaye |
+| 6 | Expired saaman dhundkar dabao | Khidki, laal me "expire" ki tareekh. Apne aap nahi judta |
+| 7 | Stock 0 wala saaman dabao | Judta hai, patti me laal "Stock: 0" |
+| 8 | Khali bill me ek saaman jaldi-jaldi 2 baar dabao | Sirf 1 juda, bill apne aap nahi bana |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

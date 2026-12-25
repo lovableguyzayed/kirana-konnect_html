@@ -50,7 +50,7 @@
         // own_rate: rate typed for this bill (no offer on top, stays when the stock
         // price changes). own_total: "₹20 ka de do", the line total is fixed.
         // dates: {mfg, exp} typed for this bill (yyyy-mm-dd, may be empty); null = as in the stock.
-        // quantity in pieces / kg / litre; amount = the fixed line total, if any
+        // quantity in pieces / kg / litre; amount = the fixed line total, if any -> which line it is now
         add: function (p, quantity, amount) {
             var loose = !!p.is_weight_based, rate = p.sell_price, items = this.read();
             var same = items.filter(function (x) { return !x.custom && String(x.product_id) === String(p.id) && !x.own_rate && !x.own_total; })[0];
@@ -61,6 +61,7 @@
                              unit_price: rate, price: KK.round(amount == null ? rate * quantity : amount), custom: false, own_rate: false, own_total: amount != null });
             }
             this.write(items);
+            return same && amount == null ? items.indexOf(same) : items.length - 1;
         },
         // b as in GET /api/bills/<number>. The bill costs the same as before: where the price or the
         // offer of an item is another one by now, the line keeps the rate that was really paid.
@@ -186,11 +187,11 @@
         w.addEventListener('click', function (e) { if (e.target.closest('[type=submit]')) next = !!e.target.closest('[data-next]'); }, true);
         KK.submit(w.q('form'), function () {
             KK.need(sale.quantity > 0, 'Enter the quantity.');
-            KKCart.add(p, sale.quantity, sale.amount);
+            var line = KKCart.add(p, sale.quantity, sale.amount);
             w.close();
             // On the bill itself the new line is the answer; a message would only cover the search box.
             if (next || !options.done) KK.toast(KK.t('{name} added to the bill', { name: p.name }), 'ok');
-            if (next) KKScan.open(); else if (options.done) options.done(); else if (options.scanned) KK.go('/cart');
+            if (next) KKScan.open(); else if (options.done) options.done(line); else if (options.scanned) KK.go('/cart');
         });
     };
 })();
