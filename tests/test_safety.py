@@ -187,3 +187,18 @@ def test_database_trouble_never_shows_an_address():
     assert say('could not translate host name "ep-geheim.neon.tech" to address') == 'the database server does not exist (deleted, switched off or a wrong address)'
     odd = say('strange at "ep-geheim" ep-geheim.neon.tech (1.2.3.4) user=kk_owner password=npg_x postgresql://kk:npg_x@h/db \'npg_x\' 5432')
     assert odd.startswith('other: Exception strange at') and not any(x in odd for x in ('geheim', 'kk_owner', 'npg_x', '1.2', '5432'))
+
+
+def test_a_phone_of_an_old_shop_does_not_get_into_a_new_one():
+    """A new, empty database gives out shop number 1 again."""
+    from datetime import datetime
+    with app_module.app.app_context():
+        user = app_module.User(owner_name='A', phone='9777700055', shop_name='New', password_hash='x', created_at=datetime(2026, 12, 25, 3, 0, 5))
+        app_module.db.session.add(user)
+        app_module.db.session.commit()
+        number, load = user.id, app_module.load_user
+        assert user.get_id() == f'{number}.0.20261225030005' and load(user.get_id()).id == number
+        for old in (str(number), f'{number}.0', f'{number}.0.20261112010000', f'{number}.1.20261225030005', '', 'x', '0.0.0'):
+            assert load(old) is None, old
+        app_module.db.session.delete(user)
+        app_module.db.session.commit()

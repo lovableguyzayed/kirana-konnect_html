@@ -295,8 +295,11 @@ class User(UserMixin, db.Model):
 
     def get_id(self):
         """What the sign-in cookies hold. A new password starts a new round, so
-        every phone that signed in with the old password is out at once."""
-        return f'{self.id}.{self.login_round}' if self.login_round else str(self.id)
+        every phone that signed in with the old password is out at once. The time
+        the shop was opened is in it, because a new, empty database starts again
+        with shop 1: a phone of the old shop 1 must not get into the new one."""
+        opened = f'{self.created_at:%Y%m%d%H%M%S}' if self.created_at else '0'
+        return f'{self.id}.{self.login_round or 0}.{opened}'
 
     def check_password(self, password):
         """A phone keyboard may add a space at the end or write the first letter
@@ -308,12 +311,11 @@ class User(UserMixin, db.Model):
 
 @login_manager.user_loader
 def load_user(user_id):
-    number, _, login_round = str(user_id).partition('.')
     try:
-        user = db.session.get(User, int(number))
-        return user if user and (user.login_round or 0) == int(login_round or 0) else None
+        user = db.session.get(User, int(str(user_id).partition('.')[0]))
     except ValueError:
         return None
+    return user if user and user.get_id() == str(user_id) else None
 
 # Endpoints reachable without a session. Everything else requires login:
 # pages redirect to /signin, API calls get a 401 JSON response.
@@ -385,7 +387,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-database2"
+APP_VERSION = "2026-12-25-newstart"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
