@@ -136,11 +136,18 @@
         };
     }
     var give = withCustomer('Who is taking udhar?', function (c, done) {
-        var w = amountSheet('Write udhar', c, '<label for="un">' + t('What did they take?') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="un" maxlength="100" autocomplete="off" placeholder="' + t('e.g. milk, bread') + '">', 'Save udhar', 'red'), key = KK.key();
+        var w = amountSheet('Write udhar', c, '<label for="un">' + t('What did they take?') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="un" maxlength="100" autocomplete="off" placeholder="' + t('e.g. milk, bread') + '">', 'Save udhar', 'red'), key = KK.key(), staff = [];
+        KK.live('/api/staff', function (d) { staff = d.staff; }, function () {});
         KK.submit(w.q('form'), function () {
             var amount = KK.num(w.q('#ua').value), note = w.q('#un').value.trim();
             KK.need(amount > 0, 'Enter the udhar amount');
-            return KK.offline.save('udhar', '/api/udhar', { customer_id: c.id, amount: amount, note: note, client_key: key }, c).then(function (d) {
+            return KK.me.then(function (me) {
+                var people = KK.maker.list(staff, me), who = KK.maker.now(people);
+                return who || KK.maker.ask(people, me).then(function (p) { if (p) KK.maker.choose(p.name); return p; });
+            }).then(function (who) {
+                return who && KK.offline.save('udhar', '/api/udhar', { customer_id: c.id, amount: amount, note: note, client_key: key, generated_by: who.name, by_role: who.role || null }, c);
+            }).then(function (d) {
+                if (!d) return;  // nobody was chosen: the sheet stays as it is
                 w.close(); done();
                 result(t('Udhar saved') + ': ' + KK.inr(amount), c, d, function (st) { return LINE(st, c, 'Aaj ka udhar: ' + KK.inr(amount) + (note ? ' (' + note + ')' : ''), d.balance); });
             });

@@ -59,6 +59,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         return [[t('Offer'), lines], [t('Offer') + ' ' + (b.offer_code || ''), whole], [t('Discount'), KK.round((b.discount_amount || 0) - lines - whole)]].filter(x => x[1] > 0.004);
     }
     const offerOn = i => i.offer_off ? t('Offer') + (i.offer_code ? ' ' + i.offer_code : '') : '';
+    const byOf = b => KK.maker.label({ name: b.generated_by, role: b.by_role }, shop);
     const paidHow = b => [[b.cash_amount, 'Cash'], [b.online_amount, 'UPI'], [b.credit_amount, 'Udhar']].filter(x => x[0] > 0.004);
 
     function paint() {
@@ -69,6 +70,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
             <p class="muted c">${[shop.shop_address, shop.phone && t('Phone') + ' ' + shop.phone, b.tax_amount && shop.gst_number && 'GSTIN ' + shop.gst_number].filter(Boolean).map(esc).join('<br>')}</p>
             ${off ? `<p class="stamp">${esc(t('CANCELLED'))}</p>` : ''}
             <p class="line" style="margin-top:8px"><span class="muted">${esc(KK.when(b.created_at))}</span><span>${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span></p>
+            ${b.generated_by ? `<p class="line"><span class="muted">${esc(t('Bill by'))}</span><span id="by">${esc(byOf(b))}</span></p>` : ''}
             ${b.items.map(i => `<div class="itm"><span>${esc(nameOf(i))}<br><span class="muted">${amountOf(i)}${i.item_name === 'Saaman' ? '' : ' × ' + inr(i.unit_price)}${b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''}${datesOf(i) ? '<br>' + esc(datesOf(i)) : ''}</span>${i.offer_off ? `<br><span class="in">${esc(offerOn(i))}</span>` : ''}</span><span>${i.offer_off ? `<s class="was">${inr(i.total_price)}</s> ${inr(i.total_price - i.offer_off)}` : inr(i.total_price)}</span></div>`).join('') || `<p class="muted" style="padding:10px 0">${esc(t('All items were returned.'))}</p>`}
             <div style="border-top:1px solid var(--ink);margin-top:6px;padding-top:4px">
             ${b.discount_amount || roundOf(b) || (b.tax_amount && !b.tax_inclusive) ? line('Items total', inr(b.subtotal)) : ''}
@@ -80,7 +82,6 @@ KK.screen(function ({ KK, document, window, location, history }) {
             ${!off && b.credit_amount > 0 && b.due < b.credit_amount - 0.004 ? line('Still to pay on this bill', inr(b.due), b.due > 0 ? 'out' : 'in') : ''}
             <div id="bal">${off ? '' : total()}</div>
             ${b.returns.length ? `<h3 style="font-size:16px;margin-top:10px">${esc(t('Returned'))}</h3>` + b.returns.map(r => `<p class="line"><span>${esc(/^Bill (cancelled|corrected)$/.test(r.note) ? t(r.note) : r.note || '')}<br><span class="muted">${esc(KK.when(r.at))} · ${esc(t(r.mode === 'udhar' ? 'less udhar' : r.mode === 'upi' ? 'UPI given back' : 'cash given back'))}</span></span><span>${inr(r.amount)}</span></p>`).join('') : ''}
-            ${b.generated_by && b.generated_by !== 'Owner' ? `<p class="muted c" style="margin-top:8px">${esc(t('Bill by'))}: ${esc(b.generated_by)}</p>` : ''}
             <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`);
         $('load').hidden = true; $('view').hidden = false;
         $('waits').hidden = !b.waiting; $('pdf').hidden = !!b.waiting;
@@ -147,6 +148,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         if (off) out.push({ c: t('CANCELLED'), big: 1 });
         out.push({ line: 1 }, { l: b.bill_number ? 'Bill ' + b.bill_number : 'Bill', small: 1 }, { l: KK.when(b.created_at), small: 1 });
         if (b.customer_name && b.customer_name !== 'Walk-in Customer') out.push({ l: t('Customer name') + ': ' + b.customer_name });
+        if (b.generated_by) out.push({ l: t('Bill by') + ': ' + byOf(b), small: 1 });
         out.push({ line: 1 });
         b.items.forEach(i => { out.push({ l: nameOf(i), r: inr(i.total_price), bold: 1 }); if (i.item_name !== 'Saaman') out.push({ l: amountOf(i) + ' × ' + inr(i.unit_price) + (b.tax_amount && i.gst_rate ? ' · GST ' + i.gst_rate + '%' : ''), small: 1 }); if (i.offer_off) out.push({ l: offerOn(i), r: '- ' + inr(i.offer_off), small: 1 }); if (datesOf(i)) out.push({ l: datesOf(i), small: 1 }); });
         out.push({ line: 1 });

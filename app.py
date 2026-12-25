@@ -418,7 +418,7 @@ STAFF_BLOCKED_PAGES = {'profile', 'sales_report', 'staff', 'offers_page', 'setti
                        'account_deletion'}
 STAFF_BLOCKED_API = {
     ('api_sales_data', 'GET'), ('auth_update_profile', 'PUT'), ('auth_change_password', 'POST'),
-    ('staff_api', 'POST'), ('staff_delete', 'DELETE'), ('delete_product', 'DELETE'),
+    ('staff_api', 'POST'), ('staff_change', 'PUT'), ('staff_delete', 'DELETE'), ('delete_product', 'DELETE'),
     ('update_product', 'PUT'), ('update_product', 'PATCH'), ('seed_demo_data', 'POST'),
     ('seed_demo_data', 'DELETE'), ('restore_backup', 'POST'), ('undo_payment', 'POST'),
     ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-one-udhar"
+APP_VERSION = "2026-12-25-bill-maker"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1261,7 +1261,8 @@ class Bill(ShopScoped, db.Model):
     client_key = db.Column(db.String(40))  # one key per sale: a retry never makes a second bill
     
     # Staff and metadata
-    generated_by = db.Column(db.String(100))
+    generated_by = db.Column(db.String(100))  # 'Owner', a name of the team, or 'Staff' (staff mode without names)
+    by_role = db.Column(db.String(50))  # what that person was on that day (Cashier ...); None for the owner
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     include_dates = db.Column(db.Boolean, default=True)  # Whether to show dates on the receipt
     staff_cut = db.Column(db.Float)  # rupees below the normal price, given in staff mode
@@ -1387,9 +1388,10 @@ class ProductPhoto(ShopScoped, db.Model):
 class Staff(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
-    role = db.Column(db.String(50), default='Cashier')  # Owner, Manager, Cashier, Helper
+    role = db.Column(db.String(50), default='Cashier')  # Manager, Cashier, Helper
     phone = db.Column(db.String(15))
     is_active = db.Column(db.Boolean, default=True)
+    absent_on = db.Column(db.Date)  # the day this person did not come: not offered on the bills of that day
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 class Notification(ShopScoped, db.Model):
@@ -2923,7 +2925,7 @@ def add_udhar():
     note = (data.get('note') or '').strip()[:100] or 'Saaman'
     payload, status = save_bill({
         'customer_id': data['customer_id'], 'payment_mode': 'credit', 'subtotal': amount, 'total_amount': amount,
-        'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'), 'age_seconds': data.get('age_seconds'),
+        'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'), 'by_role': data.get('by_role'), 'age_seconds': data.get('age_seconds'),
         'items': [{'name': note, 'quantity': 1, 'unit_price': amount, 'total_price': amount, 'custom': True}]})
     if status in (200, 201):
         payload['balance'] = udhar_balances([int(data['customer_id'])]).get(int(data['customer_id']), 0.0)
@@ -3234,7 +3236,8 @@ def save_bill(data):
             round_off=round_off,
             payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
-            generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
+            generated_by=str(data.get('generated_by') or 'Owner')[:100], by_role=str(data.get('by_role') or '')[:50] or None,
+            include_dates=bool(data.get('include_dates', True)),
             client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None,
             offer_code=code, offer_off=whole_off if code and whole_off else None, replaces=old.bill_number if old else None)
         db.session.add(bill)
@@ -3454,6 +3457,7 @@ def _bill_dict(b):
         'cash_amount': b.cash_amount or 0, 'online_amount': b.online_amount or 0,
         'credit_amount': b.credit_amount or 0, 'due': bill_due(b),
         'staff_cut': None if staff_mode_on() else b.staff_cut,
+        'generated_by': b.generated_by, 'by_role': b.by_role,
         'created_at': utc_iso(b.created_at)
     }
 
@@ -3468,7 +3472,7 @@ def api_get_bill(bill_number):
     return jsonify(dict(
         _bill_dict(bill), success=True, subtotal=bill.subtotal, tax_amount=bill.tax_amount,
         discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive), round_off=bill.round_off,
-        generated_by=bill.generated_by, include_dates=bill.include_dates,
+        include_dates=bill.include_dates,
         offer_code=bill.offer_code, offer_off=bill.offer_off,
         replaces=number_total(Bill.bill_number == bill.replaces) if bill.replaces else None,
         replaced_by=number_total(Bill.replaces == bill.bill_number) if bill.payment_status == 'cancelled' else None,
@@ -4170,30 +4174,53 @@ def export_csv(kind):
         return _csv_response(f'Udhar_{stamp}.csv', ['Customer', 'Phone', 'Address', 'Udhar due (Rs)'], rows)
     return jsonify({'success': False, 'error': 'Unknown export'}), 404
 
+def _staff_dict(s):
+    return {'id': s.id, 'name': s.name, 'role': s.role, 'phone': s.phone, 'absent_on': s.absent_on.isoformat() if s.absent_on else None}
+
+def _staff_input(data, member=None):
+    """(name, role, phone) as typed, or (None, answer). Two of one name could not be told
+    apart on a bill, and 'Owner' / 'Staff' have a meaning of their own there."""
+    name = ' '.join(str(data.get('name') or '').split())[:100]
+    if not name or name.lower() in ('owner', 'staff'):
+        return None, (jsonify({'success': False, 'error': 'Enter the name.'}), 400)
+    same = Staff.query.filter(Staff.is_active.is_(True), db.func.lower(Staff.name) == name.lower())
+    same = same.filter(Staff.id != member.id).first() if member else same.first()
+    if same:
+        return None, (jsonify({'success': False, 'error': f'{same.name} is already in your list'}), 409)
+    return (name, str(data.get('role') or '').strip()[:50] or 'Cashier', str(data.get('phone') or '').strip()[:15] or None), None
+
 @app.route('/api/staff', methods=['GET', 'POST'])
 @once
 def staff_api():
     """List active staff or add a new staff member."""
     if request.method == 'POST':
-        try:
-            data = request.get_json() or {}
-            name = (data.get('name') or '').strip()
-            if not name:
-                return jsonify({'success': False, 'error': 'Staff name is required'}), 400
-            member = Staff(name=name,
-                           role=(data.get('role') or 'Cashier').strip(),
-                           phone=(data.get('phone') or '').strip() or None)
-            db.session.add(member)
-            db.session.commit()
-            return jsonify({'success': True, 'staff': {'id': member.id, 'name': member.name,
-                                                       'role': member.role, 'phone': member.phone}}), 201
-        except Exception as e:
-            db.session.rollback()
-            app.logger.error(f"Staff create error: {type(e).__name__}")
-            return jsonify({'success': False, 'error': 'Could not add staff member'}), 500
-    members = Staff.query.filter_by(is_active=True).order_by(Staff.name).all()
-    return jsonify({'staff': [{'id': s.id, 'name': s.name, 'role': s.role, 'phone': s.phone}
-                              for s in members]})
+        given, problem = _staff_input(request.get_json(silent=True) or {})
+        if problem:
+            return problem
+        member = Staff(name=given[0], role=given[1], phone=given[2])
+        db.session.add(member)
+        db.session.commit()
+        return jsonify({'success': True, 'staff': _staff_dict(member)}), 201
+    return jsonify({'staff': [_staff_dict(s) for s in Staff.query.filter_by(is_active=True).order_by(Staff.name)]})
+
+@app.route('/api/staff/<int:staff_id>', methods=['PUT'])
+def staff_change(staff_id):
+    """Another name, number or post - or {absent: true}: did not come today. That
+    counts for today only; tomorrow the name can be chosen again by itself.
+    Bills keep the name and the post they were made with."""
+    member = db.session.get(Staff, staff_id)
+    if not member or not member.is_active:
+        return jsonify({'success': False, 'error': 'Staff member not found'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'absent' in data:
+        member.absent_on = ist_today() if data['absent'] is True else None
+    else:
+        given, problem = _staff_input(data, member)
+        if problem:
+            return problem
+        member.name, member.role, member.phone = given
+    db.session.commit()
+    return jsonify({'success': True, 'staff': _staff_dict(member)})
 
 @app.route('/api/staff/<int:staff_id>', methods=['DELETE'])
 def staff_delete(staff_id):
@@ -4237,7 +4264,8 @@ BILL_WORDS = {
     'got_cash': ('Paid in cash', 'Cash mila', 'नकद मिला'), 'got_online': ('Paid by UPI / online', 'UPI se mila', 'UPI से मिला'),
     'got_later': ('Udhar paid back', 'Udhar wapas mila', 'उधार वापस मिला'), 'due': ('Still to pay', 'Abhi baaki', 'अभी बाकी'),
     'by': ('Bill made by', 'Bill banaya', 'बिल बनाया'), 'thanks': ('Thank you for shopping with us!', 'Dhanyavaad, phir aaiyega!', 'धन्यवाद, फिर आइएगा!'),
-    'Walk-in Customer': ('Walk-in Customer', 'Aam grahak', 'आम ग्राहक'), 'Saaman': ('Items', 'Saaman', 'सामान'), 'Owner': ('Owner', 'Malik', 'मालिक'),
+    'Walk-in Customer': ('Walk-in Customer', 'Aam grahak', 'आम ग्राहक'), 'Saaman': ('Items', 'Saaman', 'सामान'), 'Owner': ('Owner', 'Malik', 'मालिक'), 'Staff': ('Staff', 'Staff', 'स्टाफ़'),
+    'Cashier': ('Cashier', 'Cashier', 'कैशियर'), 'Helper': ('Helper', 'Helper', 'हेल्पर'), 'Manager': ('Manager', 'Manager', 'मैनेजर'),
     'cash': ('Cash', 'Cash', 'नकद'), 'credit': ('Udhar', 'Udhar', 'उधार'), 'online': ('UPI / online', 'UPI / online', 'UPI / ऑनलाइन'), 'upi': ('UPI', 'UPI', 'UPI'),
     'card': ('Card', 'Card', 'कार्ड'), 'split': ('Part payment', 'Aadha-aadha', 'आधा-आधा'),
     'paid': ('PAID', 'PAISA MILA', 'पैसा मिला'), 'pending': ('UDHAR', 'UDHAR', 'उधार'), 'partial': ('PART PAID', 'KUCH BAAKI', 'कुछ बाकी'), 'cancelled': ('CANCELLED', 'CANCEL', 'रद्द')}
@@ -4395,7 +4423,13 @@ def bill_pdf(bill_number):
     foot = ParagraphStyle('Foot', parent=styles['Normal'], fontSize=9,
                           textColor=GREY, alignment=1, fontName='DejaVu')
     if bill.generated_by:
-        story.append(Paragraph(f"{w('by', end=':')} {w(bill.generated_by) if bill.generated_by == 'Owner' else pdf_text(bill.generated_by)}", foot))
+        # The same words as on the screen (KK.maker.label): Anil (Cashier), Ramesh (Owner)
+        who, role = bill.generated_by, bill.by_role
+        if who == 'Owner' and shop and shop.owner_name:
+            who, role = shop.owner_name, 'Owner'
+        word = lambda key: BILL_WORDS[key][column] if key in ('Owner', 'Staff', 'Cashier', 'Helper', 'Manager') else key
+        # In one piece: brackets around a Hindi word need the font of that word.
+        story.append(Paragraph(f"{w('by', end=':')} " + pdf_text(word(who) + (f' ({word(role)})' if role else '')), foot))
     story.append(Spacer(1, 4))
     story.append(Paragraph(w('thanks'), foot))
 

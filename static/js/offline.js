@@ -114,7 +114,7 @@
         '/api/products': ['items', function (d) { return d.products.map(function (p) { return pickFields(p, ITEM); }); }],
         '/api/customers/with-balance?all=1': ['people', function (d) { return d.customers; }],
         '/api/offer-codes': ['codes', function (d) { return d.codes.map(function (c) { return pickFields(c, ['id', 'code', 'product_id', 'percent', 'rupees', 'min_total', 'ends_on']); }); }],
-        '/api/staff': ['staff', function (d) { return d.staff.map(function (s) { return { name: s.name }; }); }],
+        '/api/staff': ['staff', function (d) { return d.staff.map(function (s) { return pickFields(s, ['name', 'role', 'absent_on']); }); }],
         '/api/dashboard/stats': ['home', function (d) { return pickFields(d, ['total_sales', 'today_cash', 'today_online', 'today_udhar', 'udhar_received_today', 'transaction_count', 'outstanding_amount', 'customers_with_credit', 'total_products', 'total_customers', 'expired_products', 'low_stock_products', 'demo']); }],
         '/api/bills?limit=3': ['bills', function (d) { return d.bills; }]
     };
@@ -305,7 +305,7 @@
 
     // The bill just saved opens at once: this phone knows all of it. It also comes on top of the kept lists.
     function newBill(e, number) {
-        var b = Object.assign(billOf(e), { bill_number: number, waiting: false, customer_id: e.body.customer_id || null, payment_mode: e.body.payment_mode }), row = pickFields(b, ['bill_number', 'customer_id', 'customer_name', 'created_at', 'total_amount', 'payment_mode', 'payment_status']);
+        var b = Object.assign(billOf(e), { bill_number: number, waiting: false, customer_id: e.body.customer_id || null, payment_mode: e.body.payment_mode }), row = pickFields(b, ['bill_number', 'customer_id', 'customer_name', 'created_at', 'total_amount', 'payment_mode', 'payment_status', 'generated_by', 'by_role']);
         return sure.then(function (me) {
             return Promise.all(['bills', 'a /api/bills?page=1&per_page=30&day=today', 'a /api/bills?page=1&per_page=30'].map(function (k, i) {
                 return read(k).then(function (rec) {
@@ -670,7 +670,7 @@
         var b = e.body, credit = udharOf(e), online = b.payment_mode === 'split' ? b.split.online : b.payment_mode === 'online' ? b.total_amount : 0;
         return { bill_number: '', waiting: true, customer_id: null, customer_name: e.customer ? e.customer.name : b.customer_name || 'Walk-in Customer', customer_phone: e.customer ? e.customer.phone : '',
             created_at: new Date(e.at).toISOString(), subtotal: b.subtotal, discount_amount: b.discount_amount, tax_amount: b.tax_amount, tax_inclusive: b.tax_inclusive, round_off: b.round_off, total_amount: b.total_amount, offer_code: b.offer_code, offer_off: b.offer_off,
-            payment_status: credit > 0 ? 'pending' : 'paid', credit_amount: credit, online_amount: online, cash_amount: round(b.total_amount - credit - online), due: credit, generated_by: b.generated_by, returns: [],
+            payment_status: credit > 0 ? 'pending' : 'paid', credit_amount: credit, online_amount: online, cash_amount: round(b.total_amount - credit - online), due: credit, generated_by: b.generated_by, by_role: b.by_role, returns: [],
             items: b.items.map(function (i) { return { item_name: i.name, quantity: i.quantity, unit_price: i.unit_price, total_price: i.total_price, weight: i.weight, unit: i.unit === 'Ltr' ? 'ltr' : i.unit === 'Kg' ? 'kg' : 'pcs', gst_rate: i.gst_rate, mfg_date: dmy(i.mfg_date), exp_date: dmy(i.exp_date), offer_off: i.offer_off, offer_code: i.offer_code ? b.offer_code : null }; }) };
     }
     function bill(key) {  // {bill} while it waits, {number} once it is saved, null when unknown

@@ -7,7 +7,7 @@
 <div class="screen">
 <header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Staff</h1></div></header>
 <main>
-    <p class="muted" style="margin:0 4px 10px">These names can be chosen on a bill, so you know who made it.</p>
+    <p class="muted" style="margin:0 4px 10px">These names can be chosen on a bill, so you know who made it. Somebody who did not come today is not shown there; tomorrow the name is back by itself.</p>
     <div id="list"><div class="sk"></div></div>
     <button type="button" class="btn" id="add">{{ icon('plus') }}Add staff</button>
     <section class="card" style="margin-top:16px"><h2>Giving the phone to a worker?</h2><p>Staff mode hides profit, report, galla and settings behind your PIN. Billing and udhar still work.</p><button type="button" class="btn line-b" id="lock">{{ icon('lock') }}Turn on staff mode</button></section>
@@ -17,22 +17,36 @@
 <script>
 KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc } = KK, ROLES = ['Cashier', 'Helper', 'Manager'];
+    let team = [];
+    const same = id => team.find(s => String(s.id) === id);
+    function show() {
+        KK.put($('list'), team.length ? team.map(s => { const away = KK.maker.away(s), can = s.id != null; return `<section class="list" data-raw style="margin:0 0 10px"><div class="it"><span class="pic${away ? ' r' : ''}">${esc(s.name.charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc([t(s.role), s.phone].filter(Boolean).join(' · '))}</span></span>
+                ${s.phone ? `<a class="ib" href="tel:+91${esc(s.phone.replace(/\D/g, '').slice(-10))}" aria-label="${esc(t('Call'))}">${KK.icon('phone')}</a>` : ''}${can ? `<button type="button" class="ib" data-edit="${s.id}" aria-label="${esc(t('Change'))}">${KK.icon('edit')}</button>` : ''}</div>
+                ${can ? `<div class="seg" style="padding:0 12px 12px"><button type="button" data-id="${s.id}" data-came="1" aria-pressed="${!away}">${esc(t('Came today'))}</button><button type="button" data-id="${s.id}" data-came="0" aria-pressed="${away}">${esc(t('Did not come'))}</button></div>` : ''}</section>`; }).join('') : `<div class="empty" style="padding:20px">${esc(t('No staff added yet.'))}</div>`);
+    }
     function load() {
-        return KK.live('/api/staff?full=1', d => {
-            KK.put($('list'), d.staff.length ? '<div class="list">' + d.staff.map(s => `<div class="it" data-raw><span class="pic">${esc(s.name.charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc([t(s.role), s.phone].filter(Boolean).join(' · '))}</span></span>
-                ${s.phone ? `<a class="ib" href="tel:+91${esc(s.phone.replace(/\D/g, '').slice(-10))}" aria-label="${esc(t('Call'))}">${KK.icon('phone')}</a>` : ''}<button type="button" class="ib" data-id="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t('Remove'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<div class="empty" style="padding:20px">${esc(t('No staff added yet.'))}</div>`);
-        }, e => KK.put($('list'), `<p class="empty">${esc(e.message)}</p>`));
+        return KK.live('/api/staff?full=1', d => { team = d.staff; show(); }, e => { if (!team.length) KK.put($('list'), `<p class="empty">${esc(e.message)}</p>`); });
     }
     $('list').addEventListener('click', async e => {
-        const b = e.target.closest('[data-id]'); if (!b || !await KK.ask(t('Remove {name}?', { name: b.dataset.name }), 'Old bills keep this name.', 'Remove', true)) return;
-        try { await KK.api('/api/staff/' + b.dataset.id, 'DELETE'); load(); } catch (x) { KK.toast(x.message, 'error'); }
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.edit) return form(same(b.dataset.edit));
+        const s = same(b.dataset.id), away = b.dataset.came === '0', was = s && s.absent_on; if (!s || KK.maker.away(s) === away) return;
+        s.absent_on = away ? new Date(Date.now() + 198e5).toISOString().slice(0, 10) : null; show();  // at once; taken back when it could not be saved
+        try { await KK.api('/api/staff/' + s.id, 'PUT', { absent: away }); KK.toast(t(away ? '{name} is not shown on bills today' : '{name} can be chosen on bills', { name: s.name }), 'ok'); }
+        catch (x) { s.absent_on = was; show(); KK.toast(x.message, 'error'); }
     });
-    $('add').onclick = () => {
-        const w = KK.sheet(`<form><h3>${t('Add staff')}</h3><label for="sn">${t('Name')}</label><input id="sn" maxlength="100" autocomplete="off" data-focus><label for="sp">${t('Mobile number')} <span class="muted">${t('(optional)')}</span></label><input id="sp" type="tel" inputmode="numeric" maxlength="15" autocomplete="off">
-            <span class="lbl">${t('Work')}</span><div class="seg" data-role>${ROLES.map((r, i) => `<button type="button" data-r="${r}" aria-pressed="${!i}">${t(r)}</button>`).join('')}</div><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
+    function form(s) {  // a new one, or s to change
+        const w = KK.sheet(`<form><h3>${t(s ? 'Change staff' : 'Add staff')}</h3><label for="sn">${t('Name')}</label><input id="sn" maxlength="100" autocomplete="off"${s ? '' : ' data-focus'}><label for="sp">${t('Mobile number')} <span class="muted">${t('(optional)')}</span></label><input id="sp" type="tel" inputmode="numeric" maxlength="15" autocomplete="off">
+            <span class="lbl">${t('Work')}</span><div class="seg" data-role>${ROLES.map(r => `<button type="button" data-r="${r}" aria-pressed="${r === (s ? s.role : ROLES[0])}">${t(r)}</button>`).join('')}</div><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button>${s ? `<button type="button" class="btn redtext" data-del>${KK.icon('trash')}${t('Remove')}</button>` : ''}</form>`);
         const role = KK.segment(w.q('[data-role]'), 'r');
-        KK.submit(w.q('form'), () => { const name = w.q('#sn').value.trim(); KK.need(name, 'Enter the name.'); return KK.api('/api/staff', 'POST', { name, phone: w.q('#sp').value.trim(), role: role() }).then(() => { w.close(); load(); }); });
-    };
+        if (s) { w.q('#sn').value = s.name; w.q('#sp').value = s.phone || ''; }
+        KK.submit(w.q('form'), () => { const name = w.q('#sn').value.trim(); KK.need(name, 'Enter the name.'); return KK.api('/api/staff' + (s ? '/' + s.id : ''), s ? 'PUT' : 'POST', { name, phone: w.q('#sp').value.trim(), role: role() || (s && s.role) }).then(() => { w.close(); load(); }); });
+        if (s) w.q('[data-del]').onclick = async () => {
+            if (!await KK.ask(t('Remove {name}?', { name: s.name }), 'Old bills keep this name.', 'Remove', true)) return;
+            try { await KK.api('/api/staff/' + s.id, 'DELETE'); w.close(); load(); } catch (x) { KK.toast(x.message, 'error'); }
+        };
+    }
+    $('add').onclick = () => form();
     $('lock').onclick = () => KK.me.then(st => KK.lockStaffMode(st.owner_pin_set)).catch(() => KK.toast('No internet. Please try again.', 'error'));
     load();
     window.addEventListener(KK.offline.EVENT, load);

@@ -503,6 +503,38 @@
                   within: function (page, fn) { return fn(); }, isOpen: function () { return true; } };
 
 
+    // ---------------------------------------------------------------- who makes the bill
+    // The owner, or somebody of the team who came today. This phone remembers the person
+    // until the day is over; one who is away is not offered and never chosen by itself.
+    var BY = 'kk_bill_by', istDay = function () { return new Date(Date.now() + 198e5).toISOString().slice(0, 10); };
+    var maker = {
+        away: function (s) { return !!s.absent_on && s.absent_on === istDay(); },
+        // In staff mode the phone is with the staff: the owner's name is not offered there.
+        list: function (staff, me) {
+            var here = staff.filter(function (s) { return !maker.away(s); });
+            return !me.staff_mode ? [{ name: 'Owner' }].concat(here) : here.length ? here : [{ name: 'Staff' }];
+        },
+        now: function (list) {
+            if (list.length === 1) return list[0];
+            var v = ''; try { v = localStorage.getItem(BY) || ''; } catch (e) {}
+            return list.filter(function (p) { return v === istDay() + '|' + p.name; })[0] || null;
+        },
+        choose: function (name) { try { if (name) localStorage.setItem(BY, istDay() + '|' + name); else localStorage.removeItem(BY); } catch (e) {} },
+        label: function (p, me) {
+            if (p.name === 'Owner') return me && me.owner_name ? me.owner_name + ' (' + t('Owner') + ')' : t('Owner');
+            return p.name === 'Staff' ? t('Staff') : p.name + (p.role ? ' (' + t(p.role) + ')' : '');
+        },
+        ask: function (list, me) {  // -> the person, or null when closed
+            return new Promise(function (resolve) {
+                var w = sheet('<h3>' + esc(t('Who is making the bill?')) + '</h3><p class="muted" style="margin-top:4px">' + esc(t('This phone remembers it for today.')) + '</p><div class="list" style="margin:12px 0 0">' + list.map(function (p, i) {
+                    return '<button type="button" class="it" data-raw data-n="' + i + '"><span class="pic">' + esc(maker.label(p, me).charAt(0).toUpperCase()) + '</span><span class="mid"><span class="t">' + esc(maker.label(p, me)) + '</span></span>' + icon('right') + '</button>';
+                }).join('') + '</div>', { onClose: function (p) { resolve(p || null); } });
+                w.addEventListener('click', function (e) { var b = e.target.closest('[data-n]'); if (b) w.close(list[b.dataset.n]); });
+            });
+        }
+    };
+    window.KK.maker = maker;
+
     // ---------------------------------------------------------------- staff mode
     function pinSheet(title, onSubmit) {
         var w = sheet('<form><h3>' + esc(t(title)) + '</h3><input class="amt" type="password" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="PIN" data-focus style="margin-top:12px;letter-spacing:.4em">' +
@@ -521,14 +553,14 @@
     function unlockStaffMode() {
         pinSheet('Enter owner PIN to unlock', function (pin, fail, done) {
             postJSON('/api/staff-mode/unlock', { pin: pin }).then(function (d) {
-                if (d._ok && d.success) window.KK.offline.changed('/api/staff-mode/unlock', 'POST', d).then(function () { done(); location.reload(); }); else fail(d.error || 'Wrong PIN');
+                if (d._ok && d.success) window.KK.offline.changed('/api/staff-mode/unlock', 'POST', d).then(function () { maker.choose(null); done(); location.reload(); }); else fail(d.error || 'Wrong PIN');
             }).catch(function () { fail('No internet. Please try again.'); });
         });
     }
     function lockStaffMode(pinAlreadySet) {
         function go(pin, fail, done) {
             postJSON('/api/staff-mode/lock', pin ? { pin: pin } : {}).then(function (d) {
-                if (d._ok && d.success) { window.KK.offline.changed('/api/staff-mode/lock', 'POST', d).then(function () { if (done) done(); location.href = '/dashboard'; }); }
+                if (d._ok && d.success) { window.KK.offline.changed('/api/staff-mode/lock', 'POST', d).then(function () { maker.choose(null); if (done) done(); location.href = '/dashboard'; }); }
                 else if (d.need_pin) { pinSheet('Choose a 4-6 digit owner PIN', go); }
                 else if (fail) fail(d.error); else toast(d.error || 'Could not turn on staff mode', 'error');
             });

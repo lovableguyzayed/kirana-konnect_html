@@ -82,6 +82,20 @@ Pehle bina number ke ek grahak banao: "Test Ramesh", aur us par ₹50 udhar likh
 | 4 | Phir "Test Ramesh" banao, is baar bina number, "Nahi, yeh doosra hai" dabao | Doosra Test Ramesh alag bane |
 | 5 | Do phone par ek hi grahak ka paisa ek saath jama karo | Dono phone par baaki udhar ek jaisa, bill par bhi wahi |
 
+## A1g. Bill kisne banaya
+
+Account > Staff me do naam jodo: Anil (Cashier) aur Priya (Helper).
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Priya ke niche "Nahi aaya" dabao | "Aaj bill me Priya ka naam nahi dikhega" |
+| 2 | Naya bill kholo | Upar laal me "Bill kaun bana raha hai?" |
+| 3 | Saaman jodo aur "Bill banao" dabao | Naam poocha jaye: malik aur Anil, Priya nahi |
+| 4 | Anil chuno | Raseed par "Bill banaya: Anil (Cashier)", PDF aur print par bhi |
+| 5 | Agla bill banao | Upar hare me Anil, dobara na pooche |
+| 6 | Home > Udhar diya se udhar likho, phir Bill list dekho | Us line me bhi Anil ka naam |
+| 7 | Agle din Staff kholo | Priya phir se "Aaj aaya" par |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

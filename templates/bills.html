@@ -27,7 +27,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     function row(b) {
         const tag = TAG[b.payment_status], pic = b.payment_status === 'pending' || b.payment_status === 'partial' ? ['r', 'udhar'] : b.payment_mode === 'cash' ? ['', 'cash'] : ['b', 'online'];
         return `<a class="it ${b.payment_status === 'cancelled' ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="pic ${pic[0]}">${KK.icon(pic[1])}</span>
-            <span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}</span></span>
+            <span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}${st.team && b.generated_by ? ' · ' + esc(b.generated_by === 'Owner' || b.generated_by === 'Staff' ? t(b.generated_by) : b.generated_by) : ''}</span></span>
             <span class="end">${inr(b.total_amount)}${tag ? `<br><span class="tagx ${tag[1]}">${esc(t(tag[0]))}</span>` : ''}${b.staff_cut ? `<br><span class="tagx a">${esc(t('Staff'))} −${inr(b.staff_cut)}</span>` : ''}</span></a>`;
     }
     function load(reset) {
@@ -40,6 +40,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         function show(d, kept) {
         if (mine !== turn) return;
         if (reset) st.sum = 0;
+        st.team = st.team || d.bills.some(b => b.generated_by && b.generated_by !== 'Owner');  // only the owner bills: no name in every line
         d.bills.forEach(b => { if (b.payment_status !== 'cancelled') st.sum += b.total_amount; });
         if (reset) KK.put($('list'), d.total ? '<div class="list">' + d.bills.map(row).join('') + '</div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : f === 'today' ? 'No bills today yet' : 'No bills here'))}</b></p></div>`);
         else { $('list').kkHtml = null; $('list').firstElementChild.insertAdjacentHTML('beforeend', d.bills.map(row).join('')); }
