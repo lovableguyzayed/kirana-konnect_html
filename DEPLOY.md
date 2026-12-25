@@ -62,7 +62,8 @@ When it has run well for some days, delete `OLD_DATABASE_URL`.
    paste, then **Save, rebuild, and deploy** ("Save only" changes nothing until
    the next deploy). It must not be the same database as `DATABASE_URL`.
 4. Open the app, wait 2 minutes, open `/healthz`: `"daily_backup"` shows today's
-   date. `off` = not set, `failed` = the string is wrong or Neon did not answer.
+   date. `off: ...` says what is missing, `failed` = the string is wrong or Neon did
+   not answer. `started` and `commit` show whether the last deploy is running.
 
 The first visit of a day starts the copy, one minute later, in the background.
 A shop deleted by its owner is deleted there too.

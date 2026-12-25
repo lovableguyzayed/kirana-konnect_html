@@ -476,7 +476,8 @@ def healthz():
     Visit /healthz to confirm the latest code is deployed and the database is
     reachable - both without needing to log in.
     """
-    info = {'version': APP_VERSION, 'login_type': 'form-post', 'sign_in_key': SIGN_IN_KEY}
+    info = {'version': APP_VERSION, 'login_type': 'form-post', 'sign_in_key': SIGN_IN_KEY,
+            'started': STARTED, 'commit': os.environ.get('RENDER_GIT_COMMIT', '')[:7]}
     try:
         from sqlalchemy import text
         info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'render' if '-postgres.render.com' in (database_url or '') or '@dpg-' in (database_url or '') else 'other'
@@ -3636,7 +3637,18 @@ try:
 except Exception as backup_error:  # a wrong address must not keep the shops closed
     BACKUP = None
     app.logger.error(f"BACKUP_DATABASE_URL is not usable, NO daily backup: {type(backup_error).__name__}")
-_backup = {'next': 0.0, 'state': None if BACKUP else 'wrong address' if os.environ.get('BACKUP_DATABASE_URL') else 'off'}
+def backup_off(env):
+    """Why there is no daily copy, for /healthz: never a name or a value from the settings."""
+    name, address = 'BACKUP_DATABASE_URL', _re.compile(r'postgres(ql)?://|neon\.tech', _re.I)
+    if name in env:
+        return 'wrong address' if env[name].strip() else f'off: {name} is empty'
+    if any(address.search(k) for k in env):
+        return f'off: the address is in the name box. Name: {name}, value: the address'
+    if any('BACKUP' in k.upper() or address.search(v) for k, v in env.items() if k not in ('DATABASE_URL', 'OLD_DATABASE_URL')):
+        return f'off: found under another name, it must be exactly {name}'
+    return f'off: this server got no {name}'
+_backup = {'next': 0.0, 'state': None if BACKUP else backup_off(os.environ)}
+STARTED = ist_now().strftime('%d/%m/%Y %I:%M %p')  # /healthz: did the last deploy really start?
 
 def shop_key(user):
     """Name of a shop in the second database. Not only the id: a new, empty first

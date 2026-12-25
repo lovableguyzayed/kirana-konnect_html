@@ -193,3 +193,16 @@ def test_a_server_error_is_counted_and_saves_nothing_half_done(shop, monkeypatch
     with app_module.app.app_context():
         rows = [(e.place, e.text) for e in app_module.AppError.query]
     assert any('app.py' in p or 'test_daily' in p for p, _ in rows) and not any('Ramesh' in (t or '') or '9876' in (t or '') for _, t in rows)
+
+
+def test_health_page_says_why_there_is_no_copy(client):
+    link = 'postgresql://ann:geheim@ep-x.neon.tech/db'
+    why = lambda **env: app_module.backup_off(dict(env, DATABASE_URL=link, HOME='/root'))
+    assert why() == 'off: this server got no BACKUP_DATABASE_URL'
+    assert why(BACKUP_DATABASE_URL=' ') == 'off: BACKUP_DATABASE_URL is empty'
+    assert why(BACKUP_DATABASE_URL='abc') == 'wrong address'
+    for other in ({'BACKUP_DATABASE_URI': link}, {'backup_database_url': link}, {'NEW': link}, {'BACKUP': 'x'}):
+        assert why(**other) == 'off: found under another name, it must be exactly BACKUP_DATABASE_URL'
+    assert why(**{link: ''}).startswith('off: the address is in the name box')
+    seen = client.get('/healthz').get_json()
+    assert seen['started'][:10] == app_module.ist_today().strftime('%d/%m/%Y') and 'commit' in seen and 'geheim' not in str(seen)
