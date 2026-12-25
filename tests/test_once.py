@@ -113,7 +113,7 @@ def test_keys_go_with_the_shop_and_when_they_are_old(c, flask_app):
     sid = c.get('/api/auth/status').get_json()['shop_id']
     count = lambda: A.SavedOnce.query.filter(A.SavedOnce.shop_id == sid).count()
     with flask_app.app_context():
-        A.SavedOnce.query.filter(A.SavedOnce.shop_id == sid).update({'created_at': datetime.utcnow() - timedelta(days=4)})
+        A.SavedOnce.query.filter(A.SavedOnce.shop_id == sid).update({'created_at': datetime.utcnow() - timedelta(days=61)})
         A.db.session.commit()
     c.post('/api/expenses', json={'amount': 10}, headers=key())
     with flask_app.app_context():

@@ -216,6 +216,8 @@ window.KK_WORDS = {
 
     // ------------------------------------------------ without internet
     'No internet. Bills and udhar are kept on this phone.': ['Internet nahi hai. Bill aur udhar phone me save honge.', 'इंटरनेट नहीं है। बिल और उधार फ़ोन में सेव होंगे।'],
+    'Goods that came are kept on this phone.': ['Aaya hua maal phone me save hoga.', 'आया हुआ माल फ़ोन में सेव होगा।'], 'Expenses are kept on this phone.': ['Kharcha phone me save hoga.', 'खर्चा फ़ोन में सेव होगा।'],
+    'It is removed from this phone. It may already have reached the server, so check the stock or the expenses later.': ['Yeh phone se hat jayegi. Ho sakta hai server par pahunch chuki ho, isliye baad me stock ya kharcha dekh lena.', 'यह फ़ोन से हट जाएगी। हो सकता है सर्वर पर पहुँच चुकी हो, इसलिए बाद में स्टॉक या खर्चा देख लें।'],
     'No internet.': ['Internet nahi hai.', 'इंटरनेट नहीं है।'],
     'The server is not answering yet.': ['Server abhi jawab nahi de raha.', 'सर्वर अभी जवाब नहीं दे रहा।'],
     'The server is not answering yet. Bills and udhar are kept on this phone.': ['Server abhi jawab nahi de raha. Bill aur udhar phone me save honge.', 'सर्वर अभी जवाब नहीं दे रहा। बिल और उधार फ़ोन में सेव होंगे।'],

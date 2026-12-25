@@ -67,16 +67,26 @@ KK.screen(function ({ KK, document, window, location, history }) {
 
     // ---------------------------------------------------------------- expenses
     const cat = KK.segment($('e-cat'), 'c'), mode = KK.segment($('e-mode'), 'm'), range = KK.segment($('e-range'), 'r', () => load.kharcha());
+    // What the server knows, and on top of it what still waits on this phone (offline.js).
+    let known = null, waits = [];
+    function expenses() {
+        const now = iso(Date.now() + IST), mine = waits.filter(x => range() === 'month' ? iso(x.at + IST).slice(0, 7) === now.slice(0, 7) : iso(x.at + IST) === now).reverse();
+        const row = (x, at, note, act) => `<div class="it" data-raw style="padding-right:4px"><span class="mid"><span class="t">${esc(t(x.category))}</span><span class="muted">${esc([x.note, KK.when(at), x.payment_mode === 'upi' ? 'UPI' : t('Cash')].filter(Boolean).join(' · '))}</span>${note}</span><span class="end">${inr(x.amount)}</span><button type="button" class="ib" ${act} aria-label="${esc(t('Delete'))}">${KK.icon('trash')}</button></div>`;
+        const rows = mine.map(x => row(x.body, new Date(x.at).toISOString(), `<span class="tagx w">${esc(t('Only on this phone'))}</span>`, `data-wait="${esc(x.key)}"`)).concat(known.expenses.map(x => row(x, x.created_at, '', `data-id="${x.id}"`)));
+        $('e-total').textContent = known.error ? '–' : inr(KK.round(known.total + mine.reduce((s, x) => s + x.body.amount, 0)));
+        KK.put($('e-list'), (rows.length ? '<div class="list">' + rows.join('') + '</div>' : '') + (known.error ? rows.length ? `<p class="empty">${esc(t('No internet: the older entries are shown when it is back.'))}</p>` : sad(known.error) : rows.length ? '' : `<p class="empty">${esc(t('No expenses here.'))}</p>`));
+    }
+    const look = () => KK.offline.waiting().then(w => { waits = w.filter(x => x.kind === 'expense'); if (known) expenses(); });
     load.kharcha = () => {
-        const asked = range();
-        return KK.live('/api/expenses?day=today' + (asked === 'month' ? '&month=1' : ''), d => {
-            if (asked !== range()) return;
-            $('e-total').textContent = inr(d.total);
-            KK.put($('e-list'), d.expenses.length ? '<div class="list">' + d.expenses.map(x => `<div class="it" data-raw style="padding-right:4px"><span class="mid"><span class="t">${esc(t(x.category))}</span><span class="muted">${esc([x.note, KK.when(x.created_at), x.payment_mode === 'upi' ? 'UPI' : t('Cash')].filter(Boolean).join(' · '))}</span></span><span class="end">${inr(x.amount)}</span><button type="button" class="ib" data-id="${x.id}" aria-label="${esc(t('Delete'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<p class="empty">${esc(t('No expenses here.'))}</p>`);
-        }, e => KK.put($('e-list'), sad(e)));
+        const asked = range(); look();
+        return KK.live('/api/expenses?day=today' + (asked === 'month' ? '&month=1' : ''), d => { if (asked === range()) { known = d; expenses(); } },
+            e => { if (asked === range()) { known = { total: 0, expenses: [], error: e }; expenses(); } });
     };
-    $('e-list').addEventListener('click', async e => { const b = e.target.closest('[data-id]'); if (!b || !await KK.ask('Delete this expense?', '', 'Delete', true)) return; KK.api('/api/expenses/' + b.dataset.id, 'DELETE').then(load.kharcha).catch(x => KK.toast(x.message, 'error')); });
-    KK.submit($('exp'), () => { const v = num($('e-amt').value); KK.need(v > 0, 'Enter the amount'); KK.need(cat(), 'Choose what it was for.'); return KK.api('/api/expenses', 'POST', { amount: v, category: cat(), note: $('e-note').value.trim(), payment_mode: mode() }).then(() => { $('e-amt').value = $('e-note').value = ''; cat.set(''); KK.toast('Expense saved.', 'ok'); load.kharcha(); }); });
+    window.addEventListener('kk-waiting', look);
+    $('e-list').addEventListener('click', async e => {
+        const b = e.target.closest('[data-id]'), w = e.target.closest('[data-wait]'); if (w) return KK.offline.look(waits.find(x => x.key === w.dataset.wait));
+        if (!b || !await KK.ask('Delete this expense?', '', 'Delete', true)) return; KK.api('/api/expenses/' + b.dataset.id, 'DELETE').then(load.kharcha).catch(x => KK.toast(x.message, 'error')); });
+    KK.submit($('exp'), () => { const v = num($('e-amt').value); KK.need(v > 0, 'Enter the amount'); KK.need(cat(), 'Choose what it was for.'); return KK.offline.save('expense', '/api/expenses', { amount: v, category: cat(), note: $('e-note').value.trim(), payment_mode: mode() }, null, {}).then(d => { $('e-amt').value = $('e-note').value = ''; cat.set(''); KK.toast(d.waiting ? 'No internet: kept on this phone. It is sent by itself later.' : 'Expense saved.', 'ok'); load.kharcha(); }); });
 
     // ---------------------------------------------------------------- wholesalers
     const owe = b => b > 0.004 ? `<span class="out">${inr(b)}</span>` : b < -0.004 ? `<span class="in">${esc(t('Advance'))} ${inr(-b)}</span>` : `<span class="in">${esc(t('All paid'))}</span>`;

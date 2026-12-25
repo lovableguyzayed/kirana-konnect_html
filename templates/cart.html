@@ -458,6 +458,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         body.client_key = keyFor(body);
         const send = async () => {
             if (!f) return KK.offline.save('bill', '/api/bills', body, customer);
+            await KK.offline.sync();  // goods that still wait on this phone came before this
             body.customer_id = await KK.offline.realCustomer(customer);
             const d = await KK.api('/api/bills', 'POST', body, 30000);
             await KK.offline.changed('/api/bills/' + f.no + '/cancel', 'POST', d);

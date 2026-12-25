@@ -293,7 +293,7 @@ def once(view):
             db.session.rollback()  # refused: the key is free again
             return answer
         SavedOnce.query.filter_by(key=key).update({'answer': answer.get_data(as_text=True)})
-        SavedOnce.query.filter(SavedOnce.created_at < datetime.utcnow() - timedelta(days=3)).delete()  # phones keep a key for 12 hours
+        SavedOnce.query.filter(SavedOnce.created_at < datetime.utcnow() - timedelta(days=60)).delete()  # an entry can wait on a phone for weeks
         db.session.commit()
         return answer
     return run
@@ -307,7 +307,7 @@ def _saved_before(key):
         db.session.rollback()
         time.sleep(0.2)  # the first request is writing its answer just now
     if row is None or not row.answer:
-        return jsonify({'success': False, 'error': 'This was already saved. It was not added twice.'}), 409
+        return jsonify({'success': False, 'already': True, 'error': 'This was already saved. It was not added twice.'}), 409
     return jsonify(dict(json.loads(row.answer), already=utc_iso(row.created_at)))
 
 # Authentication setup (single-shop instance: one owner account)
@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-one-profit"
+APP_VERSION = "2026-12-25-goods-offline"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1682,7 +1682,7 @@ def expenses_api():
         category = (data.get('category') or 'Other').strip()[:40] or 'Other'
         mode = data.get('payment_mode') if data.get('payment_mode') in ('cash', 'upi') else 'cash'
         e = Expense(category=category, amount=amount, note=(data.get('note') or '').strip()[:200] or None,
-                    payment_mode=mode)
+                    payment_mode=mode, created_at=_made_at(data))
         db.session.add(e)
         db.session.commit()
         return jsonify({'success': True, 'id': e.id}), 201
@@ -2617,8 +2617,11 @@ def product_photo(product_id):
 @once
 def refill_product(product_id):
     """New goods arrived. The bill amount can be given as total_cost (what the
-    shopkeeper reads on the wholesaler's bill) or per unit as cost_price."""
+    shopkeeper reads on the wholesaler's bill) or per unit as cost_price.
+    With age_seconds: typed without internet some time ago. The goods did come, so they
+    are counted in; but what was changed on another phone since then stays."""
     data = request.get_json(silent=True) or {}
+    late, made = data.get('age_seconds') is not None, _made_at(data)
     product = Product.query.filter(Product.id == product_id).with_for_update().first()
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
@@ -2631,14 +2634,21 @@ def refill_product(product_id):
         price = _number(data, 'price', 'Selling price')
         reorder = _number(data, 'reorder_level', 'Low-stock number')
         if staff_mode_on():  # staff may count goods in; prices are the owner's
+            if late and (cost or price or reorder is not None):  # typed by the owner: waits on the phone for the owner
+                db.session.rollback()
+                return jsonify({'success': False, 'staff_mode': True, 'error': 'Owner PIN needed. Ask the shop owner to unlock.'}), 403
             cost = price = reorder = None
+        if late and price and data.get('price_was') is not None and \
+                abs(_number(data, 'price_was', 'Selling price') - ((product.price_per_kg or product.price) if product.is_weight_based else product.price)) > 0.004:
+            price = None
         barcode = _clean_barcode(data.get('barcode'))
         if barcode and barcode != product.barcode:
             clash = _same_product(None, barcode, product.id)
-            if clash:
+            if clash and not late:
                 db.session.rollback()
                 return clash
-            product.barcode = barcode
+            if not clash:
+                product.barcode = barcode
         # What is here already keeps its own buying price and date.
         here = max(product.stock_quantity or 0, 0)
         lots = goods_here([product.id]).get(product.id, [])
@@ -2647,16 +2657,17 @@ def refill_product(product_id):
         elif here > 0:
             lots = [StockIn(product_id=product.id, quantity=here, remaining=here, opening=True, cost_assumed=False,
                             cost_price=product.cost_price or None, expiry_date=product.expiry_date)]
+        newer = any(x.created_at and x.created_at > made and not x.opening for x in lots)
         date = _parse_date(data.get('expiry_date'))
-        if date is None and product.expiry_date and product.expiry_date >= ist_today():
+        if date is None and product.expiry_date and product.expiry_date >= to_ist(made).date():
             date = product.expiry_date  # no date typed: the same as before
         elif date and here <= 0:
             product.offer_percent = None  # only fresh goods now: the near-expiry offer ends
         lots.append(StockIn(product_id=product.id, quantity=quantity, remaining=quantity, opening=False,
-                            cost_price=cost or product.cost_price or None, cost_assumed=not cost, expiry_date=date))
+                            cost_price=cost or product.cost_price or None, cost_assumed=not cost, expiry_date=date, created_at=made))
         db.session.add_all(lots)
         product.stock_quantity = round(here + quantity, 3)
-        if cost:
+        if cost and not newer:
             product.cost_price = cost
         if price:
             _set_sell_price(product, price)

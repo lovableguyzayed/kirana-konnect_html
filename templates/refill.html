@@ -78,13 +78,13 @@ KK.screen(function ({ KK, document, window, location, focus }) {
         KK.need(n > 0, 'Enter how much came.'); KK.need(c === null || c >= 0, 'Buying price must be a number'); KK.need(s > 0, 'Enter the selling price.');
         const body = { quantity: n };
         if (c > 0) body[by() === 'one' ? 'cost_price' : 'total_cost'] = c;
-        if (!$('s').hidden && s !== p.sell_price) body.price = s;
+        if (!$('s').hidden && s !== p.sell_price) { body.price = s; body.price_was = p.sell_price; }
         if (low >= 0 && low !== round(p.reorder_level, 3)) body.reorder_level = low;
         if ($('bar').value.trim() !== (p.barcode || '')) body.barcode = $('bar').value.trim();
         if ($('e').value) body.expiry_date = $('e').value;
         if (one() > s && !await KK.ask('Buying price is more than selling price', 'You will lose money on every sale. Save anyway?', 'Save')) return;
-        const d = await KK.api(`/api/products/${id}/refill`, 'POST', body);
-        KK.toast(t('Stock added. Now: {stock}', { stock: qty(d.product.stock_quantity, u) }), 'ok');
+        const d = await KK.offline.save('refill', `/api/products/${id}/refill`, body, null, { id: p.id, name: p.name, unit: u });
+        KK.toast(d.waiting ? 'No internet: kept on this phone. It is sent by itself later.' : t('Stock added. Now: {stock}', { stock: qty(d.product.stock_quantity, u) }), 'ok');
         location.replace('/product-details?id=' + id);
     });
 });

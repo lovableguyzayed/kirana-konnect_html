@@ -45,6 +45,19 @@ Jo sahi na ho, uska screenshot le lo.
 | 3 | Ek naam chuno, save karo, Home par aao | Munafa kharche jitna kam, neeche "Saaman se munafa − kharcha" |
 | 4 | Woh kharcha delete karo | Munafa pehle jaisa |
 
+## A1d. Bina internet maal aur kharcha
+
+Pehle net chalu rakh kar app ek baar kholo (Home aur Stock), phir phone ka internet band karo.
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Kisi saaman par "Maal aaya", ginti likho, save karo | "phone me save hua", stock turant badha hua |
+| 2 | Usi saaman ka bill banao | Bill ban jaye |
+| 3 | Kharcha likho | List me "Sirf phone me" ke saath dikhe |
+| 4 | Upar wali patti dabao | Teeno entry ki list |
+| 5 | App poori band karke kholo, phir internet chalu karo | "entry server par save ho gayi", patti gayab |
+| 6 | Saaman ka stock aur Kharcha dekho | Stock = pehle + aaya − bika. Kharcha ek hi baar |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

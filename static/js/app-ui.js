@@ -165,6 +165,7 @@
     // Bills, udhar, payments and customers have their own client_key.
     var ADDS = /^\/api\/(expenses|suppliers(\/\d+\/entries)?|products(\/bulk|\/\d+\/refill)?|bills\/[^\/]+\/return|staff|offer-codes)$/, open = null;
     function onceKey(url, body) {
+        if (body && body.client_key) return { key: body.client_key, away: function () {}, answered: function () {} };  // offline.js looks after it
         // Refill: the other boxes are left out when they equal the item, which may be fresh by now.
         var s = url + JSON.stringify(body, /\/refill$/.test(url) ? ['quantity', 'total_cost', 'cost_price', 'expiry_date'] : null), a = 5381, b = 52711, now = Date.now();
         for (var i = 0; i < s.length; i++) { a = (a * 33) ^ s.charCodeAt(i); b = (b * 31) ^ s.charCodeAt(i); }
@@ -200,7 +201,7 @@
                 if (get) { off.keep(url, r.d, asked); return r.d; }
                 // Saved by an earlier try: told together with the screen's own message ("Give back ₹250 cash"),
                 // or alone when the screen says nothing. The lists are asked again.
-                if (r.d.already) { besides = t('This was already saved ({time}). Not added twice.', { time: when(r.d.already) }); setTimeout(function () { var m = besides; besides = ''; if (m) toast(m, 'ok'); }, 600); }
+                if (r.d.already && body.age_seconds === undefined) { besides = t('This was already saved ({time}). Not added twice.', { time: when(r.d.already) }); setTimeout(function () { var m = besides; besides = ''; if (m) toast(m, 'ok'); }, 600); }
                 return off.changed(url, o.method, r.d.already ? {} : r.d).then(function () { return r.d; });
             }
             var e = new Error(serverText(r.d.error || 'Something went wrong. Please try again.')); e.data = r.d; e.status = r.status; throw e;
@@ -496,7 +497,7 @@
     }
     document.addEventListener('error', function (e) { var x = e.target; if (x && x.parentNode && x.tagName === 'IMG' && /^ph( |$)/.test(x.parentNode.className)) x.remove(); }, true);
 
-    window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
+    window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key, once: onceKey,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
                   whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, price: price, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle, watch: watch,
                   within: function (page, fn) { return fn(); }, isOpen: function () { return true; } };
