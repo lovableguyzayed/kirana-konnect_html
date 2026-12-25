@@ -60,12 +60,17 @@
     // Injected as early as possible (this script is in <head>).
     (function nativeFeel() {
         var css = [
-            // Smooth native-style screen changes (Chrome/Android WebView 126+).
+            // Native-style screen changes (Chrome/Android WebView 126+): the bottom tabs
+            // simply change, a new screen comes in from the right, Back goes the other way.
             '@view-transition { navigation: auto; }',
-            '::view-transition-old(root) { animation: 120ms ease-out both kkFadeOut; }',
-            '::view-transition-new(root) { animation: 200ms cubic-bezier(.2,.8,.2,1) both kkSlideIn; }',
+            '::view-transition-old(root) { animation: 60ms linear both kkFadeOut; }',
+            '::view-transition-new(root) { animation: 90ms linear both kkFadeIn; }',
+            'html:active-view-transition-type(in)::view-transition-new(root) { animation: 170ms cubic-bezier(.2,.8,.2,1) both kkIn; }',
+            'html:active-view-transition-type(back)::view-transition-new(root) { animation: 170ms cubic-bezier(.2,.8,.2,1) both kkBack; }',
             '@keyframes kkFadeOut { to { opacity: 0; } }',
-            '@keyframes kkSlideIn { from { opacity: 0; transform: translateX(6%); } }',
+            '@keyframes kkFadeIn { from { opacity: 0; } }',
+            '@keyframes kkIn { from { opacity: 0; transform: translateX(8%); } }',
+            '@keyframes kkBack { from { opacity: 0; transform: translateX(-8%); } }',
             '::view-transition-group(kk-nav) { animation: none; }',
             'html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }',
             'body { overscroll-behavior-y: contain; }',
@@ -79,9 +84,19 @@
         ].join('\n');
         var st = document.createElement('style'); st.id = 'kk-native'; st.textContent = css;
         (document.head || document.documentElement).appendChild(st);
-        // Prefetch a screen as soon as a finger touches its link, so it opens instantly.
+        var TAB = /^\/(dashboard|inventory|cart|pending-credits)$/;
+        window.addEventListener('pagereveal', function (e) {
+            try {
+                var a = window.navigation && navigation.activation; if (!e.viewTransition || !a) return;
+                var back = a.navigationType === 'traverse' && a.from && a.entry.index < a.from.index;
+                if (back) e.viewTransition.types.add('back');
+                else if (!(a.from && TAB.test(new URL(a.from.url).pathname) && TAB.test(location.pathname))) e.viewTransition.types.add('in');
+            } catch (x) {}
+        });
+        // The first visit, before the screens are on this phone (sw.js): fetch a screen
+        // as soon as a finger touches its link.
         try {
-            if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
+            if (!(navigator.serviceWorker && navigator.serviceWorker.controller) && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
                 var sr = document.createElement('script'); sr.type = 'speculationrules';
                 sr.textContent = JSON.stringify({ prefetch: [{ source: 'document', eagerness: 'moderate',
                     where: { and: [{ href_matches: '/*' },
@@ -97,13 +112,15 @@
         window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
     }
 
-    // Thin progress bar while the next screen loads (instant feedback on tap).
+    // Thin progress bar, only while the next screen has to come from the server:
+    // one that is on this phone is there before the bar would show.
+    var barTimer = null;
     function startProgress() {
         var b = document.getElementById('kk-progress');
         if (!b) { b = document.createElement('div'); b.id = 'kk-progress'; document.body.appendChild(b); }
         b.style.width = '0'; void b.offsetWidth; b.style.width = '85%';
     }
-    window.addEventListener('beforeunload', function () { if (document.body) startProgress(); });
+    window.addEventListener('beforeunload', function () { if (document.body) barTimer = setTimeout(startProgress, 400); });
 
     // Back/Forward restored a screen from memory: make sure the user is still
     // signed in (after Logout, Back must not show private data) and refresh
@@ -111,7 +128,7 @@
     var hiddenAt = Date.now();
     window.addEventListener('pagehide', function () { hiddenAt = Date.now(); });
     window.addEventListener('pageshow', function (e) {
-        var bar = document.getElementById('kk-progress'); if (bar) bar.remove();
+        clearTimeout(barTimer); var bar = document.getElementById('kk-progress'); if (bar) bar.remove();
         if (!e.persisted) return;
         if (/^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash)?$/.test(location.pathname)) return;
         fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
@@ -122,7 +139,28 @@
             }).catch(function () {});
     });
 
+    // Back opens a screen where it was left. The Android app does not keep screens in
+    // memory, so the place is written down when leaving (and used once there is something
+    // to scroll: KK.live calls settle() after every paint).
+    var goal = null;
+    try {
+        var how = performance.getEntriesByType('navigation')[0];
+        if (how && how.type === 'back_forward' && history.state && history.state.kkY > 0) goal = history.state.kkY;
+    } catch (e) {}
+    window.addEventListener('pagehide', function () { try { history.replaceState(Object.assign({}, history.state, { kkY: Math.round(window.scrollY) }), ''); } catch (e) {} });
+    ['touchstart', 'wheel', 'keydown'].forEach(function (x) { window.addEventListener(x, function () { goal = null; }, { passive: true, once: true }); });
+    // more() draws further rows of a long list; false when there are none left.
+    function settle(more) {
+        if (goal === null) return;
+        var root = document.documentElement;
+        while (more && root.scrollHeight < goal + window.innerHeight && more() !== false);
+        if (root.scrollHeight >= goal + window.innerHeight - 4) { window.scrollTo(0, goal); goal = null; }
+    }
+
     // ---------------------------------------------------------------- small tools
+    // Sets the inside of an element only when it is different: no flicker when the
+    // server says the same as this phone. True when something changed.
+    function put(el, html) { if (el.kkHtml === html) return false; el.kkHtml = html; el.innerHTML = html; return true; }
     function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
     function icon(name, extra) { return '<svg class="i" aria-hidden="true"' + (extra || '') + '><use href="' + (window.KK_ICONS || '/static/img/icons.svg') + '#' + name + '"/></svg>'; }
     // A typed number: accepts "1,200", "₹50" and Hindi digits. NaN when empty.
@@ -159,7 +197,7 @@
     // can be shown as it is (err.data = the server's answer, err.offline).
     // Without internet, lists come from the copy on this phone (offline.js).
     function api(url, method, body, ms) {
-        var get = !method || method === 'GET', off = window.KK.offline, o = { method: method || 'GET', headers: {} };
+        var get = !method || method === 'GET', off = window.KK.offline, asked = Date.now(), o = { method: method || 'GET', headers: {} };
         if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
         function lost() { var e = new Error(t(get ? 'No internet. Please try again.' : 'No internet. NOT saved - please try again.')); e.offline = true; return e; }
         if (get && /\/new-/.test(url)) return off.get(url, true).then(function (d) { if (d) return d; var e = new Error(t('Customer not found')); e.status = 404; throw e; });
@@ -173,7 +211,10 @@
             if (r.status === 401) { location.href = '/logout?again=1';  // also clears the screens kept on this phone
                 return new Promise(function () {}); }
             off.online();
-            if (r.ok && r.d.success !== false) { if (get) off.keep(url, r.d); else off.changed(url); return r.d; }
+            if (r.ok && r.d.success !== false) {
+                if (get) { off.keep(url, r.d, asked); return r.d; }
+                return off.changed(url, o.method, r.d).then(function () { return r.d; });
+            }
             var e = new Error(serverText(r.d.error || 'Something went wrong. Please try again.')); e.data = r.d; e.status = r.status; throw e;
         });
     }
@@ -443,7 +484,7 @@
 
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
-                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic };
+                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle };
 
 
     // ---------------------------------------------------------------- staff mode
@@ -464,14 +505,14 @@
     function unlockStaffMode() {
         pinSheet('Enter owner PIN to unlock', function (pin, fail, done) {
             postJSON('/api/staff-mode/unlock', { pin: pin }).then(function (d) {
-                if (d._ok && d.success) { done(); location.reload(); } else fail(d.error || 'Wrong PIN');
+                if (d._ok && d.success) window.KK.offline.changed('/api/staff-mode/unlock', 'POST', d).then(function () { done(); location.reload(); }); else fail(d.error || 'Wrong PIN');
             }).catch(function () { fail('No internet. Please try again.'); });
         });
     }
     function lockStaffMode(pinAlreadySet) {
         function go(pin, fail, done) {
             postJSON('/api/staff-mode/lock', pin ? { pin: pin } : {}).then(function (d) {
-                if (d._ok && d.success) { if (done) done(); location.href = '/dashboard'; }
+                if (d._ok && d.success) { window.KK.offline.changed('/api/staff-mode/lock', 'POST', d).then(function () { if (done) done(); location.href = '/dashboard'; }); }
                 else if (d.need_pin) { pinSheet('Choose a 4-6 digit owner PIN', go); }
                 else if (fail) fail(d.error); else toast(d.error || 'Could not turn on staff mode', 'error');
             });

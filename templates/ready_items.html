@@ -83,8 +83,8 @@
     KK.me.then(st => {
         shop = st.shop_id;
         try { const old = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (old && old.shop === shop) { pick = Object.assign(old.pick, pick); paint(); } } catch (e) {}
-        return KK.api('/api/products');
-    }).then(d => { have = new Set(d.products.map(p => p.name.toLowerCase())); all.forEach(x => { if (own(x)) delete pick[x.name]; }); paint(); }).catch(() => {});
+        return KK.live('/api/products', d => { have = new Set(d.products.map(p => p.name.toLowerCase())); all.forEach(x => { if (own(x)) delete pick[x.name]; }); paint(); });
+    }).catch(() => {});
 })();
 </script>
 </body>

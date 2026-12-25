@@ -28,18 +28,21 @@
             <span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}</span></span>
             <span class="end">${inr(b.total_amount)}${tag ? `<br><span class="tagx ${tag[1]}">${esc(t(tag[0]))}</span>` : ''}${b.staff_cut ? `<br><span class="tagx a">${esc(t('Staff'))} −${inr(b.staff_cut)}</span>` : ''}</span></a>`;
     }
-    async function load(reset) {
+    function load(reset) {
         const mine = ++turn, f = filter();
-        if (reset) { st.page = 1; st.sum = 0; $('more').hidden = true; $('list').innerHTML = '<div class="sk"></div><div class="sk"></div><div class="sk"></div>'; }
+        if (reset) { st.page = 1; $('more').hidden = true; KK.put($('list'), '<div class="sk"></div><div class="sk"></div><div class="sk"></div>'); }
         const p = new URLSearchParams({ page: st.page, per_page: 30 });
         if (st.q) p.set('q', st.q); if (f === 'today') p.set('day', 'today'); else if (f !== 'all') p.set('status', f);
-        let d; try { d = await KK.api('/api/bills?' + p); }
-        catch (e) { if (mine !== turn) return; if (reset) $('list').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`; else { st.page--; KK.toast(e.message, 'error'); } return; }
+        const failed = e => { if (mine !== turn) return; if (reset) KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`); else { st.page--; KK.toast(e.message, 'error'); } };
+        if (reset) KK.live('/api/bills?' + p, show, failed); else KK.api('/api/bills?' + p).then(show, failed);
+        function show(d) {
         if (mine !== turn) return;
+        if (reset) st.sum = 0;
         d.bills.forEach(b => { if (b.payment_status !== 'cancelled') st.sum += b.total_amount; });
-        if (reset) $('list').innerHTML = d.total ? '<div class="list"></div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : f === 'today' ? 'No bills today yet' : 'No bills here'))}</b></p></div>`;
-        if (d.total) $('list').firstElementChild.insertAdjacentHTML('beforeend', d.bills.map(row).join(''));
+        if (reset) KK.put($('list'), d.total ? '<div class="list">' + d.bills.map(row).join('') + '</div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : f === 'today' ? 'No bills today yet' : 'No bills here'))}</b></p></div>`);
+        else { $('list').kkHtml = null; $('list').firstElementChild.insertAdjacentHTML('beforeend', d.bills.map(row).join('')); }
         $('count').textContent = d.total ? (d.total === 1 ? t('1 bill') : t('{n} bills', { n: d.total })) : ''; $('sum').textContent = d.total && d.pages <= 1 ? inr(st.sum) : ''; $('more').hidden = st.page >= d.pages;
+        }
     }
     let timer;
     $('q').addEventListener('input', e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value.trim(); if (st.q && filter() === 'today') filter.set('all'); load(true); }, 300); });

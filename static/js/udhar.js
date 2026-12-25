@@ -77,7 +77,7 @@
             }
             paint([]); list.innerHTML = '<div class="sk" style="margin:10px"></div><div class="sk" style="margin:10px"></div>';
             // Those who took udhar last come first: they are the regular ones.
-            KK.api('/api/customers/with-balance?all=1').then(function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }); loaded = true; search(); }).catch(function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+            KK.live('/api/customers/with-balance?all=1', function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }); loaded = true; search(); }, function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
             input.addEventListener('input', search);
             w.addEventListener('click', function (e) {
                 var b = e.target.closest('button'); if (!b) return;

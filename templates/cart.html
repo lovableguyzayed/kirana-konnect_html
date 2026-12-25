@@ -328,24 +328,26 @@
         if (st.gst_number) { gstKind.set(st.gst_inclusive === false ? 'out' : 'in'); try { $('gst').checked = localStorage.getItem('kk_gst_bill') === '1'; } catch (e) {} $('gst-box').hidden = !$('gst').checked; $('gst-open').setAttribute('aria-expanded', $('gst').checked); }
         paint();
     }).catch(() => {});
-    KK.api('/api/staff').then(d => {
-        if (!d.staff.length) return;
+    KK.live('/api/staff', d => {
+        $('by-box').hidden = !d.staff.length; if (!d.staff.length) return;
         let last = ''; try { last = localStorage.getItem('kk_bill_by') || ''; } catch (e) {}
-        $('by-box').hidden = false;
-        $('by').innerHTML = `<option value="Owner">${esc(t('Owner'))}</option>` + d.staff.map(s => `<option${s.name === last ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
+        KK.put($('by'), `<option value="Owner">${esc(t('Owner'))}</option>` + d.staff.map(s => `<option${s.name === last ? ' selected' : ''}>${esc(s.name)}</option>`).join(''));
         $('by').onchange = () => { try { localStorage.setItem('kk_bill_by', $('by').value); } catch (e) {} };
-    }).catch(() => {});
+    });
 
     // Prices follow the stock list until the shopkeeper changes a line by hand.
-    KK.api('/api/products').then(d => {
+    // kept = the list of this phone: enough to search and add, but only the server's
+    // answer changes or removes what is already on the bill.
+    KK.live('/api/products', (d, kept) => {
         all = d.products; all.forEach(p => { stock[p.id] = p; });
         best = all.filter(p => !p.is_expired && (p.sold || p.stock_quantity > 0)).sort((a, b) => (b.sold || 0) - (a.sold || 0)).slice(0, 40);
+        if (kept) { paint(); find(); return; }
         let gone = 0;
         items = items.filter(x => { if (x.custom || !x.product_id || stock[x.product_id]) return true; gone++; return false; });
         items.forEach(x => { const p = stock[x.product_id]; if (p && !x.own_rate && !x.own_total) { x.name = p.name; x.unit_price = p.sell_price; x.price = round(p.sell_price * x.quantity); } });
         if (gone) KK.toast('An item was removed because it is no longer in your stock.', 'error');
         save(); find();
-    }).catch(e => KK.toast(e.message, 'error'));
+    }, e => KK.toast(e.message, 'error'));
 
     // ---------------------------------------------------------------- save the bill
     // The same bill keeps the same key until it is saved: a second tap, or a

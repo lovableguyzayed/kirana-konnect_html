@@ -44,15 +44,18 @@
         const cost = c || p.cost_price, g = cost ? s - cost : null;
         $('gain').textContent = g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)); $('gain').className = 'hint ' + (g < 0 ? 'out' : 'in');
     }
-    KK.api('/api/products/' + id).then(d => {
+    // The second time (the server's answer) a box that was already typed in stays as it is.
+    const set = (x, v) => { const e = $(x); if (p === null || e.value === e.dataset.was) { e.value = v; e.dataset.was = e.value; } };
+    KK.live('/api/products/' + id, d => {
+        const first = p === null; set('s', d.product.sell_price); set('low', round(d.product.reorder_level, 3)); set('bar', d.product.barcode || '');
         p = d.product; u = KKItems.unit(p);
         $('pic').innerHTML = KK.pic(p, 'mid'); $('name').textContent = p.name;
-        if (u) { $('size').hidden = false; $('s-big').textContent = t(u === 'L' ? 'Litre' : 'Kilo (kg)'); $('s-small').textContent = t(u === 'L' ? 'ml' : 'Gram'); } $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); $('unit').textContent = '(' + (u || t('pieces')) + ')';
+        if (u && first) { $('size').hidden = false; $('s-big').textContent = t(u === 'L' ? 'Litre' : 'Kilo (kg)'); $('s-small').textContent = t(u === 'L' ? 'ml' : 'Gram'); } $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); if (first) $('unit').textContent = '(' + (u || t('pieces')) + ')';
         $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') }); $('s-label').textContent = t('Selling price') + ' (₹' + (u ? ' / ' + u : '') + ')';
-        $('s').value = p.sell_price; $('low').value = round(p.reorder_level, 3); $('bar').value = p.barcode || ''; $('up').href = '/product-details?id=' + p.id;
-        $('load').hidden = true; $('f').hidden = false; paint(); $('n').focus();
+        $('up').href = '/product-details?id=' + p.id;
+        $('load').hidden = true; $('f').hidden = false; paint(); if (first) $('n').focus();
         KK.me.then(st => { if (st.staff_mode) document.querySelectorAll('#money,#s,#s-label,#gain,#low,[for=low]').forEach(x => { x.hidden = true; }); }).catch(() => {});
-    }).catch(e => {
+    }, e => {
         if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
         else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
     });

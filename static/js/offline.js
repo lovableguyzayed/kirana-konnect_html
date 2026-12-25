@@ -3,17 +3,23 @@
  *
  *  1. The last known items, customers and shop details are kept on this phone,
  *     so Home, Bill, Stock and Udhar open without internet.
+ *     They also show first with internet, so a screen never waits for a slow
+ *     server: KK.live() paints what is known here, then the server's answer.
+ *     What was just changed on this phone is not shown from an old copy.
  *  2. A bill, udhar or payment made without internet waits on this phone and is
  *     sent by itself later. Each entry has its own key: when the first try did
  *     reach the server and only the answer got lost, it is not saved twice.
  *
  * A waiting entry leaves this phone only after the server has saved it, or when
  * the shopkeeper removes it. It belongs to one shop and is only sent while that
- * shop is signed in. Buying prices and profit are never kept here.
+ * shop is signed in. Buying prices, profit and the galla are never kept in the
+ * lists here; the last answers of those screens stay in the memory of the open
+ * app only (sessionStorage) and go when staff mode starts or somebody signs out.
  */
 (function () {
     'use strict';
     var t = KK.t, esc = KK.esc, round = KK.round;
+    var OLD = 'kk_old', MEMORY = 'kk1 ';  // localStorage: names of lists that are out of date; sessionStorage: answers for the owner only
     var EVENT = 'kk-synced', WAIT_MS = 12000, used = false, usedAt = 0, sending = null, count = 0, bad = 0;
 
     // ---------------------------------------------------------------- storage
@@ -36,7 +42,7 @@
     }
     function read(k) { return run('keep', 'readonly', function (s) { return s.get(k); }).catch(function () { return null; }); }
     function write(k, shop, data) { return run('keep', 'readwrite', function (s) { s.put({ k: k, shop: shop, at: Date.now(), data: data }); }).catch(function () {}); }
-    function forgetShop() { return run('keep', 'readwrite', function (s) { s.clear(); }).catch(function () {}); }
+    function forgetShop() { forgetPrivate(); mark(null); return run('keep', 'readwrite', function (s) { s.clear(); }).catch(function () {}); }
     // The server shows these only to somebody who is signed out: the kept lists go
     // (entries that still have to be sent stay).
     if (/^\/(signin|login|signup)$/.test(location.pathname)) forgetShop();
@@ -60,22 +66,36 @@
     }
     function status() {
         return timed('/api/auth/status', {}, 8000).then(function (r) { return JSON.parse(r.text); }).then(function (me) {
-            if (!me.authenticated) { forgetShop(); return me; }
+            if (!me.authenticated) return forgetShop().then(function () { return me; });
             return read('me').then(function (old) {
                 var other = old && old.shop !== me.shop_id, locked = old && !!old.data.staff_mode !== !!me.staff_mode;
-                return (other || locked ? forgetShop() : Promise.resolve()).then(function () { write('me', me.shop_id, me); if (locked) refresh(me.shop_id); return me; });
+                return (other || locked ? forgetShop() : Promise.resolve()).then(function () { return write('me', me.shop_id, me); })
+                    .then(function () { mark(['me'], true); if (locked) refresh(me.shop_id); return me; });
             });
         });
     }
     var PUBLIC = /^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash|pricing)?$/;
-    // Asked once per screen and shared: KK.me.then(...). me.offline = the last known answer.
-    KK.me = PUBLIC.test(location.pathname) ? new Promise(function () {}) : status().catch(function (e) {
-        return read('me').then(function (rec) {
+    // The server's own answer, asked once per screen.
+    var sure = PUBLIC.test(location.pathname) ? new Promise(function () {}) : status();
+    sure.catch(function () {});
+    // For the screens: KK.me.then(...). The last known answer at once, while the server
+    // is asked; me.offline = known from this phone only, the server did not answer.
+    KK.me = PUBLIC.test(location.pathname) ? sure : read('me').then(function (rec) {
+        if (rec && !isOld('me')) { compare(rec); return rec.data; }
+        return sure.catch(function (e) {
             if (!rec) throw e;
             goneOffline();
             return Object.assign({}, rec.data, { offline: true });
         });
     });
+    function compare(rec) {
+        sure.then(function (me) {
+            if (!me.authenticated) location.href = '/logout?again=1';
+            else if (me.shop_id !== rec.shop || !!me.staff_mode !== !!rec.data.staff_mode) location.reload();
+        }, goneOffline);
+    }
+    // Screens of the owner open from this phone too, so staff are sent away here (the server does not answer them either).
+    if (/^\/(profile|sales-report|khata|staff)$/.test(location.pathname)) KK.me.then(function (me) { if (me.staff_mode) location.replace('/dashboard?locked=1'); }).catch(function () {});
     KK.me.catch(function () {});
 
     // ---------------------------------------------------------------- what is kept
@@ -89,27 +109,137 @@
         '/api/bills?limit=3': ['bills', function (d) { return d.bills; }]
     };
     function kept(url) { return !!KEEP[url] || /^\/api\/(search-customers\?|products\?barcode=|customer\/|customers\/[^/]+\/ledger$)/.test(url); }
-    function keep(url, d) {
-        if (KEEP[url]) KK.me.then(function (me) { if (!me.offline && me.shop_id) return write(KEEP[url][0], me.shop_id, KEEP[url][1](d)); }).catch(function () {});
-    }
-
-    // Lists change by adding or editing (DIRTY) and on other phones: fetched again
-    // when needed, else at most every 3 hours to save mobile data.
-    var DIRTY = 'kk_lists_old', LISTS = ['/api/products', '/api/customers/with-balance?all=1', '/api/staff', '/api/dashboard/stats'];
-    function changed(url) { if (/^\/api\/(products|customers|staff|restore|seed-demo|offers|bills\/|payments\/|udhar\/)/.test(url)) try { localStorage.setItem(DIRTY, KK.key()); } catch (e) {} }
-    function refresh(shop) {
-        var old = null; try { old = localStorage.getItem(DIRTY); } catch (e) {}
-        Promise.all(LISTS.map(function (url) {
-            return read(KEEP[url][0]).then(function (rec) { if (old || !rec || rec.shop !== shop || Date.now() - rec.at > 3 * 36e5) return KK.api(url); });
-        })).then(function () {  // the mark goes only when all have arrived and nothing changed meanwhile
-            if (old && localStorage.getItem(DIRTY) === old) localStorage.removeItem(DIRTY);
+    // The last answers of other screens, to show something at once the next time.
+    // Record 'a ' + address. Not for searches.
+    var LAST = /^\/api\/(bills\/[^/]+$|bills\?(?!.*[?&]q=)page=1&|customers\/\d+\/ledger$|notifications$)/;
+    // Only for the owner's eyes: in the memory of the open app, never on the phone.
+    var PRIVATE = /^\/api\/(sales-data|daybook|expenses|suppliers|products\/\d+$|staff\?)/;
+    var TODAY = /today|sales-data|daybook|expenses/;  // says nothing any more the next day
+    function forgetPrivate() { try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf(MEMORY) === 0) sessionStorage.removeItem(k); }); } catch (e) {} }
+    function forgetLast() { return run('keep', 'readwrite', function (s) { s.delete(IDBKeyRange.bound('a ', 'a!')); }).catch(function () {}); }
+    var changedAt = 0;
+    // asked = when the question went out: an answer from before a change on this phone is not kept.
+    function keep(url, d, asked) {
+        var rule = KEEP[url], last = LAST.test(url), mine = PRIVATE.test(url);
+        if (!rule && !last && !mine) return;
+        sure.then(function (me) {
+            if (!me.shop_id || asked < changedAt) return;
+            if (rule) return write(rule[0], me.shop_id, rule[1](d)).then(function () { mark([rule[0]], true); if (rule[0] === 'home') recall(d); });
+            if (last) return write('a ' + url, me.shop_id, d);
+            if (!me.staff_mode) try { sessionStorage.setItem(MEMORY + url, JSON.stringify({ shop: me.shop_id, at: Date.now(), data: d })); } catch (e) { forgetPrivate(); }
         }).catch(function () {});
     }
+
+    var asking = {};  // one question at a time for the same list
+    function list(url) { return asking[url] = asking[url] || KK.api(url).finally(function () { delete asking[url]; }); }
+    // Home's numbers tell when items, customers or udhar were changed on another phone:
+    // then the kept list does not add up to them any more.
+    function recall(d) {
+        function check(name, url, same) { read(name).then(function (rec) { if (!rec || !same(rec.data)) return list(url); }).catch(function () {}); }
+        check('items', '/api/products', function (l) {
+            return l.length === d.total_products && l.filter(function (p) { return (p.stock_quantity || 0) <= (p.reorder_level || 0); }).length === d.low_stock_products;
+        });
+        check('people', '/api/customers/with-balance?all=1', function (l) {
+            return l.length === d.total_customers && Math.abs(l.reduce(function (sum, c) { return sum + (c.balance > 0.004 ? c.balance : 0); }, 0) - d.outstanding_amount) < 0.02;
+        });
+    }
+
+    // Lists that are known to be out of date (changed here, not fetched again yet):
+    // they are not shown first. Remembered across screens.
+    var EVERY = ['items', 'people', 'staff', 'home', 'bills', 'me'];
+    function olds() { try { return JSON.parse(localStorage.getItem(OLD) || '[]'); } catch (e) { return []; } }
+    function isOld(name) { return olds().indexOf(name) >= 0; }
+    function mark(names, fine) {  // mark(null) = nothing is kept, so nothing is old
+        try {
+            var l = names ? olds().filter(function (x) { return names.indexOf(x) < 0; }) : [];
+            if (names && !fine) l = l.concat(names);
+            if (l.length) localStorage.setItem(OLD, JSON.stringify(l)); else localStorage.removeItem(OLD);
+        } catch (e) {}
+    }
+    // Every change the server has saved. One item or customer: its new state is in the
+    // answer and goes straight into the kept list. Anything else: the list is old now.
+    // Resolves when the phone knows, so that the next screen is right.
+    function changed(url, method, d) {
+        var m, one = (m = /^\/api\/(products|customers)(?:\/(\d+)(?:\/(?:refill|photo))?)?$/.exec(url)) && m;
+        if (/^\/api\/notifications\//.test(url)) return run('keep', 'readwrite', function (s) { s.delete('a /api/notifications'); }).catch(function () {});
+        changedAt = Date.now(); forgetPrivate();
+        // A new bill, udhar or payment: follow() puts it into the lists.
+        if (method === 'POST' && /^\/api\/(bills|udhar|payments|udhar\/old)$/.test(url)) return Promise.resolve();
+        if (one) return Promise.all([forgetLast(), one[1] === 'products' ? patch('items', one[2], method, d.product && pickFields(d.product, ITEM)) : patch('people', one[2], method, d.id && pickFields(d, ['id', 'name', 'phone', 'address', 'balance', 'outstanding_balance', 'advance']))]);
+        mark(/^\/api\/(restore|seed-demo)/.test(url) ? EVERY : /^\/api\/(products|offers)/.test(url) ? ['items'] : /^\/api\/bills\//.test(url) ? ['items', 'people', 'home', 'bills'] : /^\/api\/(customers|payments|udhar)/.test(url) ? ['people', 'home', 'bills'] :
+            /^\/api\/staff(\/|$)/.test(url) ? ['staff'] : /^\/api\/(auth|gst-default|staff-discount|staff-mode)/.test(url) ? ['me'] : []);
+        return forgetLast();
+    }
+    function patch(name, id, method, row) {
+        if (method !== 'DELETE' && !row) { mark([name]); return Promise.resolve(); }
+        return read(name).then(function (rec) {
+            if (!rec) return;
+            var at = -1; rec.data.forEach(function (x, i) { if (String(x.id) === String(row ? row.id : id)) at = i; });
+            if (method === 'DELETE') { if (at >= 0) rec.data.splice(at, 1); } else if (at >= 0) Object.assign(rec.data[at], row); else rec.data.push(row);
+            return run('keep', 'readwrite', function (s) { s.put(rec); });
+        }).catch(function () { mark([name]); });
+    }
+    // Lists change on other phones too: fetched again when old here, else at most
+    // every 3 hours to save mobile data (each screen asks for its own list anyway).
+    var LISTS = ['/api/products', '/api/customers/with-balance?all=1', '/api/staff', '/api/dashboard/stats'];
+    function refresh(shop) {
+        LISTS.forEach(function (url) {
+            var name = KEEP[url][0];
+            read(name).then(function (rec) { if (isOld(name) || !rec || rec.shop !== shop || Date.now() - rec.at > 3 * 36e5) return list(url); }).catch(function () {});
+        });
+        // Last answers of long ago make room.
+        run('keep', 'readonly', function (s) { return s.getAll(IDBKeyRange.bound('a ', 'a!')); }).then(function (all) {
+            var gone = (all || []).sort(function (a, b) { return b.at - a.at; }).slice(60);
+            if (gone.length) return run('keep', 'readwrite', function (s) { gone.forEach(function (x) { s.delete(x.k); }); });
+        }).catch(function () {});
+    }
+
+    // What this phone can show right now for a question to the server, or null.
+    function first(url) {
+        var m = /^\/api\/products\/(\d+)$/.exec(url), r = null;
+        if (PRIVATE.test(url)) try { r = JSON.parse(sessionStorage.getItem(MEMORY + url) || 'null'); } catch (e) {}
+        if (r) return KK.me.then(function (me) {
+            if (me.shop_id === r.shop && !me.staff_mode && !(TODAY.test(url) && day(r.at) !== day(Date.now()))) return r.data;
+            forgetPrivate(); return first(url);
+        });
+        // One item: all but the buying price is in the list.
+        if (m) return isOld('items') ? Promise.resolve(null) : get('/api/products', true).then(function (d) {
+            var p = d && d.products.filter(function (x) { return String(x.id) === m[1]; })[0]; return p ? { product: p, partial: true } : null;
+        });
+        if (url === '/api/low-stock-products') return isOld('items') ? Promise.resolve(null) : get('/api/products', true).then(function (d) {
+            return d && { products: d.products.filter(function (p) { return p.is_low_stock; }).sort(function (a, b) { return a.stock_quantity - b.stock_quantity || (a.name < b.name ? -1 : 1); })
+                .map(function (p) { return Object.assign({}, p, { suggested_reorder: (p.reorder_level || 0) * 3, unit: p.is_weight_based ? (p.measure === 'ltr' ? 'Ltr' : 'Kg') : 'Pcs' }); }) };
+        });
+        if (KEEP[url]) return isOld(KEEP[url][0]) || (url === '/api/dashboard/stats' && (isOld('people') || isOld('items'))) ? Promise.resolve(null) : get(url, true);
+        if (/^\/api\/customer\/\d+$/.test(url)) return isOld('people') ? Promise.resolve(null) : get(url, true);
+        if (!LAST.test(url)) return Promise.resolve(null);
+        return base().then(function (b) {
+            var c = /^\/api\/customers\/([^/]+)\/ledger$/.exec(url), waits = c && b.wait.some(function (e) { return e.customer && String(e.customer.id) === c[1]; });
+            return (waits ? Promise.resolve(null) : read('a ' + url)).then(function (rec) {
+                if (rec && rec.shop === b.me.shop_id && !(TODAY.test(url) && day(rec.at) !== day(Date.now()))) return rec.data;
+                // The name and the udhar are known; the entries follow.
+                return c && !isOld('people') ? get(url, true).then(function (d) { return d && Object.assign(d, { partial: 'soon' }); }) : null;
+            });
+        });
+    }
+    // For every list on a screen: paint(data, true) with what this phone knows, at once, then
+    // paint(data, false) with the server's answer. failed(error) when there is nothing to show.
+    KK.live = function (url, paint, failed) {
+        var answered = false, shown = false;
+        first(url).catch(function () { return null; }).then(function (d) { if (d && !answered) { shown = true; paint(d, true); KK.settle(); } });
+        return KK.api(url).then(function (d) { answered = true; paint(d, false); KK.settle(); return d; }, function (e) {
+            answered = true;
+            if (!shown || e.status < 500) { if (failed) failed(e); }
+            else if (e.offline) goneOffline(); else KK.toast(e.message, 'error');
+        });
+    };
+
     // A sale or payment the server has saved: the kept lists follow without a
     // download. An entry the server already had (its answer was lost) is only
     // missing in the lists that are older than the entry.
-    function follow(kind, body, at, already) {
-        var e = { kind: kind, body: body }, puts = [];
+    function follow(kind, body, at, d, customer) {
+        var already = d.already_saved, e = { kind: kind, body: body, at: at, customer: customer }, puts = [];
+        puts.push(kind === 'bill' && !already && d.bill_number ? newBill(e, d.bill_number) : forgetLast());
         function mine(rec) { return rec && (!already || rec.at < at); }
         return Promise.all([read('items'), read('people'), read('home')]).then(function (r) {
             var goods = mine(r[0]) && r[0], list = mine(r[1]) && r[1];
@@ -124,6 +254,25 @@
             }
             return Promise.all(puts);
         }).catch(function () {});
+    }
+
+    // The bill just saved opens at once: this phone knows all of it. It also comes on top of the kept lists.
+    function newBill(e, number) {
+        var b = Object.assign(billOf(e), { bill_number: number, waiting: false, customer_id: e.body.customer_id || null, payment_mode: e.body.payment_mode }), row = pickFields(b, ['bill_number', 'customer_id', 'customer_name', 'created_at', 'total_amount', 'payment_mode', 'payment_status']);
+        return sure.then(function (me) {
+            return Promise.all(['bills', 'a /api/bills?page=1&per_page=30&day=today', 'a /api/bills?page=1&per_page=30'].map(function (k, i) {
+                return read(k).then(function (rec) {
+                    if (!rec || rec.shop !== me.shop_id) return;
+                    if (i === 1 && (day(rec.at) !== day(Date.now()) || day(e.at) !== day(Date.now()))) return run('keep', 'readwrite', function (s) { s.delete(k); });
+                    var d = rec.data, list = i ? d.bills : d; if (list.some(function (x) { return x.bill_number === number; })) return;
+                    list.unshift(row); list.splice(i ? 30 : 3); if (i) { d.total++; d.pages = Math.ceil(d.total / 30); }
+                    return run('keep', 'readwrite', function (s) { s.put(rec); });
+                });
+            }).concat(run('keep', 'readwrite', function (s) {
+                s.delete('a /api/bills?page=1&per_page=30&status=udhar'); s.delete('a /api/customers/' + b.customer_id + '/ledger');
+                s.put({ k: 'a /api/bills/' + encodeURIComponent(number), shop: me.shop_id, at: Date.now(), data: Object.assign({ mine: true }, b) });
+            })));
+        }).catch(forgetLast);
     }
 
     // ---------------------------------------------------------------- waiting entries added to the kept numbers
@@ -186,7 +335,12 @@
     function home(b, rec) {
         var d = todayOnly(rec), list = people(b);
         b.wait.forEach(function (e) { if (day(e.at) === day(Date.now())) addToday(d, e); });
-        if (list) { var owe = list.filter(function (c) { return c.balance > 0.004; }); d.outstanding_amount = round(owe.reduce(function (s, c) { return s + c.balance; }, 0)); d.customers_with_credit = owe.length; }
+        var goods = items(b);
+        if (goods) {
+            d.total_products = goods.length; d.low_stock_products = goods.filter(function (p) { return p.is_low_stock; }).length;
+            d.expired_products = goods.filter(function (p) { return p.is_expired && p.stock_quantity > 0; }).length;
+        }
+        if (list) { d.total_customers = list.length; var owe = list.filter(function (c) { return c.balance > 0.004; }); d.outstanding_amount = round(owe.reduce(function (s, c) { return s + c.balance; }, 0)); d.customers_with_credit = owe.length; }
         return d;
     }
     function isNew(id) { return /^new-/.test(String(id)); }
@@ -264,7 +418,7 @@
         if (navigator.onLine === false || (used && Date.now() - usedAt < 20000)) return store(kind, url, body, customer);
         return realCustomer(customer).then(function (id) {
             if (id) body.customer_id = id;
-            return KK.api(url, 'POST', body, WAIT_MS).then(function (d) { return follow(kind, body, Date.now(), d.already_saved).then(function () { return d; }); });
+            return KK.api(url, 'POST', body, WAIT_MS).then(function (d) { return follow(kind, body, Date.now(), d, customer).then(function () { return d; }); });
         }).catch(function (e) {
             if (!e.offline) throw e;
             goneOffline();
@@ -335,7 +489,7 @@
         }).catch(function () {}).then(function () { return shop ? waiting(shop) : null; }).then(function (w) {
             if (w) recount(w);
             if (!sent.length) return;
-            changed('/api/products'); refresh(shop);
+            mark(['items', 'people', 'home']); refresh(shop);
             KK.toast(sent.length === 1 ? '1 entry sent and saved.' : t('{n} entries sent and saved.', { n: sent.length }), 'ok');
             window.dispatchEvent(new CustomEvent(EVENT, { detail: sent }));
         });
@@ -353,7 +507,7 @@
             var body = Object.assign({}, e.body, { client_key: e.key, age_seconds: Math.max(0, Math.round((Date.now() - e.at) / 1000)), confirmed: true, allow_advance: true });
             if (id) body.customer_id = id;
             e.tried = true;
-            return KK.api(e.url, 'POST', body, 30000).then(function (d) { return follow(e.kind, body, e.at, d.already_saved).then(function () { return d; }); });
+            return KK.api(e.url, 'POST', body, 30000).then(function (d) { return follow(e.kind, body, e.at, d, e.customer).then(function () { return d; }); });
         });
     }
 
@@ -373,7 +527,8 @@
         }
         b.className = off ? 'off' : bad ? 'bad' : '';
         var n = count === 1 ? t('1 entry is only on this phone.') : t('{n} entries are only on this phone.', { n: count });
-        b.innerHTML = KK.icon(off ? 'wifi' : 'note') + '<span>' + esc(off ? (count ? t('No internet.') + ' ' + n : t(WORKS.test(location.pathname) ? 'No internet. Bills and udhar are kept on this phone.' : 'No internet. Changes here cannot be saved.')) :
+        b.innerHTML = KK.icon(off ? 'wifi' : 'note') + '<span>' + esc(off ? (count ? t(navigator.onLine === false ? 'No internet.' : 'The server is not answering yet.') + ' ' + n : navigator.onLine === false ? t(WORKS.test(location.pathname) ? 'No internet. Bills and udhar are kept on this phone.' : 'No internet. Changes here cannot be saved.') :
+                t(WORKS.test(location.pathname) ? 'The server is not answering yet. Bills and udhar are kept on this phone.' : 'The server is not answering yet. Changes here cannot be saved.')) :
             busy === true ? t('Sending...') : bad ? n + ' ' + t('Please look at them.') : n) + '</span>' + (count ? '<b>' + esc(t('See')) + '</b>' : '');
     }
     var TITLE = { bill: 'Bill', udhar: 'Udhar', old: 'Old udhar', pay: 'Money received', customer: 'New customer' };
@@ -414,22 +569,25 @@
 
     // ---------------------------------------------------------------- a waiting bill for the receipt screen
     function dmy(iso) { return iso ? iso.split('-').reverse().join('/') : null; }
+    function billOf(e) {  // an entry of this phone as the receipt screen wants it
+        var b = e.body, credit = udharOf(e), online = b.payment_mode === 'split' ? b.split.online : b.payment_mode === 'online' ? b.total_amount : 0;
+        return { bill_number: '', waiting: true, customer_id: null, customer_name: e.customer ? e.customer.name : b.customer_name || 'Walk-in Customer', customer_phone: e.customer ? e.customer.phone : '',
+            created_at: new Date(e.at).toISOString(), subtotal: b.subtotal, discount_amount: b.discount_amount, tax_amount: b.tax_amount, tax_inclusive: b.tax_inclusive, round_off: b.round_off, total_amount: b.total_amount,
+            payment_status: credit > 0 ? 'pending' : 'paid', credit_amount: credit, online_amount: online, cash_amount: round(b.total_amount - credit - online), due: credit, generated_by: b.generated_by, returns: [],
+            items: b.items.map(function (i) { return { item_name: i.name, quantity: i.quantity, unit_price: i.unit_price, total_price: i.total_price, weight: i.weight, unit: i.unit === 'Ltr' ? 'ltr' : i.unit === 'Kg' ? 'kg' : 'pcs', gst_rate: i.gst_rate, mfg_date: dmy(i.mfg_date), exp_date: dmy(i.exp_date) }; }) };
+    }
     function bill(key) {  // {bill} while it waits, {number} once it is saved, null when unknown
         return KK.me.then(function (me) { return Promise.all([waiting(me.shop_id), read('sent')]); }).then(function (r) {
             var e = r[0].filter(function (x) { return x.key === key; })[0], s = ((r[1] && r[1].data) || []).filter(function (x) { return x.key === key; })[0];
             if (!e) return s && s.bill ? { number: s.bill } : null;
-            var b = e.body, credit = udharOf(e), online = b.payment_mode === 'split' ? b.split.online : b.payment_mode === 'online' ? b.total_amount : 0;
-            return { bill: { bill_number: '', waiting: true, customer_id: null, customer_name: e.customer ? e.customer.name : b.customer_name || 'Walk-in Customer', customer_phone: e.customer ? e.customer.phone : '',
-                created_at: new Date(e.at).toISOString(), subtotal: b.subtotal, discount_amount: b.discount_amount, tax_amount: b.tax_amount, tax_inclusive: b.tax_inclusive, round_off: b.round_off, total_amount: b.total_amount,
-                payment_status: credit > 0 ? 'pending' : 'paid', credit_amount: credit, online_amount: online, cash_amount: round(b.total_amount - credit - online), due: credit, generated_by: b.generated_by, returns: [],
-                items: b.items.map(function (i) { return { item_name: i.name, quantity: i.quantity, unit_price: i.unit_price, total_price: i.total_price, weight: i.weight, unit: i.unit === 'Ltr' ? 'ltr' : i.unit === 'Kg' ? 'kg' : 'pcs', gst_rate: i.gst_rate, mfg_date: dmy(i.mfg_date), exp_date: dmy(i.exp_date) }; }) } };
+            return { bill: billOf(e) };
         });
     }
     function realId(id) {  // of a customer added without internet, once known
         return read('sent').then(function (r) { var s = ((r && r.data) || []).filter(function (x) { return 'new-' + x.key === id && x.customer; })[0]; return s ? s.customer : null; });
     }
 
-    KK.offline = { EVENT: EVENT, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, online: backOnline, timed: timed,
+    KK.offline = { EVENT: EVENT, me: function () { return sure.catch(function () { return KK.me; }); }, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, online: backOnline, timed: timed,
         waiting: function () { return KK.me.then(function (me) { return waiting(me.shop_id); }).catch(function () { return []; }); },
         // Account deleted: nothing of that shop stays. Another shop's waiting entries are not touched.
         forget: function (phone) {
@@ -447,12 +605,17 @@
         window.addEventListener('offline', function () { strip(); });
         window.addEventListener('online', function () { used = false; strip(); sync(); });
         document.addEventListener('visibilitychange', function () { if (!document.hidden && (count || used)) sync(); });
-        setInterval(function () { if (count > bad && !document.hidden) sync(); }, 15000);
+        setInterval(function () {
+            if (document.hidden) return;
+            if (count > bad) sync();
+            // The server slept or the internet was away: ask again, and when it is back show its numbers.
+            else if (used && navigator.onLine !== false) status().then(function () { backOnline(); window.dispatchEvent(new CustomEvent(EVENT, { detail: [] })); }).catch(function () {});
+        }, 15000);
     });
     // Home, once it has loaded, makes sure that the lists and the main screens are on this phone.
     KK.offline.warm = function () {
-        KK.me.then(function (me) {
-            if (me.offline) return;
+        sure.then(function (me) {
+            if (!me.authenticated) return;
             refresh(me.shop_id);
             if (!navigator.serviceWorker) return;
             return navigator.serviceWorker.ready.then(function (r) { if (r.active) r.active.postMessage({ warm: true }); });

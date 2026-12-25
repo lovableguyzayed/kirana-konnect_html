@@ -15,12 +15,11 @@
 <script>
 (function () {
     const $ = id => document.getElementById(id), { t, esc } = KK, ROLES = ['Cashier', 'Helper', 'Manager'];
-    async function load() {
-        try {
-            const d = await KK.api('/api/staff');
-            $('list').innerHTML = d.staff.length ? '<div class="list">' + d.staff.map(s => `<div class="it" data-raw><span class="pic">${esc(s.name.charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc([t(s.role), s.phone].filter(Boolean).join(' · '))}</span></span>
-                ${s.phone ? `<a class="ib" href="tel:+91${esc(s.phone.replace(/\D/g, '').slice(-10))}" aria-label="${esc(t('Call'))}">${KK.icon('phone')}</a>` : ''}<button type="button" class="ib" data-id="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t('Remove'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<div class="empty" style="padding:20px">${esc(t('No staff added yet.'))}</div>`;
-        } catch (e) { $('list').innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+    function load() {
+        return KK.live('/api/staff?full=1', d => {
+            KK.put($('list'), d.staff.length ? '<div class="list">' + d.staff.map(s => `<div class="it" data-raw><span class="pic">${esc(s.name.charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc([t(s.role), s.phone].filter(Boolean).join(' · '))}</span></span>
+                ${s.phone ? `<a class="ib" href="tel:+91${esc(s.phone.replace(/\D/g, '').slice(-10))}" aria-label="${esc(t('Call'))}">${KK.icon('phone')}</a>` : ''}<button type="button" class="ib" data-id="${s.id}" data-name="${esc(s.name)}" aria-label="${esc(t('Remove'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<div class="empty" style="padding:20px">${esc(t('No staff added yet.'))}</div>`);
+        }, e => KK.put($('list'), `<p class="empty">${esc(e.message)}</p>`));
     }
     $('list').addEventListener('click', async e => {
         const b = e.target.closest('[data-id]'); if (!b || !await KK.ask(t('Remove {name}?', { name: b.dataset.name }), 'Old bills keep this name.', 'Remove', true)) return;

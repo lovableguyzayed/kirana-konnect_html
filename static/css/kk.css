@@ -95,8 +95,10 @@ button.ph { border: 0; padding: 0; }
 .tagx.g { background: var(--tint); color: var(--brand-dark); } .tagx.r { background: var(--red-tint); color: var(--red); } .tagx.b { background: var(--blue-tint); color: var(--blue); } .tagx.a { background: var(--amber-tint); color: var(--amber); }
 .void { opacity: .7; } .void .t, .void .end { text-decoration: line-through; }
 .empty { text-align: center; padding: 36px 16px; color: var(--muted); } .empty > .i { width: 44px; height: 44px; fill: #B6C2BC; display: block; margin: 0 auto 10px; }
-.sk { height: 64px; border-radius: 14px; margin-bottom: 10px; background: linear-gradient(90deg, #E6EBE7 25%, #F3F6F4 37%, #E6EBE7 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
-.skt { display: inline-block; width: 4.5em; height: .9em; border-radius: 6px; background: #E1E7E3; vertical-align: -.05em; }
+.sk { height: 64px; border-radius: 14px; margin-bottom: 10px; background: linear-gradient(90deg, #E6EBE7 25%, #F3F6F4 37%, #E6EBE7 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite, late .15s .25s both; }
+/* Grey blocks only when it takes a moment: usually the numbers are on this phone. */
+@keyframes late { from { opacity: 0; } }
+.skt { animation: late .15s .25s both; display: inline-block; width: 4.5em; height: .9em; border-radius: 6px; background: #E1E7E3; vertical-align: -.05em; }
 @keyframes sk { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 
 /* bar with the main button, always visible above the bottom tabs */

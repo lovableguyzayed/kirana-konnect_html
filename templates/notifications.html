@@ -22,14 +22,14 @@
     }
     function paint() {
         $('all').hidden = !rows.length;
-        $('list').innerHTML = rows.length ? '<div class="list">' + rows.map((n, i) => {
+        KK.put($('list'), rows.length ? '<div class="list">' + rows.map((n, i) => {
             const [ic, color, title, text, link] = about(n);
             return `<div class="it" data-raw style="padding-right:4px"><a class="mid" href="${link}" style="display:flex;gap:12px;align-items:center;color:inherit;text-decoration:none"><span class="pic ${color}">${KK.icon(ic)}</span>
                 <span style="min-width:0"><span class="t">${esc(title)}</span><span class="muted">${esc(text)}</span></span></a>
                 <button type="button" class="ib" data-i="${i}" aria-label="${esc(t('Clear'))}">${KK.icon('close')}</button></div>`;
-        }).join('') + '</div>' : `<div class="empty">${KK.icon('check')}<p><b>${esc(t('No alerts'))}</b></p><p>${esc(t('Low stock and expiry alerts show here.'))}</p></div>`;
+        }).join('') + '</div>' : `<div class="empty">${KK.icon('check')}<p><b>${esc(t('No alerts'))}</b></p><p>${esc(t('Low stock and expiry alerts show here.'))}</p></div>`);
     }
-    KK.api('/api/notifications').then(d => { rows = d.notifications; paint(); }).catch(e => { $('list').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`; });
+    KK.live('/api/notifications', d => { rows = d.notifications; paint(); }, e => { KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`); });
     $('list').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) KK.api(`/api/notifications/${rows[b.dataset.i].id}/mark-read`, 'POST').then(() => { rows.splice(b.dataset.i, 1); paint(); }).catch(x => KK.toast(x.message, 'error')); });
     $('all').onclick = () => KK.api('/api/notifications/mark-all-read', 'POST').then(() => { rows = []; paint(); }).catch(x => KK.toast(x.message, 'error'));
 })();

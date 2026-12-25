@@ -41,7 +41,7 @@
 (function () {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill'), wait = params.get('wait');  // wait = made without internet, still only on this phone
     if (!no && !wait) { location.replace('/bills'); return; }
-    let bill = null, shop = {};
+    let bill = null, shop = {}, owes = null, asked = false;  // owes = the customer's whole udhar
     $('no').textContent = no || t('Number comes with the internet'); $('done').hidden = params.get('new') !== '1';
     if (params.get('new') === '1') history.replaceState(null, '', '/receipt?' + (no ? 'bill=' + encodeURIComponent(no) : 'wait=' + encodeURIComponent(wait)));
     const unitOf = i => i.unit === 'ltr' ? 'L' : i.unit === 'kg' || i.weight ? 'kg' : '';
@@ -53,7 +53,9 @@
 
     function paint() {
         const b = bill, off = b.payment_status === 'cancelled', line = (a, v, c) => `<p class="line"><span>${esc(t(a))}</span><span class="${c || ''}">${v}</span></p>`;
-        $('paper').innerHTML = `<h2>${esc(shop.shop_name || '')}</h2>
+        const total = () => owes > 0.004 ? line('Total udhar of this customer', inr(owes), 'out') : '';
+        if (owes !== null) b.balance = owes;
+        KK.put($('paper'), `<h2>${esc(shop.shop_name || '')}</h2>
             <p class="muted c">${[shop.shop_address, shop.phone && t('Phone') + ' ' + shop.phone, b.tax_amount && shop.gst_number && 'GSTIN ' + shop.gst_number].filter(Boolean).map(esc).join('<br>')}</p>
             ${off ? `<p class="stamp">${esc(t('CANCELLED'))}</p>` : ''}
             <p class="line" style="margin-top:8px"><span class="muted">${esc(KK.when(b.created_at))}</span><span>${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span></p>
@@ -66,22 +68,22 @@
             <p class="big" style="margin-top:0"><span>${esc(t('Total'))}</span><span>${inr(b.total_amount)}</span></p>
             ${off ? '' : paidHow(b).map(x => line(x[1], inr(x[0]), x[1] === 'Udhar' ? 'out' : '')).join('')}
             ${!off && b.credit_amount > 0 && b.due < b.credit_amount - 0.004 ? line('Still to pay on this bill', inr(b.due), b.due > 0 ? 'out' : 'in') : ''}
-            <div id="bal"></div>
+            <div id="bal">${off ? '' : total()}</div>
             ${b.returns.length ? `<h3 style="font-size:16px;margin-top:10px">${esc(t('Returned'))}</h3>` + b.returns.map(r => `<p class="line"><span>${esc(r.note === 'Bill cancelled' ? t(r.note) : r.note || '')}<br><span class="muted">${esc(KK.when(r.at))} · ${esc(t(r.mode === 'udhar' ? 'less udhar' : r.mode === 'upi' ? 'UPI given back' : 'cash given back'))}</span></span><span>${inr(r.amount)}</span></p>`).join('') : ''}
             ${b.generated_by && b.generated_by !== 'Owner' ? `<p class="muted c" style="margin-top:8px">${esc(t('Bill by'))}: ${esc(b.generated_by)}</p>` : ''}
-            <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`;
+            <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`);
         $('load').hidden = true; $('view').hidden = false;
         $('waits').hidden = !b.waiting; $('pdf').hidden = !!b.waiting;
         $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf?lang=' + KK.lang();
         $('ret').hidden = $('cancel').hidden = off || !!b.waiting;
+        $('ret').disabled = !!b.mine;  // shown from this phone: the server's numbers of the lines are on their way
         const ask = off ? 0 : b.due > 0 ? b.due : 0;
         $('upi').hidden = !(ask > 0 && shop.upi_id);
         if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, no ? 'Bill ' + no : 'Bill'), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
-        if (b.customer_id && !off) KK.api('/api/customer/' + b.customer_id).then(c => {
-            bill.balance = c.balance; if (c.balance > 0.004) $('bal').innerHTML = line('Total udhar of this customer', inr(c.balance), 'out');
-        }).catch(() => {});
+        if (b.customer_id && !off && !asked) { asked = true; KK.live('/api/customer/' + b.customer_id, c => { owes = bill.balance = c.balance; $('paper').kkHtml = null; $('bal').innerHTML = total(); }); }
     }
     async function load() {
+        asked = false; owes = null;
         try {
             shop = await KK.me.catch(() => ({}));
             if (wait) {
@@ -90,11 +92,12 @@
                 if (!w) { KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills'); return; }
                 bill = w.bill; paint(); return;
             }
-            bill = await KK.api('/api/bills/' + encodeURIComponent(no)); paint(); KK.copies.auto();
-        } catch (e) {
+            await KK.live('/api/bills/' + encodeURIComponent(no), (d, kept) => { bill = d; paint(); if (!kept) KK.copies.auto(); }, failed);
+        } catch (e) { failed(e); }
+    }
+    function failed(e) {
             if (e.status === 404) KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills');
             else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
-        }
     }
     // Always simple Hinglish: this text goes to the customer.
     function text() {

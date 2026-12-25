@@ -46,7 +46,7 @@
     $('name').value = params.get('name') || ''; $('bar').value = params.get('barcode') || '';
     let last = 'general'; try { last = localStorage.getItem('kk_last_cat') || last; } catch (e) {}
     $('cat').innerHTML = KKItems.options(KKItems.categories.includes(last) ? last : 'general');
-    KK.api('/api/products').then(d => { const more = [...new Set(d.products.map(p => p.category))].filter(c => !KKItems.categories.includes(c) && c !== 'others'); if (more.length) $('cat').innerHTML = KKItems.options(more.includes(last) && $('cat').value === 'general' ? last : $('cat').value, more.sort()); }).catch(() => {});
+    KK.live('/api/products', d => { const more = [...new Set(d.products.map(p => p.category))].filter(c => !KKItems.categories.includes(c) && c !== 'others'); if (more.length) $('cat').innerHTML = KKItems.options(more.includes(last) && $('cat').value === 'general' ? last : $('cat').value, more.sort()); }).catch(() => {});
     $('gst').innerHTML = KKGstOptions(null);
     const photo = KKPhoto.field($('photo'), () => $('cat').value); $('cat').addEventListener('change', photo.paint);
     const kind = KK.segment($('kind'), 'k', paint), by = KK.segment($('by'), 'by', paint);

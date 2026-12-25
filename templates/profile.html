@@ -7,7 +7,7 @@
 <body>
 <header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Shop settings</h1></div></header>
 <main>
-    <section class="card"><h2 data-raw style="font-size:21px">{{ current_user.shop_name or '' }}</h2><p data-raw>{{ current_user.owner_name or '' }} · {{ current_user.phone or '' }}</p>
+    <section class="card"><h2 data-raw id="p-shop" style="font-size:21px;min-height:1.3em"></h2><p data-raw id="p-owner" style="min-height:1.5em"></p>
         <div id="shop-lines"></div><button type="button" class="btn line-b" id="edit">{{ icon('edit') }}Change shop details</button></section>
 
     <section class="card"><h2>Language</h2>{% include '_lang_pick.html' %}</section>
@@ -60,6 +60,7 @@
     const val = (w, id) => w.q('#' + id).value.trim();
     async function load() {
         try { me = await KK.me; } catch (e) { KK.toast('No internet. Please try again.', 'error'); return; }
+        $('p-shop').textContent = me.shop_name || ''; $('p-owner').textContent = (me.owner_name || '') + ' · ' + (me.phone || '');
         $('shop-lines').innerHTML = line('Address', me.shop_address) + line('UPI ID', me.upi_id) + line('GSTIN', me.gst_number);
         $('gst').hidden = !me.gst_number; $('admin').hidden = !me.is_admin; $('code-info').textContent = t(me.recovery_set ? 'The old code stops working' : 'Not made yet - please make one');
         const limit = () => { $('limit-now').textContent = t('At most {n}% on one bill, in staff mode', { n: me.staff_discount }); }; limit();

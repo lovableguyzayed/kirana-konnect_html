@@ -52,10 +52,10 @@
             (d.expected_cash < 0 ? `<p class="note warn">${esc(t('More cash went out than came in. Check the morning cash, or whether something was paid by UPI.'))}</p>` : '');
         $('open').onclick = opening;
         $('other').innerHTML = line('Received by UPI', inr(d.online_received)) + line('Udhar given', inr(d.udhar_given)) + `<p class="big"><span>${esc(t('Total sale'))} <span class="muted" data-raw>(${esc(d.bill_count === 1 ? t('1 bill') : t('{n} bills', { n: d.bill_count }))})</span></span><span data-raw>${inr(d.total_sales)}</span></p>`;
-        const has = d.counted_cash !== null, diff = d.difference; $('counted').value = has ? d.counted_cash : ''; $('result').hidden = !has;
+        const has = d.counted_cash !== null, diff = d.difference; if (document.activeElement !== $('counted')) $('counted').value = has ? d.counted_cash : ''; $('result').hidden = !has;
         $('result').className = 'note ' + (Math.abs(diff) < 1 ? '' : 'warn'); $('result').textContent = !has ? '' : Math.abs(diff) < 1 ? t('The galla matches.') : t(diff > 0 ? '{amount} more than it should be.' : '{amount} less than it should be.', { amount: inr(Math.abs(diff)) });
     }
-    const load = { galla: () => KK.api('/api/daybook?day=' + iso(day)).then(paint).catch(e => KK.toast(e.message, 'error')) };
+    const load = { galla: () => { const asked = iso(day); return KK.live('/api/daybook?day=' + asked, d => { if (asked === iso(day)) paint(d); }, e => KK.toast(e.message, 'error')); } };
     $('prev').onclick = () => { day -= DAY; load.galla(); }; $('next').onclick = () => { if (iso(day) < today) { day += DAY; load.galla(); } };
     KK.submit($('close'), () => { const v = num($('counted').value); KK.need(v >= 0, 'Type the cash you counted.'); return KK.api('/api/daybook/close', 'POST', { day: iso(day), counted_cash: v }).then(d => { paint(d); KK.toast('Saved.', 'ok'); }); });
     function opening() {
@@ -65,22 +65,24 @@
 
     // ---------------------------------------------------------------- expenses
     const cat = KK.segment($('e-cat'), 'c'), mode = KK.segment($('e-mode'), 'm'), range = KK.segment($('e-range'), 'r', () => load.kharcha());
-    load.kharcha = async () => {
-        try {
-            const d = await KK.api('/api/expenses?day=today' + (range() === 'month' ? '&month=1' : '')); $('e-total').textContent = inr(d.total);
-            $('e-list').innerHTML = d.expenses.length ? '<div class="list">' + d.expenses.map(x => `<div class="it" data-raw style="padding-right:4px"><span class="mid"><span class="t">${esc(t(x.category))}</span><span class="muted">${esc([x.note, KK.when(x.created_at), x.payment_mode === 'upi' ? 'UPI' : t('Cash')].filter(Boolean).join(' · '))}</span></span><span class="end">${inr(x.amount)}</span><button type="button" class="ib" data-id="${x.id}" aria-label="${esc(t('Delete'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<p class="empty">${esc(t('No expenses here.'))}</p>`;
-        } catch (e) { $('e-list').innerHTML = sad(e); }
+    load.kharcha = () => {
+        const asked = range();
+        return KK.live('/api/expenses?day=today' + (asked === 'month' ? '&month=1' : ''), d => {
+            if (asked !== range()) return;
+            $('e-total').textContent = inr(d.total);
+            KK.put($('e-list'), d.expenses.length ? '<div class="list">' + d.expenses.map(x => `<div class="it" data-raw style="padding-right:4px"><span class="mid"><span class="t">${esc(t(x.category))}</span><span class="muted">${esc([x.note, KK.when(x.created_at), x.payment_mode === 'upi' ? 'UPI' : t('Cash')].filter(Boolean).join(' · '))}</span></span><span class="end">${inr(x.amount)}</span><button type="button" class="ib" data-id="${x.id}" aria-label="${esc(t('Delete'))}">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<p class="empty">${esc(t('No expenses here.'))}</p>`);
+        }, e => KK.put($('e-list'), sad(e)));
     };
     $('e-list').addEventListener('click', async e => { const b = e.target.closest('[data-id]'); if (!b || !await KK.ask('Delete this expense?', '', 'Delete', true)) return; KK.api('/api/expenses/' + b.dataset.id, 'DELETE').then(load.kharcha).catch(x => KK.toast(x.message, 'error')); });
     KK.submit($('exp'), () => { const v = num($('e-amt').value); KK.need(v > 0, 'Enter the amount'); return KK.api('/api/expenses', 'POST', { amount: v, category: cat(), note: $('e-note').value.trim(), payment_mode: mode() }).then(() => { $('e-amt').value = $('e-note').value = ''; KK.toast('Expense saved.', 'ok'); load.kharcha(); }); });
 
     // ---------------------------------------------------------------- wholesalers
     const owe = b => b > 0.004 ? `<span class="out">${inr(b)}</span>` : b < -0.004 ? `<span class="in">${esc(t('Advance'))} ${inr(-b)}</span>` : `<span class="in">${esc(t('All paid'))}</span>`;
-    load.supplier = async () => {
-        try {
-            const d = await KK.api('/api/suppliers'); $('s-total').textContent = inr(d.total_due);
-            $('s-list').innerHTML = d.suppliers.length ? '<div class="list">' + d.suppliers.map(s => `<button type="button" class="it" data-id="${s.id}" data-raw><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc(s.phone || t('No mobile number'))}</span></span><span class="end">${owe(s.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' : `<p class="empty">${esc(t('Add your wholesalers to see how much you have to pay them.'))}</p>`;
-        } catch (e) { $('s-list').innerHTML = sad(e); }
+    load.supplier = () => {
+        return KK.live('/api/suppliers', d => {
+            $('s-total').textContent = inr(d.total_due);
+            KK.put($('s-list'), d.suppliers.length ? '<div class="list">' + d.suppliers.map(s => `<button type="button" class="it" data-id="${s.id}" data-raw><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc(s.phone || t('No mobile number'))}</span></span><span class="end">${owe(s.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' : `<p class="empty">${esc(t('Add your wholesalers to see how much you have to pay them.'))}</p>`);
+        }, e => KK.put($('s-list'), sad(e)));
     };
     $('s-add').onclick = () => {
         const w = KK.sheet(`<form><h3>${t('Add wholesaler')}</h3><label for="sn">${t('Name')}</label><input id="sn" maxlength="100" autocomplete="off" data-focus><label for="sp">${t('Mobile number')} <span class="muted">${t('(optional)')}</span></label><input id="sp" type="tel" inputmode="numeric" maxlength="15" autocomplete="off"><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);

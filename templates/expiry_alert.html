@@ -16,17 +16,20 @@
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK;
     let rows = [], shop = {}; KK.me.then(st => { shop = st; }).catch(() => {});
     const price = p => KK.round(p.sell_price * (100 - (p.offer_percent || 0)) / 100), soon = () => rows.filter(p => !p.is_expired);
-    async function load() {
-        try {
-            const all = (await KK.api('/api/products')).products;
+    function load() {
+        return KK.live('/api/products', d => {
+            const all = d.products;
             rows = all.filter(p => p.stock_quantity > 0 && KKItems.days(p) !== null && KKItems.days(p) <= 30).sort((a, b) => KKItems.days(a) - KKItems.days(b));
-        } catch (e) { $('list').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`; return; }
+            show();
+        }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`));
+    }
+    function show() {
         $('acts').hidden = !soon().length || !!shop.staff_mode;
         const part = (title, list) => list.length ? `<h2 class="h"><span>${esc(t(title))} (${list.length})</span></h2><div class="list">` + list.map(p => `<div class="it" data-raw>${KK.pic(p)}
             <a class="mid" href="/product-details?id=${p.id}" style="color:inherit;text-decoration:none"><span class="t">${esc(p.name)}</span><span class="muted">${qty(p.stock_quantity, KKItems.unit(p))} · ${esc(p.expiry_date)}</span><span class="tagx ${p.is_expired ? 'r' : 'a'}">${esc(KKItems.expiry(p))}</span>
             ${p.offer_percent ? `<span class="tagx g">${p.offer_percent}% ${esc(t('offer'))} → ${inr(price(p))}</span>` : ''}</a>
             <button type="button" class="btn sm ${p.is_expired ? 'sec' : 'line-b'}" data-id="${p.id}">${esc(t(p.is_expired ? 'Remove stock' : 'Offer'))}</button></div>`).join('') + '</div>' : '';
-        $('list').innerHTML = part('Expired - do not sell', rows.filter(p => p.is_expired)) + part('Expiring soon', soon()) || `<div class="empty">${KK.icon('check')}<p><b>${esc(t('Nothing is expiring'))}</b></p></div>`;
+        KK.put($('list'), part('Expired - do not sell', rows.filter(p => p.is_expired)) + part('Expiring soon', soon()) || `<div class="empty">${KK.icon('check')}<p><b>${esc(t('Nothing is expiring'))}</b></p></div>`);
     }
     $('list').addEventListener('click', async e => {
         const b = e.target.closest('[data-id]'); if (!b) return;

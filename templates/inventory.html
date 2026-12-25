@@ -55,25 +55,30 @@
     }
     // 1500 items: only what is near the screen is drawn.
     function more() {
-        if (shown >= rows.length) return;
-        const box = $('list').querySelector('.list'); if (!box) return;
-        box.insertAdjacentHTML('beforeend', rows.slice(shown, shown + 60).map(row).join('')); shown += 60;
+        if (shown >= rows.length) return false;
+        const box = $('list').querySelector('.list'); if (!box) return false;
+        $('list').kkHtml = null; box.insertAdjacentHTML('beforeend', rows.slice(shown, shown + 60).map(row).join('')); shown += 60;
     }
-    function paint() {
+    // again = the same list came once more: what is on the screen stays where it is.
+    function paint(again) {
         const q = $('q').value.trim(), test = filter.startsWith('c:') ? p => p.category === filter.slice(2) : (FILTERS[filter] || FILTERS.all)[1];
         rows = q ? KK.search(q, all, KK.search.item) : all.filter(test);
         if (!q && (filter === 'soon' || filter === 'exp')) rows.sort((a, b) => KKItems.days(a) - KKItems.days(b));
-        shown = 0; $('count').textContent = t('{n} items', { n: rows.length });
-        $('list').innerHTML = rows.length ? '<div class="list"></div>' : `<div class="empty">${KK.icon('stock')}<p><b>${esc(t(all.length ? 'No item with this name' : 'No items in your stock yet'))}</b></p><p>${esc(t(all.length ? 'Check the spelling or add it as a new item.' : 'Add your first item. The name and selling price are enough.'))}</p></div>`;
-        more();
+        shown = Math.min(rows.length, again === true ? Math.max(shown, 60) : 60); $('count').textContent = t('{n} items', { n: rows.length });
+        KK.put($('list'), rows.length ? '<div class="list">' + rows.slice(0, shown).map(row).join('') + '</div>' : `<div class="empty">${KK.icon('stock')}<p><b>${esc(t(all.length ? 'No item with this name' : 'No items in your stock yet'))}</b></p><p>${esc(t(all.length ? 'Check the spelling or add it as a new item.' : 'Add your first item. The name and selling price are enough.'))}</p></div>`);
+        KK.settle(more);
     }
-    async function load() {
-        try { all = (await KK.api('/api/products')).products; chips(); paint(); }
-        catch (e) { $('list').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`; }
+    // Back from an item: the same filter and the same search again.
+    function remember() {
+        const q = $('q').value.trim(), s = new URLSearchParams(); if (filter !== 'all') s.set('filter', filter); if (q) s.set('search', q);
+        history.replaceState(history.state, '', '/inventory' + (String(s) ? '?' + s : ''));
+    }
+    function load() {
+        return KK.live('/api/products', d => { all = d.products; chips(); paint(true); }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`));
     }
     new IntersectionObserver(x => { if (x[0].isIntersecting) more(); }, { rootMargin: '800px' }).observe($('end'));
-    $('q').addEventListener('input', paint);
-    $('cats').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f; $('q').value = ''; chips(); paint(); scrollTo(0, 0); });
+    $('q').addEventListener('input', () => { paint(); remember(); });
+    $('cats').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f; $('q').value = ''; chips(); paint(); remember(); scrollTo(0, 0); });
     $('list').addEventListener('click', e => {
         const b = e.target.closest('button'), box = e.target.closest('.p'); if (!b || !box) return;
         const p = all.find(x => x.id === box.dataset.id);

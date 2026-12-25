@@ -12,7 +12,7 @@
     </style>
 </head>
 <body>
-<header class="top"><div class="bar"><img src="{{ asset('icons/icon-192.png') }}" alt="" width="40" height="40" style="border-radius:11px;margin-left:8px"><h1 id="shop" data-raw>{{ current_user.shop_name or '' }}</h1>
+<header class="top"><div class="bar"><img src="{{ asset('icons/icon-192.png') }}" alt="" width="40" height="40" style="border-radius:11px;margin-left:8px"><h1 id="shop" data-raw></h1>
     <a class="ib" href="/notifications" aria-label="Alerts">{{ icon('bell') }}<span class="dot" id="bell" hidden data-raw></span></a><a class="ib" href="/profile" aria-label="Profile and settings" id="to-profile">{{ icon('user') }}</a></div></header>
 <main>
     <div id="notes"></div>
@@ -49,25 +49,30 @@
         return `<a class="it ${off ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))}</span></span>
             <span class="end">${inr(b.total_amount)}${due ? `<br><span class="tagx r">${esc(t('Udhar'))}</span>` : ''}</span></a>`;
     }
-    async function load() {
-        try {
-            const d = stats = await KK.api('/api/dashboard/stats');
-            $('sale').textContent = inr(d.total_sales); $('cash').textContent = inr(d.today_cash); $('online').textContent = inr(d.today_online); $('credit').textContent = inr(d.today_udhar);
-            $('bills').textContent = '· ' + (d.transaction_count === 1 ? t('1 bill') : t('{n} bills', { n: d.transaction_count }));
-            $('got').hidden = !d.udhar_received_today; $('got').textContent = t('Old udhar received today') + ': ' + inr(d.udhar_received_today);
-            $('gain').hidden = !d.today_profit; $('gain-n').textContent = inr(d.today_profit); $('gain-n').className = d.today_profit < 0 ? 'out' : 'in';
-            $('owe').textContent = inr(d.outstanding_amount); $('owe-n').textContent = t('from {n} customers', { n: d.customers_with_credit });
-            $('low-row').hidden = !d.low_stock_products; $('low').textContent = d.low_stock_products; $('exp-row').hidden = !d.expired_products; $('exp').textContent = d.expired_products;
-        } catch (e) {
+    // Twice: with what this phone knows (kept), then with the server's answer.
+    function numbers(d, kept) {
+        stats = d;
+        $('sale').textContent = inr(d.total_sales); $('cash').textContent = inr(d.today_cash); $('online').textContent = inr(d.today_online); $('credit').textContent = inr(d.today_udhar);
+        $('bills').textContent = '· ' + (d.transaction_count === 1 ? t('1 bill') : t('{n} bills', { n: d.transaction_count }));
+        $('got').hidden = !d.udhar_received_today; $('got').textContent = t('Old udhar received today') + ': ' + inr(d.udhar_received_today);
+        // The profit is never kept on the phone: its line waits for the server.
+        if (kept) { if ($('gain').hidden) { $('gain').hidden = !d.transaction_count || !!me.staff_mode; $('gain-n').textContent = '…'; } }
+        else { $('gain').hidden = !d.today_profit; $('gain-n').textContent = inr(d.today_profit); $('gain-n').className = d.today_profit < 0 ? 'out' : 'in'; }
+        $('owe').textContent = inr(d.outstanding_amount); $('owe-n').textContent = t('from {n} customers', { n: d.customers_with_credit });
+        $('low-row').hidden = !d.low_stock_products; $('low').textContent = d.low_stock_products; $('exp-row').hidden = !d.expired_products; $('exp').textContent = d.expired_products;
+        notes(kept);
+    }
+    function load() {
+        KK.live('/api/dashboard/stats', numbers, e => {
             ['sale', 'cash', 'online', 'credit', 'owe'].forEach(x => { $(x).textContent = '–'; });
-            $('last').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`; return;
-        }
-        KK.api('/api/bills?limit=3').then(d => { $('last').innerHTML = d.bills.length ? '<div class="list">' + d.bills.map(billRow).join('') + '</div>' : `<p class="empty" style="padding:16px">${esc(t('No bills yet.'))}</p>`; }).catch(() => { $('last').innerHTML = ''; });
-        notes();
+            KK.put($('last'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`);
+        });
+        KK.live('/api/bills?limit=3', d => KK.put($('last'), d.bills.length ? '<div class="list">' + d.bills.map(billRow).join('') + '</div>' : `<p class="empty" style="padding:16px">${esc(t('No bills yet.'))}</p>`), () => { if (stats) KK.put($('last'), ''); });
+        KK.live('/api/notifications', d => { $('bell').hidden = !d.count; $('bell').textContent = d.count > 99 ? '99+' : d.count; });
     }
     // What the shopkeeper should do first, most important on top.
-    async function notes() {
-        me = await KK.me; KK.offline.warm(); const copies = await KK.copies.list(me.phone), empty = !stats.total_products && !stats.total_customers && !stats.transaction_count;
+    async function notes(kept) {
+        me = await (kept ? KK.me : KK.offline.me()); const copies = await KK.copies.list(me.phone), empty = !stats.total_products && !stats.total_customers && !stats.transaction_count;
         $('shop').textContent = me.shop_name || '';
         document.querySelectorAll('[data-owner],#to-profile').forEach(x => { x.hidden = !!me.staff_mode; });
         let html = '', later = '';
@@ -75,17 +80,17 @@
         // Things that can wait: below the last bills.
         if (!me.recovery_set && !me.staff_mode) later += `<div class="note warn ban"><p>${esc(t('Save your recovery code. Without it a forgotten password cannot be changed.'))}</p><button type="button" class="btn sm" data-a="code">${esc(t('Get code'))}</button></div>`;
         else if (!empty && !me.staff_mode && !stats.demo && !me.offline && Date.now() - KK.copies.sentAt(me) > 7 * 864e5) later += `<div class="note warn ban"><p>${esc(t('Phone lost = accounts lost? Send a backup out of this phone once a week.'))}</p><button type="button" class="btn sm" data-a="send">${esc(t('Send now'))}</button></div>`;
-        $('notes').innerHTML = html; $('later').innerHTML = later;
-        if (!me.staff_mode) KK.newApp().then(link => { if (link) $('later').insertAdjacentHTML('afterbegin', `<div class="note ban"><p>${esc(t('A newer app is ready. Your data stays as it is.'))}</p><a class="btn sm" href="${link}">${esc(t('Update'))}</a></div>`); });
+        KK.put($('notes'), html); KK.put($('later'), later);
+        if (!kept && !me.staff_mode) KK.newApp().then(link => { if (link && !$('later').querySelector('[data-new]')) $('later').insertAdjacentHTML('afterbegin', `<div class="note ban" data-new><p>${esc(t('A newer app is ready. Your data stays as it is.'))}</p><a class="btn sm" href="${link}">${esc(t('Update'))}</a></div>`); });
         if (empty && !me.staff_mode) {
             const old = copies[0];
             $('normal').hidden = true; $('start').hidden = false;
-            $('start').innerHTML = `<section class="card"><h2 style="font-size:21px">${esc(t('Welcome!'))}</h2>${old ? `<p class="note">${esc(t('This phone has a copy of your shop from {date}.', { date: KK.when(old.at) }))}</p><a class="btn" href="/profile#backup">${KK.icon('undo')}${esc(t('Bring my data back'))}</a>` : ''}
+            KK.put($('start'), `<section class="card"><h2 style="font-size:21px">${esc(t('Welcome!'))}</h2>${old ? `<p class="note">${esc(t('This phone has a copy of your shop from {date}.', { date: KK.when(old.at) }))}</p><a class="btn" href="/profile#backup">${KK.icon('undo')}${esc(t('Bring my data back'))}</a>` : ''}
                 <p style="margin-top:8px">${esc(t('Start in any of these ways:'))}</p><a class="btn ${old ? 'line-b' : ''}" href="/ready-items">${KK.icon('stock')}${esc(t('Pick items from the ready list'))}</a><a class="btn line-b" href="/add-item">${KK.icon('box')}${esc(t('Add my first item'))}</a><button type="button" class="btn line-b" data-a="old">${KK.icon('udhar')}${esc(t('Write old udhar from my copy'))}</button>
-                <button type="button" class="btn line-b" data-a="bill">${KK.icon('bill')}${esc(t('Make a bill right away'))}</button><button type="button" class="btn redtext" data-a="demo" style="color:var(--blue)">${esc(t('Just look around with sample data'))}</button></section>`;
+                <button type="button" class="btn line-b" data-a="bill">${KK.icon('bill')}${esc(t('Make a bill right away'))}</button><button type="button" class="btn redtext" data-a="demo" style="color:var(--blue)">${esc(t('Just look around with sample data'))}</button></section>`);
         } else { $('normal').hidden = false; $('start').hidden = true; }
-        if (!empty) KK.copies.auto();
-        KK.api('/api/notifications').then(d => { $('bell').hidden = !d.count; $('bell').textContent = d.count > 99 ? '99+' : d.count; }).catch(() => {});
+        if (kept) return;
+        KK.offline.warm(); if (!empty) KK.copies.auto();
     }
     async function code(password) {
         try {
@@ -102,7 +107,7 @@
     document.querySelector('main').addEventListener('click', async e => {
         const a = (e.target.closest('[data-a]') || { dataset: {} }).dataset.a;
         if (a === 'code') return code();
-        if (a === 'send') { const b = e.target.closest('button'); b.disabled = true; KK.copies.send(me).then(() => { $('later').innerHTML = ''; }).catch(x => { b.disabled = false; KK.toast(x.message, 'error'); }); return; }
+        if (a === 'send') { const b = e.target.closest('button'); b.disabled = true; KK.copies.send(me).then(() => { KK.put($('later'), ''); }).catch(x => { b.disabled = false; KK.toast(x.message, 'error'); }); return; }
         if (a === 'old') return KKUdhar.old(null, load);
         if (a === 'bill') { location.href = '/cart'; return; }
         if (a !== 'demo' && a !== 'undemo') return;
@@ -110,7 +115,7 @@
         const b = e.target.closest('button'); b.disabled = true; b.textContent = t('Please wait...');
         try { await KK.api('/api/seed-demo', a === 'demo' ? 'POST' : 'DELETE'); location.reload(); } catch (err) { KK.toast(err.message, 'error'); b.disabled = false; }
     });
-    KK.me.then(st => { $('shop').textContent = st.shop_name || ''; }).catch(() => {});
+    KK.me.then(st => { me = st; $('shop').textContent = st.shop_name || ''; }).catch(() => {});
     window.addEventListener(KK.offline.EVENT, load);
     $('give').onclick = () => KKUdhar.give(null, load); $('take').onclick = () => KKUdhar.take(null, load);
     load();

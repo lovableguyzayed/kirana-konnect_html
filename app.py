@@ -263,7 +263,7 @@ def enter_shop(user):
 from datetime import timedelta as _timedelta
 app.permanent_session_lifetime = _timedelta(days=30)
 login_manager = LoginManager()
-login_manager.init_app(app)
+login_manager.init_app(app, add_context_processor=False)  # the screens hold nothing of a shop (sw.js keeps them)
 login_manager.login_view = 'signin'
 
 class User(UserMixin, db.Model):
@@ -311,10 +311,18 @@ class User(UserMixin, db.Model):
 
 @login_manager.user_loader
 def load_user(user_id):
+    from sqlalchemy.exc import OperationalError
     try:
-        user = db.session.get(User, int(str(user_id).partition('.')[0]))
+        number = int(str(user_id).partition('.')[0])
     except ValueError:
         return None
+    try:
+        user = db.session.get(User, number)
+    except OperationalError:
+        # The first question of a request. A free database that slept can drop it
+        # while waking up: ask once more before the shopkeeper sees an error.
+        db.session.rollback()
+        user = db.session.get(User, number)
     return user if user and user.get_id() == str(user_id) else None
 
 # Endpoints reachable without a session. Everything else requires login:
@@ -329,6 +337,8 @@ PUBLIC_ENDPOINTS = {
 
 @app.before_request
 def require_login():
+    if request.endpoint in ('static', 'service_worker', 'offline_page'):
+        return None  # the same for everybody: no question to the database
     if current_user.is_authenticated:
         enter_shop(current_user)  # public pages too (e.g. account deletion, status)
     if request.endpoint is None or request.endpoint in PUBLIC_ENDPOINTS:
@@ -387,7 +397,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-strip"
+APP_VERSION = "2026-12-25-instant"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -398,15 +408,17 @@ NAV_TABS = {
 }
 
 def _asset_version():
-    """Fingerprint of our own CSS, scripts and icons. It changes by itself with
-    every edit, so nobody has to remember to raise a number."""
+    """Fingerprint of our own CSS, scripts, icons and screens (phones keep all of
+    them until it changes). It changes by itself with every edit, so nobody has
+    to remember to raise a number."""
     import hashlib
     h = hashlib.sha1(APP_VERSION.encode())
-    for folder in ('css', 'js', 'img'):
-        base = os.path.join(app.root_path, 'static', folder)
+    for folder in ('static/css', 'static/js', 'static/img', 'templates'):
+        base = os.path.join(app.root_path, folder)
         for name in sorted(os.listdir(base)):
-            with open(os.path.join(base, name), 'rb') as f:
-                h.update(name.encode() + f.read())
+            if os.path.isfile(os.path.join(base, name)):
+                with open(os.path.join(base, name), 'rb') as f:
+                    h.update(name.encode() + f.read())
     return h.hexdigest()[:10]
 
 ASSET_VERSION = _asset_version()

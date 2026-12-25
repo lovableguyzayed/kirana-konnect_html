@@ -14,18 +14,19 @@
 (function () {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, id = new URLSearchParams(location.search).get('id');
     if (!/^\d+$/.test(id || '')) { location.replace('/inventory'); return; }
-    async function load() {
-        let p, st;
-        try { p = (await KK.api('/api/products/' + id)).product; st = await KK.me.catch(() => ({})); }
-        catch (e) {
+    function load() {
+        const me = KK.me.catch(() => ({}));
+        return KK.live('/api/products/' + id, d => me.then(st => { draw(d.product, st, d.partial); KK.settle(); }), e => {
             if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
-            else $('view').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
-            return;
-        }
+            else KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`);
+        });
+    }
+    // partial = from this phone: the buying price is still on its way.
+    function draw(p, st, partial) {
         const u = KKItems.unit(p), per = u ? ' / ' + u : '', gain = p.cost_price ? p.sell_price - p.cost_price : null, d = KKItems.days(p);
         const line = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
         $('edit').hidden = !!st.staff_mode;
-        $('view').innerHTML = `<section class="card"><div style="display:flex;gap:14px;align-items:center"><div id="pic">${KK.pic(p, 'max')}</div><div style="min-width:0"><h2 data-raw style="font-size:21px">${esc(p.name)}</h2><p class="muted" data-raw>${esc(KKItems.category(p.category))}</p>
+        KK.put($('view'), `<section class="card"><div style="display:flex;gap:14px;align-items:center"><div id="pic">${KK.pic(p, 'max')}</div><div style="min-width:0"><h2 data-raw style="font-size:21px">${esc(p.name)}</h2><p class="muted" data-raw>${esc(KKItems.category(p.category))}</p>
             <p data-raw style="font-size:28px;font-weight:800;margin-top:4px">${inr(p.sell_price)}<span style="font-size:17px;font-weight:600">${per}</span>${p.offer_percent ? ` <span class="tagx g">${p.offer_percent}% ${esc(t('offer'))}</span>` : ''}</p></div></div>
             ${p.is_expired ? `<p class="note bad" data-raw>${esc(t('Expired on'))} ${esc(p.expiry_date)}</p>` : d !== null && d <= 30 ? `<p class="note warn" data-raw>${esc(KKItems.expiry(p))}</p>` : ''}
             ${p.loss ? `<p class="note bad">${esc(t('Buying price is more than selling price'))}</p>` : ''}
@@ -34,10 +35,10 @@
             <div class="two"><button type="button" class="btn line-b" id="offer">${KK.icon('percent')}${t(p.offer_percent ? 'Change offer' : 'Set offer')}</button><button type="button" class="btn line-b" id="photo">${KK.icon('camera')}${t(p.photo ? 'Change photo' : 'Add photo')}</button>`}</div></section>
             <section class="card">${line('Stock', qty(p.stock_quantity, u) + (p.is_low_stock ? ` <span class="tagx r">${esc(t(p.stock_quantity <= 0 ? 'Finished' : 'Low stock'))}</span>` : ''))}
             ${line('Tell me when left', qty(p.reorder_level, u))}
-            ${p.cost_price ? line('Buying price', inr(p.cost_price) + per) + line(gain < 0 ? 'Loss on each sale' : 'Profit on each sale', inr(Math.abs(gain)) + per, gain < 0 ? 'out' : 'in') : st.staff_mode ? '' : line('Buying price', esc(t('Not saved')))}
+            ${p.cost_price ? line('Buying price', inr(p.cost_price) + per) + line(gain < 0 ? 'Loss on each sale' : 'Profit on each sale', inr(Math.abs(gain)) + per, gain < 0 ? 'out' : 'in') : st.staff_mode ? '' : line('Buying price', partial ? '…' : esc(t('Not saved')))}
             ${line('Expiry date', esc(p.expiry_date || t('Not set')))}${line('Barcode', esc(p.barcode || t('Not set')))}
             ${p.gst_rate != null ? line('GST %', p.gst_rate + '%') : ''}${p.hsn_code ? line('HSN code', esc(p.hsn_code)) : ''}</section>` +
-            (st.staff_mode ? '' : `<button type="button" class="btn redtext" id="del">${KK.icon('trash')}${t('Delete item')}</button>`);
+            (st.staff_mode ? '' : `<button type="button" class="btn redtext" id="del">${KK.icon('trash')}${t('Delete item')}</button>`));
         $('sell').onclick = () => KKSell(p, { links: false });
         $('edit').onclick = () => KKEditProduct(id, load);
         if (st.staff_mode) return;
