@@ -70,6 +70,18 @@ Pehle net chalu rakh kar app ek baar kholo (Home aur Stock), phir phone ka inter
 | 4 | Cash me 2000 likho | "₹450 zyada hai", bill na bane |
 | 5 | Sahi rakam likh kar bill banao | Raseed par Cash aur UPI alag-alag sahi |
 
+## A1f. Ek hi naam do baar
+
+Pehle bina number ke ek grahak banao: "Test Ramesh", aur us par ₹50 udhar likho.
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Home > Udhar diya > "Test Ramesh" likho > naya grahak, number bhi likho, save | "Kya wahi aadmi hai?", saath me uska ₹50 udhar |
+| 2 | "Haan, wahi hai" dabao | Udhar ki rakam wali screen khule, "Abhi udhar: ₹50" |
+| 3 | ₹20 likh kar save karo, phir Udhar list dekho | Ek hi Test Ramesh, number ke saath, ₹70 |
+| 4 | Phir "Test Ramesh" banao, is baar bina number, "Nahi, yeh doosra hai" dabao | Doosra Test Ramesh alag bane |
+| 5 | Do phone par ek hi grahak ka paisa ek saath jama karo | Dono phone par baaki udhar ek jaisa, bill par bhi wahi |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

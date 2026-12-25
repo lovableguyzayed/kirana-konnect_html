@@ -22,6 +22,23 @@
         return d;
     }
 
+    // Somebody with this name is in the list: the same person, or another one? -> 'same', 'other' or null (closed)
+    function samePerson(title, who, phone) {
+        return new Promise(function (resolve) {
+            var w = KK.sheet('<h3 data-raw>' + esc(title) + '</h3><p style="margin-top:6px">' + t('Is it the same person?') + '</p><div class="list" style="margin:10px 0 0">' + rowHtml(who) + '</div>' +
+                '<button type="button" class="btn" data-same>' + t('Yes, same person') + '</button>' + (phone ? '<p class="hint" style="text-align:center" data-raw>' + esc(t('The number {phone} is saved with this name.', { phone: phone })) + '</p>' : '') +
+                '<button type="button" class="btn line-b" data-other>' + t('No, this is somebody else') + '</button>', { onClose: function (v) { resolve(v || null); } });
+            w.q('[data-same]').onclick = w.q('[data-id]').onclick = function () { w.close('same'); };
+            w.q('[data-other]').onclick = function () { w.close('other'); };
+        });
+    }
+    // The number typed for somebody who had none. Without internet the udhar goes on, the number has to wait.
+    function addNumber(who, phone, typed) {
+        function later() { KK.toast('No internet: the number was not saved. Write it again later.', 'error'); return who; }
+        if (KK.offline.isNew(who.id)) return Promise.resolve(later());
+        return KK.api('/api/customers/' + who.id, 'PUT', { name: who.name, phone: phone, address: who.address || typed.address, offers: !!who.offers || typed.offers }, 12000).catch(function (e) { if (e.offline) return later(); throw e; });
+    }
+
     // One form for a new and for an existing customer.
     function form(c, typed, wants) {
         return new Promise(function (resolve) {
@@ -49,8 +66,11 @@
                     var d = e.data || {};
                     if (!d.existing_id || c) throw e;
                     if (!d.same_name) return KK.ask(e.message, 'Use that customer?', 'Yes, use it').then(function (yes) { if (!yes) throw new Error(e.message); return KK.api('/api/customer/' + d.existing_id); });
-                    return KK.ask(e.message, 'Is it the same person?', 'Yes, same').then(function (yes) { return yes ? KK.api('/api/customer/' + d.existing_id) : send({ allow_same_name: true }); });
-                }).then(function (saved) { w.close(saved); });
+                    return samePerson(e.message, d.existing, ph).then(function (say) {
+                        if (say === 'other') return send({ allow_same_name: true });
+                        return say && (ph ? addNumber(d.existing, ph, { address: w.q('#cu-addr').value.trim(), offers: w.q('#cu-offers').checked }) : KK.api('/api/customer/' + d.existing_id));
+                    });
+                }).then(function (saved) { if (saved) w.close(saved); });
             });
             if (c) w.q('[data-del]').onclick = function () {
                 KK.ask(t('Delete {name}?', { name: c.name }), 'Only possible when there is no bill or udhar entry.', 'Delete', true).then(function (yes) {

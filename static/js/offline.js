@@ -517,10 +517,10 @@
     // ---------------------------------------------------------------- customers added without internet
     function addCustomer(c) {  // c = {name, phone, address, offers, allow_same_name}
         return base().then(function (b) {
-            var list = people(b) || [], same = c.phone && list.filter(function (x) { return String(x.phone || '').slice(-10) === c.phone; })[0], twin = !same && !c.phone && !c.allow_same_name && list.filter(function (x) { return x.name.toLowerCase() === c.name.toLowerCase(); })[0];
+            var list = people(b) || [], same = c.phone && list.filter(function (x) { return String(x.phone || '').slice(-10) === c.phone; })[0], twin = !same && !c.allow_same_name && list.filter(function (x) { return x.name.toLowerCase() === c.name.toLowerCase() && !(c.phone && x.phone); })[0];
             if (same || twin) {
                 var e = new Error(t('{name}' + (same ? ' already uses this number' : ' is already in your list'), { name: (same || twin).name }));
-                e.data = { existing_id: (same || twin).id, same_name: !!twin }; throw e;
+                e.data = { existing_id: (same || twin).id, same_name: !!twin, existing: same || twin }; throw e;
             }
             if (!b.me.shop_id) throw noNet();
             var key = KK.key(), made = { id: 'new-' + key, key: key, name: c.name, phone: c.phone || '', address: c.address || '', offers: !!c.offers, balance: 0 };

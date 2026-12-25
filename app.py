@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-mixed-payment"
+APP_VERSION = "2026-12-25-one-udhar"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1582,17 +1582,26 @@ def udhar_balances(customer_ids=None):
         _live_udhar_payment()), Payment.customer_id).group_by(Payment.customer_id), -1)
     return {cid: round(v, 2) + 0.0 for cid, v in out.items()}
 
+def hold_udhar(*customer_ids):
+    """The udhar of one customer is worked out by one counter at a time: the second one waits
+    here and then sees what the first one saved. Always taken before bills and goods, and in
+    the same order, so that two counters never wait for each other."""
+    ids = sorted({int(i) for i in customer_ids if str(i or '').isdigit() and len(str(i)) < 10})
+    if ids:  # FOR NO KEY UPDATE: new rows of this customer may still point at it
+        db.session.query(Customer.id).filter(Customer.id.in_(ids)).order_by(Customer.id).with_for_update(key_share=True).all()
+
 def settle_udhar(customer_id):
     """Match the money paid back with the oldest udhar first, so every bill
     shows honestly whether it is still due, part paid or cleared."""
     db.session.flush()
+    hold_udhar(customer_id)
     paid = db.session.query(db.func.sum(Payment.amount)).filter(
         Payment.customer_id == customer_id, _live_udhar_payment()).scalar() or 0
     old = db.session.query(db.func.sum(UdharEntry.amount)).filter(
         UdharEntry.customer_id == customer_id, UdharEntry.voided_at.is_(None)).scalar() or 0
     pool = max(paid - old, 0)
     for bill in Bill.query.filter(Bill.customer_id == customer_id, Bill.payment_status != 'cancelled', db.or_(
-            Bill.credit_amount > 0, Bill.payment_status.in_(('pending', 'partial')))).order_by(Bill.created_at, Bill.id):
+            Bill.credit_amount > 0, Bill.payment_status.in_(('pending', 'partial')))).order_by(Bill.created_at, Bill.id).populate_existing():
         take = min(pool, bill.credit_amount or 0)
         pool -= take
         bill.credit_paid = round(take, 2)
@@ -2031,7 +2040,7 @@ def _upgrade_old_bills():
         for pay in Payment.query.filter(Payment.bill_id.in_(ids)):
             pay.is_sale = pay.bill_id not in due
         db.session.commit()
-    for cid in customers:
+    for cid in sorted(customers):
         settle_udhar(cid)
     db.session.commit()
     app.logger.info(f"Upgraded {len(todo)} older bills")
@@ -2816,10 +2825,11 @@ def get_dashboard_stats():
 def _customer_input(data, customer=None):
     """Clean name / phone / address; returns (values, error response or None).
     The phone is optional: many udhar customers are known only by name."""
-    name = (data.get('name') or '').strip()[:100]
+    name = ' '.join(str(data.get('name') or '').split())[:100]
     if not name:
         return None, (jsonify({'error': 'Enter the customer name'}), 400)
-    phone = ''
+    phone, known = '', lambda same, **more: (None, (jsonify(dict(
+        {'existing_id': same.id, 'existing_name': same.name, 'existing': _customer_dict(same)}, **more)), 409))
     if str(data.get('phone') or '').strip():
         phone = _clean_mobile(data.get('phone'))
         if not phone:
@@ -2827,14 +2837,16 @@ def _customer_input(data, customer=None):
         same = Customer.query.filter(Customer.phone.in_([phone, '+91 ' + phone, '+91' + phone]))
         same = same.filter(Customer.id != customer.id).first() if customer else same.first()
         if same:
-            return None, (jsonify({'error': f'{same.name} already uses this number',
-                                   'existing_id': same.id, 'existing_name': same.name}), 409)
-    elif not data.get('allow_same_name'):
+            return known(same, error=f'{same.name} already uses this number')
+    # The same name once more splits one person's udhar in two, so it is asked first. Two numbers
+    # are two people: with a number typed, only somebody who has none yet can be the same person.
+    if not data.get('allow_same_name') and (not phone or customer is None) and (
+            customer is None or name.lower() != customer.name.lower()):
         same = Customer.query.filter(db.func.lower(Customer.name) == name.lower())
-        same = same.filter(Customer.id != customer.id).first() if customer else same.first()
+        same = same.filter(Customer.id != customer.id) if customer else same
+        same = (same.filter(Customer.phone == '') if phone else same).order_by(Customer.id).first()
         if same:
-            return None, (jsonify({'error': f'{same.name} is already in your list', 'same_name': True,
-                                   'existing_id': same.id, 'existing_name': same.name}), 409)
+            return known(same, error=f'{same.name} is already in your list', same_name=True)
     return {'name': name, 'phone': phone, 'address': (data.get('address') or '').strip()[:300]}, None
 
 def _customer_dict(c, balance=None):
@@ -2979,13 +2991,16 @@ def _split_parts(data, mode, total):
     parts[parts.index(max(parts))] += total - sum(parts)
     return tuple(round(p, 2) for p in parts), None
 
-def _bill_to_change(number):
-    """The bill, held until we are done: two phones never cancel or correct it at the same moment."""
-    return Bill.query.filter_by(bill_number=str(number)[:20]).with_for_update().first()
+def _bill_to_change(number, *customer_ids):
+    """The bill, held until we are done: two phones never cancel or correct it at the same moment.
+    Its customer (and customer_ids) are held before it, see hold_udhar."""
+    which = Bill.query.filter_by(bill_number=str(number)[:20])
+    hold_udhar(*customer_ids, *(i for (i,) in which.with_entities(Bill.customer_id)))
+    return which.with_for_update().first()
 
 def _bill_to_correct(data):
     """(the wrong bill, None) or (None, why it can not be corrected)."""
-    old = _bill_to_change(data['replaces'])
+    old = _bill_to_change(data['replaces'], data.get('customer_id'))
     if old is None:
         return None, 'Bill not found'
     if old.payment_status == 'cancelled':
@@ -3173,6 +3188,8 @@ def save_bill(data):
                 return _saved_bill(client_key) or ({'error': problem}, 409)
             _lock_goods([i.product_id for i in old.items] + [it.get('product_id') for it in items])
             _undo_bill(old, 'Bill corrected')
+        elif customer is not None:
+            hold_udhar(customer.id)
 
         products = _products_for(items)
         need = {}
@@ -3509,6 +3526,7 @@ def list_bills():
 def _undo_bill(bill, note):
     """Stock goes back, the bill leaves sales and udhar, and the money received for it
     is booked as given back today. Returns that money. The caller commits."""
+    _lock_goods(i.product_id for i in bill.items)  # another counter may be selling them right now
     for item in bill.items:
         _put_back(item, _taken(item))
         item.stock_taken = 0
@@ -3576,6 +3594,7 @@ def return_bill_items(bill_number):
         return jsonify({'success': False, 'error': 'Return quantity is not valid'}), 400
     if not plan or len({it.id for it, _ in plan}) != len(plan):
         return jsonify({'success': False, 'error': 'Choose at least one item to return'}), 400
+    _lock_goods(i.product_id for i in bill.items)  # another counter may be selling them right now
     old_total, old_sub, due = bill.total_amount, bill.subtotal or 0, bill_due(bill)
     # What an offer took off one item goes back with that item; the rest of the discount in proportion.
     old_off, old_net = sum(i.offer_off or 0 for i in bill.items), old_sub - (bill.discount_amount or 0)
@@ -4402,6 +4421,7 @@ def create_payment():
         customer = db.session.get(Customer, int(data['customer_id']))
         if not customer:
             return jsonify({'error': 'Customer not found'}), 404
+        hold_udhar(customer.id)
         key = str(data.get('client_key') or '')[:40] or None
         payment = Payment.query.filter_by(client_key=key).first() if key else None
         if payment is None:
