@@ -59,7 +59,8 @@ When it has run well for some days, delete `OLD_DATABASE_URL`.
    does not take both.
 2. **Connect** -> copy the connection string.
 3. Render -> `kirana-konnect` -> **Environment** -> add `BACKUP_DATABASE_URL`,
-   paste, save. It must not be the same database as `DATABASE_URL`.
+   paste, then **Save, rebuild, and deploy** ("Save only" changes nothing until
+   the next deploy). It must not be the same database as `DATABASE_URL`.
 4. Open the app, wait 2 minutes, open `/healthz`: `"daily_backup"` shows today's
    date. `off` = not set, `failed` = the string is wrong or Neon did not answer.
 
