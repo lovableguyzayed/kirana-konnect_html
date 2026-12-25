@@ -639,7 +639,7 @@
         sureAt = Date.now(); var mine = status();
         read('me').then(function (rec) { return mine.then(function (me) { sure = mine; if (me.authenticated) KK.me = mine; if (rec) compare(mine, rec); if (rec && JSON.stringify(rec.data) !== JSON.stringify(me)) KK.reset(); }); }).catch(goneOffline);
     }
-    KK.offline = { EVENT: EVENT, turn: function () { return turn; }, moved: moved, ahead: ahead, me: function () { return sure.catch(function () { return KK.me; }); }, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, online: backOnline, timed: timed,
+    KK.offline = { EVENT: EVENT, realCustomer: realCustomer, turn: function () { return turn; }, moved: moved, ahead: ahead, me: function () { return sure.catch(function () { return KK.me; }); }, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, online: backOnline, timed: timed,
         waiting: function () { return KK.me.then(function (me) { return waiting(me.shop_id); }).catch(function () { return []; }); },
         // Account deleted: nothing of that shop stays. Another shop's waiting entries are not touched.
         forget: function (phone) {

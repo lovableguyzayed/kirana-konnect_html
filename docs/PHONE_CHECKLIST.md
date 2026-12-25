@@ -26,6 +26,16 @@ Jo sahi na ho, uska screenshot le lo.
 | 2 | Airplane mode band karo, wahi button phir dabao | Stock sirf 20 badhe. Pehli baar pahunch gaya tha to "Yeh pehle hi save ho gaya tha" bhi dikhe |
 | 3 | Yahi Kharcha aur "Grahak saaman wapas laya" me karo | Kharcha aur wapsi ek hi baar likhi ho |
 
+## A1b. Bill sudharo
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | 3 saaman ka cash bill banao, phir usi bill par "Bill sudharo" dabao | Wahi 3 saaman, wahi total, upar peeli patti "sudhar rahe ho" |
+| 2 | Ek saaman kam karo, "Save karo" dabao | "Bill sudhar gaya", pehle aur ab ki rakam. Purana bill cancel, stock sahi |
+| 3 | Udhar wala bill sudharo, grahak badlo | Udhar naye grahak par jaye, purane se hat jaye |
+| 4 | "Bill sudharo" dabao, phir "Chhodo" | Bill pehle jaisa hi rahe |
+| 5 | Naya bill banate hi "Yeh bill cancel karo" | "Bill ban gaya" gayab, "CANCEL HO GAYA" dikhe |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

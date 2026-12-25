@@ -4,6 +4,7 @@
  *  KKCart      read / write / add. One line per product (the same product at
  *              the same rate is added up). Quantities of loose goods are
  *              always kg or litre.
+ *              fix(bill, ...) puts a saved bill in again, to correct it.
  *  KKQuantity  pieces; or kg | gram | rupees. The same for adding and changing.
  *  KKSell(p)   sheet for one product: pieces, weight, or "₹20 ka de do".
  */
@@ -60,6 +61,41 @@
                              unit_price: rate, price: KK.round(amount == null ? rate * quantity : amount), custom: false, own_rate: false, own_total: amount != null });
             }
             this.write(items);
+        },
+        // b as in GET /api/bills/<number>. The bill costs the same as before: where the price or the
+        // offer of an item is another one by now, the line keeps the rate that was really paid.
+        // extra.fix = what the bill screen has to know about the wrong bill until this one is saved.
+        fix: function (b, products, codes) {
+            var r = KK.round, stock = {}, iso = function (d) { return d ? d.split('/').reverse().join('-') : ''; };
+            products.forEach(function (p) { stock[p.id] = p; });
+            var code = (b.offer_code && codes.filter(function (c) { return c.code === b.offer_code; })[0]) || null;
+            var dated = b.include_dates !== false && b.items.some(function (i) { return i.mfg_date || i.exp_date; }), own = b.discount_amount || 0;
+            var items = b.items.map(function (i) {
+                var p = stock[i.product_id], loose = !!i.weight, q = r(i.weight || i.quantity, 3), less = i.offer_off || 0, rate = i.unit_price, price = i.total_price;
+                own -= less;
+                var same = !!p && Math.abs(p.sell_price - rate) < 0.005 && (less && i.offer_code ? !!code && String(code.product_id) === String(i.product_id)
+                    : Math.abs(r(price * (p.offer_percent || 0) / 100) - less) < 0.02);
+                if (!same && less) { price = r(price - less); rate = r(price / q); }
+                return { product_id: p ? p.id : null, name: p ? p.name : i.item_name, quantity: q, unit: i.unit === 'ltr' ? 'Ltr' : loose ? 'Kg' : 'Piece', unit_price: rate, price: price, custom: !p,
+                         own_rate: !!p && !same, own_total: !!p && Math.abs(r(rate * q) - price) > 0.004, dates: dated && p ? { mfg: iso(i.mfg_date), exp: iso(i.exp_date) } : null };
+            });
+            var whole = code && !code.product_id ? b.offer_off || 0 : 0;
+            own = r(own - whole);
+            // How it was paid, without what was given back since.
+            var cash = b.cash_amount, upi = b.online_amount, credit = b.credit_amount;
+            b.returns.forEach(function (x) { if (x.mode === 'cash') cash -= x.amount; else if (x.mode === 'upi') upi -= x.amount; });
+            if (cash < 0) { upi += cash; cash = 0; } if (upi < 0) { cash += upi; upi = 0; }
+            var ways = [cash, upi, credit].map(function (v) { return v > 0.004; });
+            var mode = ways[0] + ways[1] + ways[2] > 1 ? 'split' : ways[2] ? 'credit' : ways[1] ? 'online' : 'cash';
+            var rates = b.items.map(function (i) { return i.gst_rate; }), one = rates.every(function (v) { return v === rates[0]; });
+            var extra = { mode: mode, 'd-code': code ? b.offer_code : '', 'd-rs': own > 0.004 ? String(own) : '',
+                          's-cash': mode === 'split' && ways[0] ? String(r(cash)) : '', 's-online': mode === 'split' && ways[1] ? String(r(upi)) : '',
+                          fix: { no: b.bill_number, total: b.total_amount, at: b.created_at, customer: b.customer_id, credit: credit, by: b.generated_by || 'Owner', dates: dated,
+                                 gst: b.tax_amount ? b.tax_inclusive ? 'in' : 'out' : '', ro: Math.abs(b.total_amount - Math.round(b.total_amount)) < 0.004 } };
+            if (b.tax_amount) extra['g-pct'] = one && rates[0] != null ? String(rates[0]) : '';
+            this.part('customer', b.customer_id ? { id: b.customer_id, name: b.customer_name, phone: b.customer_phone, balance: 0 } : b.customer_name && b.customer_name !== 'Walk-in Customer' ? { id: null, name: b.customer_name } : null);
+            this.part('extra', extra);
+            this.write(items);  // last: an open bill screen reads all of it now
         },
         badge: function () {
             var b = document.getElementById('kk-cart-badge'), n = load(KEY).length + load(QUEUE).length;

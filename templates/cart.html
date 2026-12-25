@@ -31,11 +31,12 @@
     </style>
 <header class="top"><div class="bar">
     <a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a>
-    <h1>New bill</h1>
+    <h1 id="title">New bill</h1>
     <button type="button" class="ib" id="clear" aria-label="Empty the bill" hidden>{{ icon('trash') }}</button>
     <a class="ib" href="/bills" aria-label="Old bills">{{ icon('bill') }}</a>
 </div></header>
 <main>
+    <div class="note warn" id="fix" style="display:flex;align-items:center;gap:10px;margin:0 0 10px" hidden><p id="fix-says" data-raw style="flex:1;min-width:0"></p><button type="button" class="btn sm sec" id="fix-stop" style="width:auto;flex:0 0 auto;margin:0">Leave it</button></div>
     <div class="with" style="margin-bottom:10px" id="finder">
         {{ icon('search') }}
         <input id="q" type="search" autocomplete="off" placeholder="Type item name" aria-label="Search item">
@@ -121,8 +122,26 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     function keepTyped() { typed.forEach(id => { if (id !== 'g-pct' || shop.shop_id) extra[id] = $(id).value; }); extra.mode = mode(); KKCart.part('extra', extra); }
     function startOver() {
         items = []; customer = null; extra = {}; own = true; KKCart.clear(); own = false;
-        typed.forEach(id => { $(id).value = ''; }); if (shop.gst_default != null) $('g-pct').value = shop.gst_default;
-        mode.set('cash'); paint();
+        typed.forEach(id => { $(id).value = ''; });
+        mode.set('cash'); usual(); paint();
+    }
+    // What is switched on: as on the last bill - or as on the wrong bill that is being
+    // corrected (extra.fix, see KKCart.fix), which changes nothing for the next ones.
+    function usual() {
+        const f = extra.fix;
+        $('dates').setAttribute('aria-pressed', f ? !!f.dates : kept('kk_bill_dates') === '1'); markDates();
+        $('ro').checked = f ? f.ro : kept('kk_round_off') !== '0';
+        if (!shop.shop_id) return;
+        $('g-pct').value = extra['g-pct'] ?? shop.gst_default ?? '';
+        if (shop.gst_number) { gstKind.set((f && f.gst) || (shop.gst_inclusive === false ? 'out' : 'in')); $('gst').checked = f ? !!f.gst : kept('kk_gst_bill') === '1'; }
+        $('gst-box').hidden = !$('gst').checked; $('gst-open').setAttribute('aria-expanded', $('gst').checked);
+    }
+    function remember(name, key, value) { if (extra.fix) { extra.fix[name] = value; keepTyped(); } else keep(key, value === true ? '1' : value === false ? (key === 'kk_round_off' ? '0' : '') : value); }
+    // Another bill was put in while this screen was open behind: all of it is read again.
+    function reopen() {
+        items = KKCart.read(); customer = KKCart.part('customer'); extra = KKCart.part('extra') || {};
+        typed.forEach(id => { $(id).value = extra[id] || ''; });
+        mode.set(extra.mode || 'cash'); usual(); paint(); askCustomer(); load();
     }
 
     // ---------------------------------------------------------------- sums
@@ -169,7 +188,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         if (m === 'credit' && !(customer && customer.id)) chooseCustomer('Who is taking udhar?');
         else if (m === 'online' || m === 'split') $('pay').scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
-    const gstKind = KK.segment($('gst-kind'), 'g', () => paint());
+    const gstKind = KK.segment($('gst-kind'), 'g', g => { if (extra.fix) remember('gst', '', g); paint(); });
     function split() {
         const total = sums().total, cash = num($('s-cash').value) || 0, online = num($('s-online').value) || 0;
         return { cash, online, credit: round(total - cash - online) };
@@ -184,8 +203,10 @@ KK.screen(function ({ KK, document, window, location, finish }) {
 
     // ---------------------------------------------------------------- paint
     function paint() {
-        const any = items.length > 0, s = sums();
-        $('lines').hidden = $('rest').hidden = $('dock').hidden = $('clear').hidden = !any;
+        const any = items.length > 0, s = sums(), f = extra.fix;
+        $('lines').hidden = $('rest').hidden = $('dock').hidden = !any; $('clear').hidden = !any || !!f;
+        $('fix').style.display = f ? 'flex' : 'none'; $('fix').hidden = !f; $('title').textContent = t(f ? 'Correct the bill' : 'New bill'); if (!saving) $('make').lastChild.textContent = t(f ? 'Save' : 'Make bill');
+        if (f) $('fix-says').textContent = t('Bill {no} of {amount}. It is cancelled when you save this one.', { no: '…' + f.no.slice(-5), amount: inr(f.total) }) + (day(f.at) === day(Date.now()) ? '' : ' ' + t('The new bill gets the date of today.'));
         paintOften();
         $('lines').innerHTML = items.map((x, i) => {
             const loose = KKCart.loose(x), unit = x.unit === 'Ltr' ? 'L' : loose ? 'kg' : '', name = esc(x.custom && x.name === 'Saaman' ? t('Goods') : x.name);
@@ -202,7 +223,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
                     ${change}<button type="button" class="ib" data-del="${i}" aria-label="${esc(t('Remove'))} ${name}">${KK.icon('trash')}</button></div></div>`;
         }).join('');
         $('who-name').textContent = customer ? customer.name : t('Customer name'); $('who-name').toggleAttribute('data-raw', !!customer);
-        $('who-info').innerHTML = customer ? (customer.id ? '<span data-raw>' + esc(customer.phone || '') + (customer.balance > 0 ? (customer.phone ? ' · ' : '') + esc(t('Old udhar')) + ' ' + inr(customer.balance) : '') + '</span>' : esc(t('Only the name on the bill'))) : esc(t('Needed only for udhar'));
+        $('who-info').innerHTML = customer ? (customer.id ? '<span data-raw>' + esc(customer.phone || '') + (owed() > 0 ? (customer.phone ? ' · ' : '') + esc(t('Old udhar')) + ' ' + inr(owed()) : '') + '</span>' : esc(t('Only the name on the bill'))) : esc(t('Needed only for udhar'));
         $('who-end').innerHTML = customer ? KK.icon('close') : KK.icon('right');
         const rate = typedRate(), miss = rate == null ? items.filter(x => (stock[x.product_id] || {}).gst_rate == null).length : 0;
         $('gst-in').hidden = !s.gstOn;
@@ -224,6 +245,9 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         $('sum-total').textContent = $('total').textContent = inr(s.total);
         paintPay();
     }
+    // The udhar of the wrong bill goes away with it.
+    const owed = () => round((customer.balance || 0) - (extra.fix && extra.fix.customer === customer.id ? extra.fix.credit : 0));
+    const day = at => new Date(new Date(at).getTime() + 198e5).toISOString().slice(0, 10);
     let qrFor = '';
     function paintPay() {
         const m = mode(), s = sums(), who = customer && (m === 'credit' || m === 'split') ? customer.name : '';
@@ -239,7 +263,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     }
     let own = false;  // written by this screen itself
     function save() { own = true; KKCart.write(items); own = false; paint(); }
-    function gone(i) { items.splice(i, 1); if (items.length) save(); else startOver(); }
+    function gone(i) { items.splice(i, 1); if (items.length || extra.fix) save(); else startOver(); }
 
     // What this shop sells most, one tap away; a shop without bills sees its first items.
     function paintOften() {
@@ -329,7 +353,11 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     $('who').onclick = e => {
         if (customer && e.target.closest('#who-end')) { setCustomer(null); if (mode() === 'credit') { mode.set('cash'); keepTyped(); paint(); } } else chooseCustomer();
     };
-    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, key: customer.key, name: c.name, phone: c.phone, address: c.address, offers: c.offers, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
+    function askCustomer() {
+        const who = customer; if (!who || !who.id) return;
+        KK.api('/api/customer/' + who.id).then(c => { if (customer === who) setCustomer({ id: c.id, key: who.key, name: c.name, phone: c.phone, address: c.address, offers: c.offers, balance: c.balance }); }).catch(e => { if (e.status === 404 && customer === who) setCustomer(null); });
+    }
+    askCustomer();
 
     // ---------------------------------------------------------------- discount, GST, staff
     const toggle = (box, button) => { const open = $(box).hidden; $(box).hidden = !open; $(button).setAttribute('aria-expanded', open); return open; };
@@ -351,24 +379,21 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         catch (e) { KK.toast(e.message, 'error'); }
         paint();
     });
-    $('dates').setAttribute('aria-pressed', kept('kk_bill_dates') === '1');
-    const markDates = () => { $('dates').className = 'btn ' + (datesOn() ? 'picked' : 'line-b'); }; markDates();
-    $('dates').onclick = () => { const on = !datesOn(); $('dates').setAttribute('aria-pressed', on); keep('kk_bill_dates', on ? '1' : ''); if (on) items.forEach(x => { if (x.dates && !x.dates.mfg && !x.dates.exp) x.dates = null; }); markDates(); save(); };
-    $('ro').checked = kept('kk_round_off') !== '0';
-    $('ro').addEventListener('change', () => { keep('kk_round_off', $('ro').checked ? '1' : '0'); paint(); });
+    function markDates() { $('dates').className = 'btn ' + (datesOn() ? 'picked' : 'line-b'); }
+    $('dates').onclick = () => { const on = !datesOn(); $('dates').setAttribute('aria-pressed', on); remember('dates', 'kk_bill_dates', on); if (on) items.forEach(x => { if (x.dates && !x.dates.mfg && !x.dates.exp) x.dates = null; }); markDates(); save(); };
+    $('ro').addEventListener('change', () => { remember('ro', 'kk_round_off', $('ro').checked); paint(); });
+    usual();
     ['s-cash', 's-online'].forEach(id => $(id).addEventListener('input', () => { keepTyped(); paintPay(); }));
-    $('gst').addEventListener('change', () => { try { localStorage.setItem('kk_gst_bill', $('gst').checked ? '1' : ''); } catch (e) {} paint(); });
-    KK.me.then(st => {
-        shop = st; $('g-pct').value = extra['g-pct'] ?? st.gst_default ?? '';
-        if (st.gst_number) { gstKind.set(st.gst_inclusive === false ? 'out' : 'in'); try { $('gst').checked = localStorage.getItem('kk_gst_bill') === '1'; } catch (e) {} $('gst-box').hidden = !$('gst').checked; $('gst-open').setAttribute('aria-expanded', $('gst').checked); }
-        paint();
-    }).catch(() => {});
+    $('gst').addEventListener('change', () => { remember('gst', 'kk_gst_bill', extra.fix ? $('gst').checked && gstKind() : $('gst').checked); paint(); });
+    KK.me.then(st => { shop = st; usual(); paint(); }).catch(() => {});
+    $('fix-stop').onclick = () => { const no = extra.fix.no; startOver(); KK.go('/receipt?bill=' + encodeURIComponent(no), { replace: true }); KK.toast('The bill stays as it was.', 'ok'); };
     function load() {
     KK.live('/api/staff', d => {
         $('by-box').hidden = !d.staff.length; if (!d.staff.length) return;
-        let last = ''; try { last = localStorage.getItem('kk_bill_by') || ''; } catch (e) {}
-        KK.put($('by'), `<option value="Owner">${esc(t('Owner'))}</option>` + d.staff.map(s => `<option${s.name === last ? ' selected' : ''}>${esc(s.name)}</option>`).join(''));
-        $('by').onchange = () => { try { localStorage.setItem('kk_bill_by', $('by').value); } catch (e) {} };
+        const last = extra.fix ? extra.fix.by : kept('kk_bill_by') || '', names = d.staff.map(s => s.name);
+        if (extra.fix && last !== 'Owner' && !names.includes(last)) names.push(last);  // no longer in the team
+        KK.put($('by'), `<option value="Owner">${esc(t('Owner'))}</option>` + names.map(n => `<option${n === last ? ' selected' : ''}>${esc(n)}</option>`).join(''));
+        $('by').onchange = () => remember('by', 'kk_bill_by', $('by').value);
     });
 
     KK.live('/api/offer-codes', d => { codes = d.codes; paint(); }, () => { codes = codes || []; });
@@ -427,25 +452,40 @@ KK.screen(function ({ KK, document, window, location, finish }) {
                 weight: KKCart.loose(x) ? x.quantity : null, price_per_kg: KKCart.loose(x) ? x.unit_price : null,
                 gst_rate: s.gstOn ? rateOf(x) : null, hsn_code: (stock[x.product_id] || {}).hsn_code || null, mfg_date: datesOf(x).mfg || null, exp_date: datesOf(x).exp || null }))
         };
+        // A correction needs the server's word on both bills: it never waits on this phone.
+        const f = extra.fix; if (f) Object.assign(body, { replaces: f.no, replaces_total: f.total });
+        if (f && $('by-box').hidden) body.generated_by = f.by;
         body.client_key = keyFor(body);
+        const send = async () => {
+            if (!f) return KK.offline.save('bill', '/api/bills', body, customer);
+            body.customer_id = await KK.offline.realCustomer(customer);
+            const d = await KK.api('/api/bills', 'POST', body, 30000);
+            await KK.offline.changed('/api/bills/' + f.no + '/cancel', 'POST', d);
+            return d;
+        };
         saving = true; $('make').disabled = true; $('make').lastChild.textContent = t('Saving...');
         try {
             let d;
-            try { d = await KK.offline.save('bill', '/api/bills', body, customer); }
+            try { d = await send(); }
             catch (e) {
                 if (!(e.data && e.data.needs_confirm)) throw e;
                 if (!await KK.ask('Please check', e.data.problems.map(problemText).join('\n'), 'Make bill anyway')) return;
-                d = await KK.offline.save('bill', '/api/bills', Object.assign(body, { confirmed: true }), customer);
+                body.confirmed = true; d = await send();
             }
             own = true; KKCart.clear(); finish();
             try { localStorage.removeItem('kk_bill_key'); } catch (e) {}
-            KK.go('/receipt?new=1&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number)), { replace: true });
+            KK.go('/receipt?new=' + (f ? 'fix' : '1') + '&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number)), { replace: true });
         } catch (e) { KK.toast(e.message, 'error'); if (e.data && e.data.offer_code) load(); }
-        finally { saving = false; $('make').disabled = false; $('make').lastChild.textContent = t('Make bill'); }
+        finally { saving = false; $('make').disabled = false; $('make').lastChild.textContent = t(extra.fix ? 'Save' : 'Make bill'); }
     };
     paint();
     // An item was added on another screen (Stock, Scan) while this bill was waiting here.
-    window.addEventListener('kk-cart', () => { if (own) return; items = KKCart.read(); paint(); });
+    window.addEventListener('kk-cart', () => {
+        if (own) return;
+        const now = (KKCart.part('extra') || {}).fix, f = extra.fix;
+        if ((now && now.no) !== (f && f.no)) return reopen();
+        items = KKCart.read(); paint();
+    });
     window.addEventListener(KK.offline.EVENT, load);
     load();
 });

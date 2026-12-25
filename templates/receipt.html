@@ -19,7 +19,8 @@
     <a class="ib" href="/cart" aria-label="New bill">{{ icon('plus') }}</a>
 </div></header>
 <main>
-    <div id="done" class="note" hidden style="font-size:18px;display:flex;align-items:center;gap:10px">{{ icon('check') }}<span>Bill is ready</span></div>
+    <div id="done" class="note" hidden style="font-size:18px;display:flex;align-items:center;gap:10px">{{ icon('check') }}<span id="done-says">Bill is ready</span></div>
+    <a class="note no-print" id="other" data-raw hidden style="display:flex;align-items:center;gap:10px;text-decoration:none"><span id="other-says" style="flex:1;min-width:0"></span>{{ icon('right') }}</a>
     <p class="note warn" id="waits" hidden>No internet: this bill is kept on this phone. It is sent by itself later.</p>
     <div id="load"><div class="sk"></div></div>
     <div id="view" hidden>
@@ -31,8 +32,9 @@
         <section class="card no-print" id="upi" hidden style="text-align:center"><h2>Scan to pay</h2><div id="qr" style="display:flex;justify-content:center"></div><p class="muted" id="upi-text" data-raw></p></section>
         <div class="no-print">
             <a class="btn" id="next" href="/cart">{{ icon('plus') }}New bill</a>
-            <a class="btn line-b" id="pdf" target="_blank" rel="noopener">{{ icon('pdf') }}Bill PDF</a>
-            <button type="button" class="btn sec" id="ret">{{ icon('undo') }}Customer returned items</button>
+            <button type="button" class="btn line-b" id="fix">{{ icon('edit') }}Correct the bill</button>
+            <div class="two"><button type="button" class="btn sec" id="ret">{{ icon('undo') }}Items returned</button>
+                <a class="btn sec" id="pdf" target="_blank" rel="noopener">{{ icon('pdf') }}Bill PDF</a></div>
             <button type="button" class="btn redtext" id="cancel">Cancel this bill</button>
         </div>
     </div>
@@ -44,8 +46,8 @@ KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill'), wait = params.get('wait');  // wait = made without internet, still only on this phone
     if (!no && !wait) { location.replace('/bills'); return; }
     let bill = null, shop = {}, owes = null, asked = false;  // owes = the customer's whole udhar
-    $('no').textContent = no || t('Number comes with the internet'); $('done').hidden = params.get('new') !== '1';
-    if (params.get('new') === '1') history.replaceState(null, '', '/receipt?' + (no ? 'bill=' + encodeURIComponent(no) : 'wait=' + encodeURIComponent(wait)));
+    $('no').textContent = no || t('Number comes with the internet'); const made = params.get('new'); $('done').hidden = !made; if (made === 'fix') $('done-says').textContent = t('Bill corrected');
+    if (made) history.replaceState(null, '', '/receipt?' + (no ? 'bill=' + encodeURIComponent(no) : 'wait=' + encodeURIComponent(wait)));
     const unitOf = i => i.unit === 'ltr' ? 'L' : i.unit === 'kg' || i.weight ? 'kg' : '';
     const amountOf = i => qty(i.weight || i.quantity, unitOf(i));
     const datesOf = i => [i.mfg_date && 'MFG ' + i.mfg_date, i.exp_date && 'EXP ' + i.exp_date].filter(Boolean).join(' · ');
@@ -77,14 +79,17 @@ KK.screen(function ({ KK, document, window, location, history }) {
             ${off ? '' : paidHow(b).map(x => line(x[1], inr(x[0]), x[1] === 'Udhar' ? 'out' : '')).join('')}
             ${!off && b.credit_amount > 0 && b.due < b.credit_amount - 0.004 ? line('Still to pay on this bill', inr(b.due), b.due > 0 ? 'out' : 'in') : ''}
             <div id="bal">${off ? '' : total()}</div>
-            ${b.returns.length ? `<h3 style="font-size:16px;margin-top:10px">${esc(t('Returned'))}</h3>` + b.returns.map(r => `<p class="line"><span>${esc(r.note === 'Bill cancelled' ? t(r.note) : r.note || '')}<br><span class="muted">${esc(KK.when(r.at))} · ${esc(t(r.mode === 'udhar' ? 'less udhar' : r.mode === 'upi' ? 'UPI given back' : 'cash given back'))}</span></span><span>${inr(r.amount)}</span></p>`).join('') : ''}
+            ${b.returns.length ? `<h3 style="font-size:16px;margin-top:10px">${esc(t('Returned'))}</h3>` + b.returns.map(r => `<p class="line"><span>${esc(/^Bill (cancelled|corrected)$/.test(r.note) ? t(r.note) : r.note || '')}<br><span class="muted">${esc(KK.when(r.at))} · ${esc(t(r.mode === 'udhar' ? 'less udhar' : r.mode === 'upi' ? 'UPI given back' : 'cash given back'))}</span></span><span>${inr(r.amount)}</span></p>`).join('') : ''}
             ${b.generated_by && b.generated_by !== 'Owner' ? `<p class="muted c" style="margin-top:8px">${esc(t('Bill by'))}: ${esc(b.generated_by)}</p>` : ''}
             <p class="c" style="margin-top:10px">${esc(t('Thank you, please come again!'))}</p>`);
         $('load').hidden = true; $('view').hidden = false;
         $('waits').hidden = !b.waiting; $('pdf').hidden = !!b.waiting;
         $('pdf').href = '/api/bills/' + encodeURIComponent(no) + '/pdf?lang=' + KK.lang();
-        $('ret').hidden = $('cancel').hidden = off || !!b.waiting;
-        $('ret').disabled = !!b.mine;  // shown from this phone: the server's numbers of the lines are on their way
+        $('ret').hidden = $('cancel').hidden = off || !!b.waiting; $('fix').hidden = off || !!b.waiting || !!shop.staff_mode;
+        if (off) $('done').hidden = true;  // "Bill is ready" is over
+        const o = b.replaced_by || b.replaces; $('other').style.display = o ? 'flex' : 'none'; $('other').hidden = !o;
+        if (o) { $('other').href = '/receipt?bill=' + encodeURIComponent(o.number); $('other-says').textContent = b.replaced_by ? t('Corrected. The right bill is {no}.', { no: o.number }) : t('Made in place of bill {no}. It was {old}, now it is {new}.', { no: o.number, old: inr(o.total), new: inr(b.total_amount) }); }
+        $('ret').disabled = $('fix').disabled = !!b.mine;  // shown from this phone: the server's numbers of the lines are on their way
         const ask = off ? 0 : b.due > 0 ? b.due : 0;
         $('upi').hidden = !(ask > 0 && shop.upi_id);
         if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, no ? 'Bill ' + no : 'Bill'), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
@@ -171,6 +176,19 @@ KK.screen(function ({ KK, document, window, location, history }) {
             const back = [d.cash_back > 0 && t('Give back {amount} cash.', { amount: inr(d.cash_back) }), d.online_back > 0 && t('Give back {amount} by UPI.', { amount: inr(d.online_back) })].filter(Boolean);
             KK.toast(t('Bill cancelled.') + ' ' + back.join(' '), 'ok'); load();
         } catch (e) { KK.toast(e.message, 'error'); }
+    };
+    // A mistake in the bill: its goods, customer and payment open in the bill screen again.
+    $('fix').onclick = async () => {
+        const now = (KKCart.part('extra') || {}).fix, n = KKCart.read().length;
+        if (now && now.no === no) return KK.go('/cart');  // already at it
+        if (n && !await KK.ask('Another bill is still open', t('It has {n} items. They are removed when you open this one.', { n }), 'Open this bill')) return;
+        $('fix').disabled = true;
+        try {
+            const [b, p, c] = await Promise.all([KK.api('/api/bills/' + encodeURIComponent(no)), KK.api('/api/products'), KK.api('/api/offer-codes')]);
+            if (b.payment_status === 'cancelled') return load();
+            KKCart.fix(b, p.products, c.codes); KK.go('/cart');
+        } catch (e) { KK.toast(e.message, 'error'); }
+        finally { $('fix').disabled = false; }
     };
     // Part of the goods comes back.
     $('ret').onclick = () => {

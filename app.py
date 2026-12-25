@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-profit"
+APP_VERSION = "2026-12-25-correct"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1267,6 +1267,7 @@ class Bill(ShopScoped, db.Model):
     staff_cut = db.Column(db.Float)  # rupees below the normal price, given in staff mode
     offer_code = db.Column(db.String(12))  # the offer code this customer used (see Offer)
     offer_off = db.Column(db.Float)  # rupees off by a code for the whole bill; a code for one item is in its line
+    replaces = db.Column(db.String(20))  # number of the wrong bill that this one was made in place of
 
     # Relationships
     items = db.relationship('BillItem', backref='bill', lazy=True, cascade='all, delete-orphan')
@@ -2958,6 +2959,29 @@ def _split_parts(data, mode, total):
     parts[parts.index(max(parts))] += total - sum(parts)
     return tuple(round(p, 2) for p in parts), None
 
+def _bill_to_change(number):
+    """The bill, held until we are done: two phones never cancel or correct it at the same moment."""
+    return Bill.query.filter_by(bill_number=str(number)[:20]).with_for_update().first()
+
+def _bill_to_correct(data):
+    """(the wrong bill, None) or (None, why it can not be corrected)."""
+    old = _bill_to_change(data['replaces'])
+    if old is None:
+        return None, 'Bill not found'
+    if old.payment_status == 'cancelled':
+        return None, 'This bill was already corrected or cancelled.'
+    try:  # goods came back on another phone since it was opened
+        same = abs(float(data['replaces_total']) - old.total_amount) < 0.01
+    except (KeyError, TypeError, ValueError):
+        same = False
+    return (old, None) if same else (None, 'This bill has changed. Open it again.')
+
+def _lock_goods(product_ids):
+    """The goods of two bills together, in the order of _products_for: no deadlock with another counter."""
+    ids = {int(i) for i in product_ids if str(i or '').isdigit() and len(str(i)) < 10}
+    if ids:
+        Product.query.filter(Product.id.in_(ids)).order_by(Product.id).with_for_update().all()
+
 def _products_for(items):
     """Lock and return the product of every bill line (None for a typed-in line)."""
     wanted = {}
@@ -3119,6 +3143,17 @@ def save_bill(data):
         if credit > 0 and customer is None:
             return {'error': 'Choose the customer who is taking udhar'}, 400
 
+        old = None
+        if data.get('replaces'):  # a wrong bill is corrected: it is cancelled and this one made, both or none
+            if staff_mode_on():
+                return {'error': 'Owner PIN needed. Ask the shop owner to unlock.', 'staff_mode': True}, 403
+            old, problem = _bill_to_correct(data)
+            if problem:
+                db.session.rollback()
+                return _saved_bill(client_key) or ({'error': problem}, 409)
+            _lock_goods([i.product_id for i in old.items] + [it.get('product_id') for it in items])
+            _undo_bill(old, 'Bill corrected')
+
         products = _products_for(items)
         need = {}
         for it, p in zip(items, products):
@@ -3164,7 +3199,7 @@ def save_bill(data):
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
             generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
             client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None,
-            offer_code=code, offer_off=whole_off if code and whole_off else None)
+            offer_code=code, offer_off=whole_off if code and whole_off else None, replaces=old.bill_number if old else None)
         db.session.add(bill)
         db.session.flush()
         # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
@@ -3392,11 +3427,14 @@ def api_get_bill(bill_number):
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
     returns = BillReturn.query.filter_by(bill_id=bill.id).order_by(BillReturn.created_at).all()
+    number_total = lambda which: next(({'number': n, 'total': v} for n, v in db.session.query(Bill.bill_number, Bill.total_amount).filter(which)), None)
     return jsonify(dict(
         _bill_dict(bill), success=True, subtotal=bill.subtotal, tax_amount=bill.tax_amount,
         discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive), round_off=bill.round_off,
         generated_by=bill.generated_by, include_dates=bill.include_dates,
         offer_code=bill.offer_code, offer_off=bill.offer_off,
+        replaces=number_total(Bill.bill_number == bill.replaces) if bill.replaces else None,
+        replaced_by=number_total(Bill.replaces == bill.bill_number) if bill.payment_status == 'cancelled' else None,
         returns=[{'amount': r.amount, 'mode': r.refund_mode, 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
         items=[{
             'id': item.id,
@@ -3448,36 +3486,42 @@ def list_bills():
         rows, extra = query.limit(min(request.args.get('limit', 20, type=int), 100)).all(), {}
     return jsonify(dict(extra, bills=[dict(_bill_dict(b), item_count=len(b.items)) for b in rows]))
 
+def _undo_bill(bill, note):
+    """Stock goes back, the bill leaves sales and udhar, and the money received for it
+    is booked as given back today. Returns that money. The caller commits."""
+    for item in bill.items:
+        _put_back(item, _taken(item))
+        item.stock_taken = 0
+    back = {'cash': bill.cash_amount or 0, 'upi': bill.online_amount or 0}
+    for ret in BillReturn.query.filter_by(bill_id=bill.id):
+        if ret.refund_mode in back:
+            back[ret.refund_mode] -= ret.amount
+    # A cash bill refunded by UPI (or the other way round): net the two.
+    for a, b in (('cash', 'upi'), ('upi', 'cash')):
+        if back[a] < 0:
+            back[b] += back[a]
+            back[a] = 0
+    for refund_mode, amount in back.items():
+        if amount > 0.004:
+            db.session.add(BillReturn(bill_id=bill.id, amount=round(amount, 2), refund_mode=refund_mode, note=note))
+    bill.payment_status = 'cancelled'
+    bill.credit_amount = bill.credit_paid = 0
+    if bill.customer_id:
+        settle_udhar(bill.customer_id)
+    return back
+
 @app.route('/api/bills/<bill_number>/cancel', methods=['POST'])
 def cancel_bill(bill_number):
     """Cancel a wrong bill: stock goes back, it leaves sales and udhar, and
     money already received is booked as given back today.
     The bill is kept (marked CANCELLED) so the record stays honest."""
-    bill = Bill.query.filter_by(bill_number=bill_number).first()
+    bill = _bill_to_change(bill_number)
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
     if bill.payment_status == 'cancelled':
         return jsonify({'success': False, 'error': 'This bill is already cancelled'}), 400
     try:
-        for item in bill.items:
-            _put_back(item, _taken(item))
-            item.stock_taken = 0
-        back = {'cash': bill.cash_amount or 0, 'upi': bill.online_amount or 0}
-        for ret in BillReturn.query.filter_by(bill_id=bill.id):
-            if ret.refund_mode in back:
-                back[ret.refund_mode] -= ret.amount
-        # A cash bill refunded by UPI (or the other way round): net the two.
-        for a, b in (('cash', 'upi'), ('upi', 'cash')):
-            if back[a] < 0:
-                back[b] += back[a]
-                back[a] = 0
-        for refund_mode, amount in back.items():
-            if amount > 0.004:
-                db.session.add(BillReturn(bill_id=bill.id, amount=round(amount, 2), refund_mode=refund_mode, note='Bill cancelled'))
-        bill.payment_status = 'cancelled'
-        bill.credit_amount = bill.credit_paid = 0
-        if bill.customer_id:
-            settle_udhar(bill.customer_id)
+        back = _undo_bill(bill, 'Bill cancelled')
         db.session.commit()
         return jsonify({'success': True, 'bill_number': bill.bill_number,
                         'cash_back': round(max(back['cash'], 0), 2), 'online_back': round(max(back['upi'], 0), 2)})
@@ -3492,7 +3536,7 @@ def return_bill_items(bill_number):
     """Customer brings back part of a bill. Stock goes back, the bill shrinks
     (GST and discount in proportion). Udhar still due on the bill is reduced
     first; only what was really paid is given back as cash/UPI."""
-    bill = Bill.query.filter_by(bill_number=bill_number).first()
+    bill = _bill_to_change(bill_number)
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
     if bill.payment_status == 'cancelled':
