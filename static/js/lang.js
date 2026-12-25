@@ -284,4 +284,14 @@ window.KK_WORDS = {
     'This phone was signed out. Please sign in again.': ['Yeh phone sign out ho gaya tha. Dobara sign in karo.', 'यह फ़ोन साइन आउट हो गया था। दोबारा साइन इन करें।'],
     'The sign-in was lost on the way. Please try again. If it happens again, open Help.': ['Login beech me kho gaya. Phir koshish karo. Phir bhi na ho to Madad kholo.', 'लॉगिन बीच में खो गया। फिर कोशिश करें। फिर भी न हो तो मदद खोलें।'],
     'The server has a problem right now. Your password was not checked. Please try again in a few minutes.': ['Abhi server me dikkat hai. Aapka password check nahi hua. Kuch minute baad phir koshish karo.', 'अभी सर्वर में दिक्कत है। आपका पासवर्ड चेक नहीं हुआ। कुछ मिनट बाद फिर कोशिश करें।'],
+    // New goods at another rate or with another date
+    '{rs} dearer than last time (it was {old})': ['Pichli baar se {rs} mehnga (tab {old} tha)', 'पिछली बार से {rs} महँगा (तब {old} था)'], '{rs} cheaper than last time (it was {old})': ['Pichli baar se {rs} sasta (tab {old} tha)', 'पिछली बार से {rs} सस्ता (तब {old} था)'],
+    'Same rate as last time ({old})': ['Pichli baar jitna hi rate ({old})', 'पिछली बार जितना ही रेट ({old})'], 'it was {rs}': ['pehle {rs}', 'पहले {rs}'],
+    'For the same profit as before, sell at {rs}.': ['Pehle jitna munafa chahiye to {rs} me becho.', 'पहले जितना मुनाफ़ा चाहिए तो {rs} में बेचें।'],
+    'Old stock is still here, so the item shows {old} first. When that is sold, {new} comes by itself.': ['Purana maal bacha hai, isliye abhi {old} hi dikhegi. Woh bikne par {new} apne aap aa jayegi.', 'पुराना माल बचा है, इसलिए अभी {old} ही दिखेगी। वह बिकने पर {new} अपने आप आ जाएगी।'],
+    'Empty = the same date as before: {old}': ['Khaali chhodo to pehle wali date hi rahegi: {old}', 'खाली छोड़ें तो पहले वाली तारीख ही रहेगी: {old}'],
+    'The old date {old} is over. Write the date of the new goods.': ['Purani date {old} nikal chuki hai. Naye maal ki date likho.', 'पुरानी तारीख {old} निकल चुकी है। नए माल की तारीख लिखें।'],
+    'What came when': ['Kab, kis rate me aaya', 'कब, किस रेट में आया'], 'Old stock': ['Pehle se tha', 'पहले से था'], '{n} left': ['{n} bacha', '{n} बचा'], 'All sold': ['Sab nikal gaya', 'सब निकल गया'],
+    '{rs} dearer': ['{rs} mehnga', '{rs} महँगा'], '{rs} cheaper': ['{rs} sasta', '{rs} सस्ता'], 'Rate not typed, last one taken': ['Rate nahi likha, pichla maana', 'रेट नहीं लिखा, पिछला माना'],
+    '{n} go out. The new stock ({left}) stays.': ['{n} hatega. Naya maal ({left}) rahega.', '{n} हटेगा। नया माल ({left}) रहेगा।'],
 };

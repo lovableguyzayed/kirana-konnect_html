@@ -18,19 +18,20 @@ KK.screen(function ({ KK, document, window, location, history }) {
     if (!/^\d+$/.test(id || '')) { location.replace('/inventory'); return; }
     function load() {
         const me = KK.me.catch(() => ({}));
-        return KK.live('/api/products/' + id, d => me.then(st => { draw(d.product, st, d.partial); KK.settle(); }), e => {
+        return KK.live('/api/products/' + id, d => me.then(st => { draw(d.product, st, d.partial, d.arrivals || []); KK.settle(); }), e => {
             if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
             else KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`);
         });
     }
     // partial = from this phone: the buying price is still on its way.
-    function draw(p, st, partial) {
+    function draw(p, st, partial, came) {
+        const some = p.expiry_quantity ? qty(p.expiry_quantity, KKItems.unit(p)) + (KKItems.unit(p) ? '' : ' ' + t('pieces')) + ': ' : '';
         const u = KKItems.unit(p), per = u ? ' / ' + u : '', gain = p.cost_price ? p.sell_price - p.cost_price : null, d = KKItems.days(p);
         const line = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
         $('edit').hidden = !!st.staff_mode;
         KK.put($('view'), `<section class="card"><div style="display:flex;gap:14px;align-items:center"><div id="pic">${KK.pic(p, 'max')}</div><div style="min-width:0"><h2 data-raw style="font-size:21px">${esc(p.name)}</h2><p class="muted" data-raw>${esc(KKItems.category(p.category))}</p>
             <p data-raw style="font-size:28px;font-weight:800;margin-top:4px">${inr(p.sell_price)}<span style="font-size:17px;font-weight:600">${per}</span>${p.offer_percent ? ` <span class="tagx g">${p.offer_percent}% ${esc(t('offer'))}</span>` : ''}</p></div></div>
-            ${p.is_expired ? `<p class="note bad" data-raw>${esc(t('Expired on'))} ${esc(p.expiry_date)}</p>` : d !== null && d <= 30 ? `<p class="note warn" data-raw>${esc(KKItems.expiry(p))}</p>` : ''}
+            ${p.is_expired ? `<p class="note bad" data-raw>${esc(some)}${esc(t('Expired on'))} ${esc(p.expiry_date)}</p>` : d !== null && d <= 30 ? `<p class="note warn" data-raw>${esc(some)}${esc(KKItems.expiry(p))}</p>` : ''}
             ${p.loss ? `<p class="note bad">${esc(t('Buying price is more than selling price'))}</p>` : ''}
             <button type="button" class="btn" id="sell">${KK.icon('cart')}${t('Add to bill')}</button>
             <div class="two"><a class="btn line-b" href="/refill-stock?id=${p.id}">${KK.icon('supplier')}${t('Stock came')}</a>${st.staff_mode ? '' : `<button type="button" class="btn line-b" id="edit2">${KK.icon('edit')}${t('Change')}</button></div>
@@ -39,12 +40,24 @@ KK.screen(function ({ KK, document, window, location, history }) {
             ${line('Tell me when left', qty(p.reorder_level, u))}
             ${p.cost_price ? line('Buying price', inr(p.cost_price) + per) + line(gain < 0 ? 'Loss on each sale' : 'Profit on each sale', inr(Math.abs(gain)) + per, gain < 0 ? 'out' : 'in') : st.staff_mode ? '' : line('Buying price', partial ? '…' : esc(t('Not saved')))}
             ${line('Expiry date', esc(p.expiry_date || t('Not set')))}${line('Barcode', esc(p.barcode || t('Not set')))}
-            ${p.gst_rate != null ? line('GST %', p.gst_rate + '%') : ''}${p.hsn_code ? line('HSN code', esc(p.hsn_code)) : ''}</section>` +
+            ${p.gst_rate != null ? line('GST %', p.gst_rate + '%') : ''}${p.hsn_code ? line('HSN code', esc(p.hsn_code)) : ''}</section>` + rates(p, came) +
             (st.staff_mode ? '' : `<button type="button" class="btn redtext" id="del">${KK.icon('trash')}${t('Delete item')}</button>`));
         $('sell').onclick = () => KKSell(p, { links: false });
         $('edit').onclick = () => KKEditProduct(id, load);
         if (st.staff_mode) return;
         $('edit2').onclick = $('edit').onclick; $('photo').onclick = () => KKPhoto.change(p, load); $('offer').onclick = () => KKItems.setOffer(p, load); $('del').onclick = () => KKItems.remove(p, () => { location.replace('/inventory'); });
+    }
+    // What came when, at which rate, newest first. Only from the first "Stock came" on.
+    function rates(p, came) {
+        if (!came.length) return '';
+        const u = KKItems.unit(p), many = n => qty(n, u) + (u ? '' : ' ' + t('pieces'));
+        return `<h2 class="h"><span>${esc(t('What came when'))}</span></h2><div class="list">` + came.map((x, i) => {
+            const old = (came.slice(i + 1).find(y => y.cost_price) || {}).cost_price, more = x.cost_price && old ? KK.round(x.cost_price - old) : 0, gain = x.cost_price ? KK.round(p.sell_price - x.cost_price) : null;
+            return `<div class="it" data-raw><span class="mid"><span class="t">${esc(x.at ? KK.when(x.at, true) : t('Old stock'))} · ${esc(many(x.quantity))}</span>
+                <span class="muted">${esc(x.remaining > 0 ? t('{n} left', { n: many(x.remaining) }) : t('All sold'))}${x.expiry_date ? ' · ' + esc(t('Expiry')) + ' ' + esc(x.expiry_date) : ''}</span>
+                ${more ? `<span class="tagx ${more > 0 ? 'a' : 'g'}">${esc(t(more > 0 ? '{rs} dearer' : '{rs} cheaper', { rs: inr(Math.abs(more)) }))}</span>` : ''}${x.cost_assumed && x.cost_price ? `<span class="tagx">${esc(t('Rate not typed, last one taken'))}</span>` : ''}</span>
+                <span style="text-align:right;white-space:nowrap"><b>${x.cost_price ? inr(x.cost_price) + (u ? '/' + u : '') : '–'}</b>${gain === null ? '' : `<br><span class="${gain < 0 ? 'out' : 'in'}" style="font-size:14px">${esc(t(gain < 0 ? 'Loss' : 'Profit'))} ${inr(Math.abs(gain))}</span>`}</span></div>`;
+        }).join('') + '</div>';
     }
     load();
     window.addEventListener(KK.offline.EVENT, load);

@@ -16,9 +16,9 @@
         <section class="card" id="money"><h2>How much did it cost?</h2>
             <div class="seg" id="by"><button type="button" data-by="total" aria-pressed="true">Total bill</button><button type="button" data-by="one" aria-pressed="false" id="by-one">Rate of 1</button></div>
             <label for="c" id="c-label"></label><input id="c" inputmode="decimal" autocomplete="off" placeholder="₹">
-            <p class="hint" data-raw id="each"></p></section>
-        <section class="card"><label for="s" style="margin-top:0" id="s-label"></label><input id="s" inputmode="decimal" autocomplete="off"><p class="hint" data-raw id="gain"></p>
-            <label for="e">Expiry date <span class="muted">(optional)</span></label><input id="e" type="date"></section>
+            <p class="hint" data-raw id="each"></p><p class="note" data-raw id="versus" hidden></p></section>
+        <section class="card"><label for="s" style="margin-top:0" id="s-label"></label><input id="s" inputmode="decimal" autocomplete="off"><p data-raw id="gain" style="font-weight:700;margin-top:6px"></p><p class="hint" data-raw id="keep"></p>
+            <label for="e">Expiry date <span class="muted">(optional)</span></label><input id="e" type="date"><p class="hint" data-raw id="date"></p></section>
         <details class="card"><summary style="min-height:32px;font-weight:700">More</summary>
             <label for="low">Tell me when left</label><input id="low" inputmode="decimal" autocomplete="off">
             <label for="bar">Barcode</label><div class="with"><input id="bar" inputmode="numeric" maxlength="50" autocomplete="off" style="padding-left:12px!important"><button type="button" class="ib" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button></div></details>
@@ -43,8 +43,18 @@ KK.screen(function ({ KK, document, window, location, focus }) {
         $('after').textContent = n > 0 ? t('Stock will be') + ': ' + qty(p.stock_quantity + n, u) : '';
         $('c-label').textContent = by() === 'one' ? t('Rate of 1 {unit}', { unit: per }) + ' (₹)' : t('Total paid for this stock (₹)');
         $('each').textContent = by() === 'total' && c ? '1 ' + per + ' = ' + inr(c) : !c && p.cost_price ? t('Last time') + ': 1 ' + per + ' = ' + inr(p.cost_price) : '';
-        const cost = c || p.cost_price, g = cost ? s - cost : null;
-        $('gain').textContent = g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)); $('gain').className = 'hint ' + (g < 0 ? 'out' : 'in');
+        const old = p.cost_price, cost = c || old, g = cost ? round(s - cost) : null, was = old ? round(p.sell_price - old) : null;
+        // The new rate next to the last one, and what that does to the profit at the price it is sold for.
+        const more = c && old ? round(c - old) : null, dearer = more > 0;
+        $('versus').hidden = more === null; $('versus').className = 'note' + (dearer ? ' warn' : '');
+        if (more !== null) $('versus').textContent = more ? t(dearer ? '{rs} dearer than last time (it was {old})' : '{rs} cheaper than last time (it was {old})', { rs: inr(Math.abs(more)), old: inr(old) }) : t('Same rate as last time ({old})', { old: inr(old) });
+        const before = more && was > 0 && g !== was ? ' (' + t('it was {rs}', { rs: inr(was) }) + ')' : '';
+        $('gain').textContent = g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)) + before; $('gain').className = g < 0 ? 'out' : 'in';
+        $('keep').textContent = dearer && was > 0 && g < was ? t('For the same profit as before, sell at {rs}.', { rs: inr(Math.ceil(c + was - 0.001)) }) : '';
+        // The date of the old goods stays until they are sold.
+        const typed = $('e').value.split('-').reverse().join('/'), days = KKItems.days(p), left = p.stock_quantity > 0, later = typed && KKItems.days({ expiry_date: typed }) > days;
+        $('date').textContent = days === null ? '' : typed ? left && later ? t('Old stock is still here, so the item shows {old} first. When that is sold, {new} comes by itself.', { old: p.expiry_date, new: typed }) : ''
+            : days >= 0 ? t('Empty = the same date as before: {old}', { old: p.expiry_date }) : t('The old date {old} is over. Write the date of the new goods.', { old: p.expiry_date });
     }
     // The second time (the server's answer) a box that was already typed in stays as it is.
     const set = (x, v) => { const e = $(x); if (p === null || e.value === e.dataset.was) { e.value = v; e.dataset.was = e.value; } };
@@ -56,12 +66,12 @@ KK.screen(function ({ KK, document, window, location, focus }) {
         $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') }); $('s-label').textContent = t('Selling price') + ' (₹' + (u ? ' / ' + u : '') + ')';
         $('up').href = '/product-details?id=' + p.id;
         $('load').hidden = true; $('f').hidden = false; paint(); if (first) focus($('n'));
-        KK.me.then(st => { if (st.staff_mode) document.querySelectorAll('#money,#s,#s-label,#gain,#low,[for=low]').forEach(x => { x.hidden = true; }); }).catch(() => {});
+        KK.me.then(st => { if (st.staff_mode) document.querySelectorAll('#money,#s,#s-label,#gain,#keep,#low,[for=low]').forEach(x => { x.hidden = true; }); }).catch(() => {});
     }, e => {
         if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
         else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`;
     });
-    ['n', 'c', 's'].forEach(x => $(x).addEventListener('input', paint));
+    ['n', 'c', 's', 'e'].forEach(x => $(x).addEventListener('input', paint));
     window.KK_SCAN_TARGET = null; $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; window.KK_SCAN_TARGET = null; }; KKScan.open(); };
     KK.submit($('f'), async () => {
         const n = came(), c = $('c').value.trim() === '' ? null : num($('c').value), s = num($('s').value), low = num($('low').value);

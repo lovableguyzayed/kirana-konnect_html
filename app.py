@@ -214,6 +214,9 @@ app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 # the previous (old) build serving.
 if database_url and database_url.startswith("postgresql"):
     _engine_options["connect_args"] = {"connect_timeout": 10}
+    # The changed rows of a bill (8 items = 16 rows) go in one message, not one
+    # by one: the database is far away and every message costs 0.2 seconds.
+    _engine_options["executemany_mode"] = "values_plus_batch"
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = _engine_options
 
 db = SQLAlchemy(model_class=Base)
@@ -397,7 +400,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-native"
+APP_VERSION = "2026-12-25-rate"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1042,7 +1045,7 @@ def contact():
 def _erase_shop_rows(uid):
     """Remove every row of ONE shop (children before parents: PostgreSQL checks
     foreign keys). The account itself stays. The caller commits."""
-    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, Product,
+    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, StockIn, Product,
                   Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
         model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
 
@@ -1282,6 +1285,24 @@ class Product(ShopScoped, db.Model):
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class StockIn(ShopScoped, db.Model):
+    """Goods that came in one day ("Stock came"): how many, at which buying
+    price, with which date. The shopkeeper sees ONE stock; this remembers what
+    came when. An item has rows from its first refill on. Before that its own
+    cost_price and expiry_date say everything.
+
+    While an item has goods here, `remaining` adds up to its stock and its
+    expiry_date is the first date among them (see the functions below _taken)."""
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, nullable=False, index=True)
+    quantity = db.Column(db.Float, nullable=False)
+    remaining = db.Column(db.Float, nullable=False)   # still in the shop
+    cost_price = db.Column(db.Float)                  # of 1 piece / kg / litre; None = not known
+    cost_assumed = db.Column(db.Boolean, default=False)  # no rate was typed: the last one was taken
+    opening = db.Column(db.Boolean, default=False)    # already in the shop when the first refill was typed
+    expiry_date = db.Column(db.Date)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 class ProductPhoto(ShopScoped, db.Model):
     """Small picture of an item, made on the phone (static/js/photo.js). Kept
@@ -1812,7 +1833,7 @@ def check_expiring_products():
         return
     db.session.commit()
 
-SHOP_MODELS = (Customer, Bill, BillItem, Payment, UdharEntry, Product, Staff, Notification, NotificationSettings,
+SHOP_MODELS = (Customer, Bill, BillItem, Payment, UdharEntry, Product, StockIn, Staff, Notification, NotificationSettings,
                BillReturn, Expense, Supplier, SupplierEntry, DayClose)
 
 def _ensure_schema_columns():
@@ -2156,7 +2177,10 @@ def get_products():
                 .join(Bill, Bill.id == BillItem.bill_id)
                 .filter(Bill.created_at >= datetime.utcnow() - timedelta(days=60), Bill.payment_status != 'cancelled',
                         BillItem.product_id.isnot(None)).group_by(BillItem.product_id).all())
-    return jsonify({'products': [dict(_product_to_dict(p), sold=sold.get(p.id, 0)) for p in query.all()]})
+    first = db.select(db.func.sum(StockIn.remaining)).where(
+        StockIn.product_id == Product.id, StockIn.remaining > 0,
+        db.or_(StockIn.expiry_date == Product.expiry_date, StockIn.expiry_date < ist_today())).correlate(Product).scalar_subquery()
+    return jsonify({'products': [dict(_product_to_dict(p, n), sold=sold.get(p.id, 0)) for p, n in query.add_columns(first).all()]})
 
 def _parse_date(value):
     """Parse a date string in ISO (YYYY-MM-DD) or DD/MM/YYYY format."""
@@ -2201,7 +2225,7 @@ def _bill_gst_rate(value):
         return None
     return round(v, 2) if 0 <= v <= 100 else None
 
-def _product_to_dict(product):
+def _product_to_dict(product, expiry_quantity=None):
     is_low_stock = (product.stock_quantity or 0) <= (product.reorder_level or 0)
     is_expired = bool(product.expiry_date and product.expiry_date < ist_today())
     sell = (product.price_per_kg or product.price) if product.is_weight_based else product.price
@@ -2219,6 +2243,8 @@ def _product_to_dict(product):
         'stock_quantity': product.stock_quantity,
         'reorder_level': product.reorder_level,
         'expiry_date': product.expiry_date.strftime('%d/%m/%Y') if product.expiry_date else None,
+        # How many of the stock have this date; None = all of them.
+        'expiry_quantity': round(expiry_quantity, 3) if expiry_quantity and expiry_quantity < (product.stock_quantity or 0) - 1e-6 else None,
         'is_low_stock': is_low_stock,
         'is_expired': is_expired,
         'gst_rate': product.gst_rate,
@@ -2340,16 +2366,22 @@ def create_products_from_list():
 
 @app.route('/api/products/<int:product_id>', methods=['GET'])
 def get_product(product_id):
-    """Get a single product."""
+    """One product, with what came when and at which rate (not for staff)."""
     product = db.session.get(Product, product_id)
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
-    return jsonify({'success': True, 'product': _product_to_dict(product)})
+    lots = StockIn.query.filter_by(product_id=product_id).order_by(StockIn.id.desc()).limit(60).all()
+    return jsonify({'success': True, 'product': _product_to_dict(product, _expiry_quantity(product, [x for x in lots if x.remaining > 0])),
+                    'arrivals': [] if staff_mode_on() else [{
+                        'at': None if x.opening else utc_iso(x.created_at), 'quantity': x.quantity, 'remaining': x.remaining,
+                        'cost_price': x.cost_price, 'cost_assumed': bool(x.cost_assumed),
+                        'expiry_date': x.expiry_date.strftime('%d/%m/%Y') if x.expiry_date else None} for x in lots[:10]]})
 
 @app.route('/api/products/<int:product_id>', methods=['PUT', 'PATCH'])
 def update_product(product_id):
-    """Update product fields (name, pricing, stock, reorder level, expiry)."""
-    product = db.session.get(Product, product_id)
+    """Update product fields (name, pricing, stock, reorder level, expiry).
+    remove_expired: the goods past their date were thrown away; fresh ones stay."""
+    product = Product.query.filter(Product.id == product_id).with_for_update().first()
     if not product:
         return jsonify({'success': False, 'error': 'Product not found'}), 404
     data = request.get_json(silent=True) or {}
@@ -2375,15 +2407,35 @@ def update_product(product_id):
         product.name, product.barcode = name, barcode
         if data.get('category'):
             product.category = data['category'].strip().lower()[:50]
+        lots = goods_here([product.id]).get(product.id, [])
+        if 'expiry_date' in data:
+            date = _parse_date(data['expiry_date'])
+            if date != product.expiry_date:  # the date typed here is the first one from now on
+                for lot in lots:
+                    if date is None or lot.expiry_date and (lot.expiry_date == product.expiry_date or lot.expiry_date < date):
+                        lot.expiry_date = date
+            product.expiry_date = date
         for field, value in numbers.items():
             if value is not None:
                 setattr(product, field, value)
+        if lots and numbers['cost_price'] is not None:  # corrects the rate of the last delivery
+            last = max(lots, key=lambda x: x.id)
+            last.cost_price, last.cost_assumed = numbers['cost_price'] or None, False
+        if data.get('remove_expired'):
+            for lot in lots:
+                if lot.expiry_date and lot.expiry_date < ist_today():
+                    lot.remaining = 0
+            product.stock_quantity = round(sum(x.remaining for x in lots), 3)
+            if not product.stock_quantity:
+                product.expiry_date = None
+            _first_date(product, lots)
+        elif lots and numbers['stock_quantity'] is not None:
+            _add_up(product, lots)
+            _first_date(product, lots)
         if 'is_weight_based' in data:
             product.is_weight_based = bool(data['is_weight_based'])
         if price is not None or 'is_weight_based' in data:
             _set_sell_price(product, price if price is not None else product.price)
-        if 'expiry_date' in data:
-            product.expiry_date = _parse_date(data['expiry_date'])
         if 'measure' in data:
             product.measure = _measure(data.get('measure'))
         if 'offer_percent' in data:
@@ -2392,9 +2444,10 @@ def update_product(product_id):
             product.gst_rate = _gst_rate(data.get('gst_rate'))
         if 'hsn_code' in data:
             product.hsn_code = str(data.get('hsn_code') or '').strip()[:12] or None
+        dated = _expiry_quantity(product, lots)
         product.updated_at = datetime.utcnow()
         db.session.commit()
-        return jsonify({'success': True, 'product': _product_to_dict(product)})
+        return jsonify({'success': True, 'product': _product_to_dict(product, dated)})
     except Exception as e:
         db.session.rollback()
         app.logger.error(f"Error updating product {product_id}: {type(e).__name__}: {e}")
@@ -2411,6 +2464,7 @@ def delete_product(product_id):
         name = product.name
         Notification.query.filter_by(product_id=product_id).delete()
         ProductPhoto.query.filter_by(product_id=product_id).delete()
+        StockIn.query.filter_by(product_id=product_id).delete()
         db.session.delete(product)
         db.session.commit()
         return jsonify({'success': True, 'message': f'{name} deleted'})
@@ -2489,20 +2543,35 @@ def refill_product(product_id):
                 db.session.rollback()
                 return clash
             product.barcode = barcode
-        product.stock_quantity = round((product.stock_quantity or 0) + quantity, 3)
+        # What is here already keeps its own buying price and date.
+        here = max(product.stock_quantity or 0, 0)
+        lots = goods_here([product.id]).get(product.id, [])
+        if lots:
+            _add_up(product, lots)
+        elif here > 0:
+            lots = [StockIn(product_id=product.id, quantity=here, remaining=here, opening=True, cost_assumed=False,
+                            cost_price=product.cost_price or None, expiry_date=product.expiry_date)]
+        date = _parse_date(data.get('expiry_date'))
+        if date is None and product.expiry_date and product.expiry_date >= ist_today():
+            date = product.expiry_date  # no date typed: the same as before
+        elif date and here <= 0:
+            product.offer_percent = None  # only fresh goods now: the near-expiry offer ends
+        lots.append(StockIn(product_id=product.id, quantity=quantity, remaining=quantity, opening=False,
+                            cost_price=cost or product.cost_price or None, cost_assumed=not cost, expiry_date=date))
+        db.session.add_all(lots)
+        product.stock_quantity = round(here + quantity, 3)
         if cost:
             product.cost_price = cost
         if price:
             _set_sell_price(product, price)
         if reorder is not None:
             product.reorder_level = reorder
-        if data.get('expiry_date'):
-            product.expiry_date = _parse_date(data['expiry_date'])
-            product.offer_percent = None  # fresh batch: the near-expiry offer ends
+        _first_date(product, lots)
+        dated = _expiry_quantity(product, lots)
         product.updated_at = datetime.utcnow()
         db.session.commit()
         check_low_stock([product.id])
-        return jsonify({'success': True, 'product': _product_to_dict(product),
+        return jsonify({'success': True, 'product': _product_to_dict(product, dated),
                         'message': f'Added {quantity:g} to {product.name}'})
     except BadInput as e:
         db.session.rollback()
@@ -2552,6 +2621,7 @@ def _remove_demo(shop):
     gone = [i for (i,) in db.session.query(Product.id).filter(old(Product)) if i not in used]
     Notification.query.delete(synchronize_session=False)
     ProductPhoto.query.filter(ProductPhoto.product_id.in_(gone)).delete(synchronize_session=False)
+    StockIn.query.filter(StockIn.product_id.in_(gone)).delete(synchronize_session=False)
     removed['products'] = Product.query.filter(Product.id.in_(gone)).delete(synchronize_session=False) if gone else 0
     busy = {i for m in (Bill, Payment, UdharEntry) for (i,) in db.session.query(m.customer_id) if i}
     gone = [i for (i,) in db.session.query(Customer.id).filter(old(Customer)) if i not in busy]
@@ -2957,17 +3027,23 @@ def save_bill(data):
         else:
             bill.bill_number = f"KK-{ist_now().year}-{bill.id:06d}"
 
+        goods = goods_here({p.id for p in products if p is not None})
         for it, p in zip(items, products):
-            taken = 0.0
+            taken, cost = 0.0, None
             if p is not None:
-                taken = min(_sold_units(it, p), max(p.stock_quantity or 0, 0))
+                taken, cost = min(_sold_units(it, p), max(p.stock_quantity or 0, 0)), p.cost_price or None
+                lots = goods.get(p.id)
+                if lots:
+                    _add_up(p, lots)
+                    cost = _sell(p, lots, taken) or cost
+                    _first_date(p, lots)
                 p.stock_quantity = round((p.stock_quantity or 0) - taken, 3)
                 p.updated_at = datetime.utcnow()
             db.session.add(BillItem(
                 bill_id=bill.id, product_id=p.id if p is not None else None, item_name=it['name'].strip()[:100],
                 quantity=float(it['quantity']), unit_price=_money(it['unit_price']), total_price=_money(it['total_price']),
                 weight=float(it['weight']) if it.get('weight') else None, price_per_kg=it.get('price_per_kg'),
-                unit=_unit_code(it), cost_price=(p.cost_price or None) if p is not None else None, stock_taken=round(taken, 3),
+                unit=_unit_code(it), cost_price=cost, stock_taken=round(taken, 3),
                 gst_rate=_bill_gst_rate(it.get('gst_rate')) if tax else None,
                 mfg_date=_parse_date(it.get('mfg_date')), exp_date=_parse_date(it.get('exp_date')),
                 hsn_code=(str(it.get('hsn_code') or '').strip()[:12] or None)))
@@ -2997,12 +3073,112 @@ def save_bill(data):
         app.logger.warning(f"Low-stock check after billing failed: {check_error}")
     return {'bill_id': bill.id, 'bill_number': bill.bill_number, 'message': 'Bill generated successfully'}, 201
 
+# --- Old and new goods of one item: old ones are sold first ----------------------
+def _by_date(lots):
+    """The goods whose date ends first come first. Goods without a date keep the
+    place in which they came."""
+    so_far, place = datetime.min.date(), {}
+    for lot in sorted(lots, key=lambda x: (not x.opening, x.id or 1 << 62)):
+        if lot.expiry_date:
+            so_far = max(so_far, lot.expiry_date)
+        place[lot] = (lot.expiry_date or so_far, len(place))
+    return sorted(lots, key=place.get)
+
+def goods_here(product_ids):
+    """{product id: its goods still in the shop}, only for items with rows."""
+    out = {}
+    if product_ids:
+        for lot in StockIn.query.filter(StockIn.product_id.in_(product_ids), StockIn.remaining > 0).order_by(StockIn.id):
+            out.setdefault(lot.product_id, []).append(lot)
+    return out
+
+def _take(product, lots, units):
+    """`units` leave, from the first of `lots` on. Returns the average buying
+    price of one of them, or None when it is not known."""
+    left, paid = units, 0.0
+    for lot in lots:
+        part = min(lot.remaining, left)
+        if part > 0:
+            lot.remaining = round(lot.remaining - part, 3)
+            left = round(left - part, 6)
+            paid += part * (lot.cost_price or product.cost_price or 0)
+    return round(paid / (units - left), 4) or None if units - left > 0 else None
+
+def _sell(product, lots, units):
+    """Goods of a bill leave. Goods past their date stay to the end: they are
+    thrown away, not sold."""
+    today = ist_today()
+    order = _by_date(lots)
+    return _take(product, [x for x in order if not (x.expiry_date and x.expiry_date < today)]
+                 + [x for x in order if x.expiry_date and x.expiry_date < today], units)
+
+def _add_up(product, lots):
+    """The stock was typed in by hand (or changed elsewhere): make the goods add
+    up to it. More = the last delivery was bigger. Less = the old goods are gone,
+    but if they cannot explain it, the last delivery was smaller than typed."""
+    more = round((product.stock_quantity or 0) - sum(x.remaining for x in lots), 3)
+    last = max(lots, key=lambda x: (not x.opening, x.id or 1 << 62))
+    if more > 0:
+        last.remaining = round(last.remaining + more, 3)
+        last.quantity = max(last.quantity, last.remaining)
+    elif more < 0:
+        order = _by_date(lots)
+        old = sum(x.remaining for x in lots if x is not last)
+        _take(product, order if -more <= old + 1e-6 else [last] + [x for x in reversed(order) if x is not last], -more)
+
+def _first_date(product, lots):
+    """The item shows the date that ends first. When those goods are gone the
+    next date takes over by itself, and the offer that was made for them ends."""
+    here = [x for x in lots if x.remaining > 0]
+    if not here:
+        return
+    first = min((x.expiry_date for x in here if x.expiry_date), default=None)
+    if product.expiry_date and (first is None or first > product.expiry_date):
+        product.offer_percent = None
+    product.expiry_date = first
+
+def _come_back(product, units, cost):
+    """Goods of a bill come back: to the goods with the same buying price, else
+    to those sold last. Called before the stock itself is changed."""
+    lots = StockIn.query.filter_by(product_id=product.id).order_by(StockIn.id).all()
+    if not lots or ((product.stock_quantity or 0) > 0 and not any(x.remaining > 0 for x in lots)):
+        return
+    same = lambda x: abs((x.cost_price or product.cost_price or 0) - (cost or 0)) < 0.005
+    order = list(reversed(_by_date(lots)))
+    left = units
+    for lot in [x for x in order if same(x)] + [x for x in order if not same(x)]:
+        part = min(round(lot.quantity - lot.remaining, 3), left)
+        if part > 0:
+            lot.remaining = round(lot.remaining + part, 3)
+            left = round(left - part, 6)
+    if left > 0:  # sold before the first refill was typed: there is no place for them yet
+        lot = next((x for x in order if same(x) and x.remaining > 0), None) or max(lots, key=lambda x: x.id)
+        lot.remaining = round(lot.remaining + left, 3)
+        lot.quantity = max(lot.quantity, lot.remaining)
+    _first_date(product, lots)
+
+def _expiry_quantity(product, lots):
+    """How many of the stock have the date the item shows (or are past their
+    date). None = all of them."""
+    if not product.expiry_date or not lots:
+        return None
+    today = ist_today()
+    return sum(x.remaining for x in lots if x.expiry_date and (x.expiry_date == product.expiry_date or x.expiry_date < today))
+
+def goods_worth():
+    """Everything in the shop at its buying price, old goods at their old one."""
+    own = db.session.query(db.func.sum(Product.cost_price * Product.stock_quantity)).filter(Product.stock_quantity > 0).scalar()
+    other = db.session.query(db.func.sum((StockIn.cost_price - db.func.coalesce(Product.cost_price, 0)) * StockIn.remaining)).join(
+        Product, Product.id == StockIn.product_id).filter(StockIn.remaining > 0, StockIn.cost_price > 0).scalar()
+    return round(float(own or 0) + float(other or 0), 2)
+
 def _put_back(item, units):
     """Goods of a bill line go back into the stock of the SAME product."""
     product = db.session.get(Product, item.product_id) if item.product_id else None
     if product is None and item.stock_taken is None:  # bills from before Dec 2026 had no product id
         product = Product.query.filter(db.func.lower(Product.name) == item.item_name.strip().lower()).first()
     if product is not None and units > 0:
+        _come_back(product, units, item.cost_price)
         product.stock_quantity = round((product.stock_quantity or 0) + units, 3)
         product.updated_at = datetime.utcnow()
 
@@ -3304,7 +3480,8 @@ def export_gst():
 # (name in the file, table, columns pointing at another table of the file).
 # Parents first: a restored row gets a new id and its children follow it.
 BACKUP_TABLES = (
-    ('products', Product, {}), ('product_photos', ProductPhoto, {'product_id': 'products'}), ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
+    ('products', Product, {}), ('product_photos', ProductPhoto, {'product_id': 'products'}), ('stock_in', StockIn, {'product_id': 'products'}),
+    ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
     ('bills', Bill, {'customer_id': 'customers'}),
     ('bill_items', BillItem, {'bill_id': 'bills', 'product_id': 'products'}),
     ('payments', Payment, {'customer_id': 'customers', 'bill_id': 'bills'}),
@@ -4044,8 +4221,7 @@ def api_sales_data():
         it.update(amount=r(it['amount']), quantity=round(it['quantity'], 3), profit=r(it['profit']))
     expenses = float(db.session.query(db.func.sum(Expense.amount)).filter(
         Expense.created_at >= start, Expense.created_at < end).scalar() or 0)
-    stock_value = float(db.session.query(db.func.sum(Product.cost_price * Product.stock_quantity)).filter(
-        Product.stock_quantity > 0).scalar() or 0)
+    stock_value = goods_worth()
     return jsonify({'success': True, 'data': {
         'period': period, 'from': first.strftime('%d/%m/%Y'), 'to': last.strftime('%d/%m/%Y'),
         'totalRevenue': r(revenue), 'totalBills': len(bills),
@@ -4106,7 +4282,7 @@ def export_business_data():
         if unknown > 0.5:
             rows.append(['Sales without a buying price (not in profit)', inr(unknown)])
         rows += [['Udhar to collect (all customers)', inr(sum(b for _, b in owing))],
-                 ['Goods in stock (at buying price)', inr(sum((p.cost_price or 0) * max(p.stock_quantity or 0, 0) for p in products))]]
+                 ['Goods in stock (at buying price)', inr(goods_worth())]]
         story.append(grid(['', 'Amount'], rows, (4.6, 2.2), {1}))
         story.append(Paragraph(f'Udhar to collect ({len(owing)})', section))
         story.append(grid(['Customer', 'Phone', 'Due'], [[c.name, c.phone or '-', inr(b)] for c, b in owing], (3.4, 1.7, 1.7), {2})

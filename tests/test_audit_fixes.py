@@ -307,10 +307,16 @@ def test_expiry_offers_and_gst_summary(auth):  # round 8
     csv = auth.get('/export/gst.csv').data.decode('utf-8-sig')
     row = [l for l in csv.splitlines() if l.startswith('1905,5%')][0].split(',')
     assert float(row[2]) >= 56 and float(row[5]) >= 2.8
-    # refill with a new expiry date (fresh batch) ends the offer
+    # Fresh goods with a later date: the offer stays while the old goods are there, and ends with the last of them.
     far = (A.ist_today() + timedelta(days=200)).strftime('%Y-%m-%d')
     auth.post(f'/api/products/{p["id"]}/refill', json={'quantity': 5, 'expiry_date': far})
-    assert auth.get(f'/api/products/{p["id"]}').get_json()['product']['offer_percent'] is None
+    now = auth.get(f'/api/products/{p["id"]}').get_json()['product']
+    assert now['offer_percent'] == 30 and now['expiry_quantity'] == now['stock_quantity'] - 5
+    n = now['expiry_quantity']
+    assert _bill(auth, subtotal=40 * n, total_amount=40 * n, items=[{'product_id': p['id'], 'name': 'Offer Test Bread', 'quantity': n,
+                                                                   'unit_price': 40, 'total_price': 40 * n}]).status_code == 201
+    now = auth.get(f'/api/products/{p["id"]}').get_json()['product']
+    assert now['offer_percent'] is None and now['expiry_date'] == '/'.join(reversed(far.split('-'))) and now['expiry_quantity'] is None
     assert auth.delete('/api/offers/expiring').get_json()['success']
 
 
