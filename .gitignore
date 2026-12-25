@@ -1,5 +1,6 @@
 node_modules/
 .env
+.env.local
 __pycache__/
 *.pyc
 *.db
@@ -13,3 +14,4 @@ mobile/build.json
 /collect_sheet.png
 /offer_cart.png
 /offer_expiry.png
+.neon
