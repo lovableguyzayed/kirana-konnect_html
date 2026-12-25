@@ -44,9 +44,10 @@
 
     <section class="card" id="alerts"><h2>Alerts</h2>
         <div id="in-phone" hidden><p class="note" id="phone-state"></p><button type="button" class="btn" id="phone-on" hidden>{{ icon('bell') }}Turn on phone messages</button></div>
-        <label class="tick"><input type="checkbox" data-alert="low_stock_alerts" disabled> <span>When stock is running low</span></label><label class="tick"><input type="checkbox" data-alert="expiry_alerts" disabled> <span>When items are about to expire</span></label>
+        <div id="switches"><label class="tick"><input type="checkbox" data-alert="low_stock_alerts" disabled> <span>When stock is running low</span></label><label class="tick"><input type="checkbox" data-alert="expiry_alerts" disabled> <span>When items are about to expire</span></label>
         <div id="only-phone" hidden><label class="tick"><input type="checkbox" data-alert="udhar_alerts" disabled> <span>Udhar, and customers who do not pay</span></label><label class="tick"><input type="checkbox" data-alert="daily_summary" disabled> <span>Sales of the day, week and month</span></label><label class="tick"><input type="checkbox" data-alert="backup_alerts" disabled> <span>No internet, and time for a backup</span></label>
-            <p class="hint">Goods at 9 in the morning, udhar at 11, sales at 9 in the evening.</p><button type="button" class="btn line-b" id="phone-test">Show one now</button></div></section>
+            <p class="hint">Goods at 9 in the morning, udhar at 11, sales at 9 in the evening.</p><button type="button" class="btn line-b" id="phone-test">Show one now</button></div></div>
+        <p class="note warn" id="switches-off" hidden>No internet. These switches show here again when it is back.</p></section>
 
     <div class="list">
         <a class="it" href="/staff"><span class="pic">{{ icon('team') }}</span><span class="mid"><span class="t">Staff</span></span>{{ icon('right') }}</a>
@@ -60,7 +61,7 @@
 {% include '_nav.html' %}
 <script>
 KK.screen(function ({ KK, document, window, location, history }) {
-    const $ = id => document.getElementById(id), { t, esc } = KK; let me = {}, copies = [], kept = [];
+    const $ = id => document.getElementById(id), { t, esc } = KK; let me = {}, copies = [], kept = [], keepSwitches = () => {};
     const line = (a, b) => `<p class="line"><span>${esc(t(a))}</span><span data-raw style="white-space:normal;text-align:right;font-weight:600">${b ? esc(b) : '<span class="muted">' + esc(t('Not set')) + '</span>'}</span></p>`;
     const text = (id, label, value, more) => `<label for="${id}">${t(label)}</label><input id="${id}" autocomplete="off" value="${esc(value || '')}" ${more || ''}>`;
     const val = (w, id) => w.q('#' + id).value.trim();
@@ -77,11 +78,16 @@ KK.screen(function ({ KK, document, window, location, history }) {
         copies = await KK.copies.list(me.phone);
         $('auto').textContent = copies[0] ? t('Last copy on this phone: {date}', { date: KK.when(copies[0].at) }) : t('The app keeps a copy on this phone once a day.');
         KK.api('/api/server-copies').then(d => { kept = d.copies; if (kept[0]) { $('server-copy').hidden = false; $('server-copy').textContent = t('Last copy on the second server: {date}', { date: KK.when(kept[0].made_at) }); } }).catch(() => {});
-        KK.api('/api/notification-settings').then(d => { const s = d.settings || d; document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = false; }); }).catch(() => {});
+        // Without internet: as they were set, never all empty as if they were off.
+        const kept = 'kk_alert_switches_' + me.shop_id, show = (s, open) => document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = !open; });
+        keepSwitches = () => { const s = {}; document.querySelectorAll('[data-alert]').forEach(x => { s[x.dataset.alert] = x.checked; }); try { localStorage.setItem(kept, JSON.stringify(s)); } catch (e) {} };
+        let known = null; try { known = JSON.parse(localStorage.getItem(kept)); } catch (e) {}
+        if (known) show(known, false);
+        KK.api('/api/notification-settings').then(d => { show(d.settings || d, true); keepSwitches(); }).catch(() => { if (!known) { $('switches').hidden = true; $('switches-off').hidden = false; } });
         if (location.hash === '#backup' || /highlight=backup/.test(location.search)) $('backup').scrollIntoView({ block: 'center' });
         if (/highlight=notifications/.test(location.search)) document.querySelector('[data-alert]').scrollIntoView({ block: 'center' });
     }
-    document.querySelectorAll('[data-alert]').forEach(x => x.addEventListener('change', () => KK.api('/api/notification-settings', 'POST', { [x.dataset.alert]: x.checked }).then(() => { KK.toast('Saved.', 'ok'); KK.alerts.plan(true); }).catch(e => { x.checked = !x.checked; KK.toast(e.message, 'error'); })));
+    document.querySelectorAll('[data-alert]').forEach(x => x.addEventListener('change', () => KK.api('/api/notification-settings', 'POST', { [x.dataset.alert]: x.checked }).then(() => { keepSwitches(); KK.toast('Saved.', 'ok'); KK.alerts.plan(true); }).catch(e => { x.checked = !x.checked; KK.toast(e.message, 'error'); })));
 
     $('edit').onclick = () => {
         const w = KK.sheet(`<form><h3>${t('Change shop details')}</h3>${text('e-shop', 'Shop name', me.shop_name, 'maxlength="100"')}${text('e-name', 'Your name', me.owner_name, 'maxlength="100"')}${text('e-phone', 'Mobile number', me.phone, 'type="tel" inputmode="numeric" maxlength="16"')}<p class="hint">${t('You sign in with this number.')}</p>

@@ -109,18 +109,28 @@ no_internet() {
 
 phone_backup() {
     open_app "object /dashboard"; says 'KK.me.then(me => KK.copies.list(me.phone)).then(l => { window.copies = l.length; }), String(window.copies)' '^[1-9]' 60
+    ask 'KK.go("/profile"); 1' > /dev/null; says '[...document.querySelectorAll("[data-alert]")].every(x => x.checked && !x.disabled)' true  # seen once with internet
     stop; adb shell cmd connectivity airplane-mode enable; sleep 4; close_app; clock "2027-01-05 09:59:40"; comes net "Internet nahi hai" 150; bar 11-no-internet-backup
     adb shell cmd statusbar expand-notifications; sleep 2; tap 'text="Internet nahi hai"'; sleep 5; web; says 'KK.path()' '^/profile$' 40; sleep 3
     ask 'document.getElementById("save-file").click(); 1' > /dev/null; sleep 4; look 12-backup-saved
     adb shell ls -la /sdcard/Download | tee "$T/files"; grep -q "KiranaKonnect_Backup_.*json" "$T/files"; echo "ok   the backup is in Downloads, without internet"
-    ask 'document.getElementById("alerts").scrollIntoView(); 1' > /dev/null; sleep 1; look 13-settings; }
+    says '[...document.querySelectorAll("[data-alert]")].every(x => x.checked)' true; ask 'document.getElementById("alerts").scrollIntoView(); 1' > /dev/null; sleep 1; look 13-settings; }
 
-alarms() { adb shell dumpsys alarm | tr -d '\r' | grep -c "\*walarm\*:kk.alerts" || true; }
-update_and_sign_out() {
+alarms() { adb shell dumpsys alarm | tr -d '\r' | grep -cE "^ *tag=\*walarm\*:kk.alerts *$" || true; }  # only those still to come, not the list of the past ones
+update() {
     echo "Alarms: $(alarms)"; [ "$(alarms)" -gt 0 ]
-    adb install -r "$APK" > /dev/null; sleep 6; echo "After the update: $(alarms) alarms"; [ "$(alarms)" -gt 0 ]
-    sleep 4; open_app "object /dashboard"; ask 'KK.alerts.test(); 1' > /dev/null; comes test "Phone par message" 10
-    ask 'location.href = "/logout"; 1' > /dev/null; sleep 5; says 'location.pathname' '/(login|signin)' 40; sleep 2; [ -z "$(shown)" ]; echo "Signed out: $(alarms) alarms"; [ "$(alarms)" = 0 ]; }
+    adb install -r "$APK" > /dev/null; sleep 6; echo "After the update: $(alarms) alarms"; [ "$(alarms)" -gt 0 ]; }
+
+restart() {  # the phone is switched off and on; nobody opens the app
+    adb reboot; sleep 5; adb wait-for-device; for _ in $(seq 100); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 1; done
+    sleep 15; adb root > /dev/null; sleep 3; adb wait-for-device; adb reverse tcp:5000 tcp:5000; adb shell svc power stayon true; clock "2027-01-05 12:00:00"
+    for _ in $(seq 40); do [ "$(alarms)" -gt 0 ] && break; sleep 1; done; echo "After the restart: $(alarms) alarms"; [ "$(alarms)" -gt 0 ]
+    clock "2027-01-06 08:59:40"; comes expiry "saaman ki date paas hai" 150; }
+
+sign_out() {
+    open_app "object /dashboard"; ask 'KK.alerts.test(); 1' > /dev/null; comes test "Phone par message" 10
+    ask 'location.href = "/logout"; 1' > /dev/null; sleep 5; says 'location.pathname' '/(login|signin)' 40; sleep 2; [ -z "$(shown)" ]; echo "Signed out: $(alarms) alarms"; [ "$(alarms)" = 0 ]
+    adb shell input keyevent KEYCODE_HOME; clock "2027-01-07 09:00:30"; sleep 25; [ -z "$(shown)" ]; echo "ok   the next morning nothing shows"; }
 
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell settings put global auto_time 0; adb shell settings put global auto_time_zone 0
@@ -135,7 +145,9 @@ part monday_9 "3. Monday 9: goods and last week. Tap: the right screen"
 part monday_11 "4. Monday 11: customers who do not pay; the locked phone"
 part no_internet "5. No internet: two entries wait on the phone, then it is back"
 part phone_backup "6. No internet and nothing waits: the backup of this phone"
-part update_and_sign_out "7. After an update of the app the alarms are set again; signed out: silence"
+part update "7. After an update of the app the alarms are set again"
+part restart "8. The phone was switched off: the next message comes by itself"
+part sign_out "9. Signed out: silence"
 
 if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "FAILED: the app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
 [ -z "$BAD" ] || { echo "FAILED:$BAD"; exit 1; }
