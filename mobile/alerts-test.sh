@@ -109,7 +109,7 @@ no_internet() {
 
 phone_backup() {
     open_app "object /dashboard"; says 'KK.me.then(me => KK.copies.list(me.phone)).then(l => { window.copies = l.length; }), String(window.copies)' '^[1-9]' 60
-    stop; adb shell cmd connectivity airplane-mode enable; sleep 4; close_app; clock "2027-01-04 17:59:40"; comes net "^?Internet nahi hai" 150; bar 11-no-internet-backup
+    stop; adb shell cmd connectivity airplane-mode enable; sleep 4; close_app; clock "2027-01-05 09:59:40"; comes net "Internet nahi hai" 150; bar 11-no-internet-backup
     adb shell cmd statusbar expand-notifications; sleep 2; tap 'text="Internet nahi hai"'; sleep 5; web; says 'KK.path()' '^/profile$' 40; sleep 3
     ask 'document.getElementById("save-file").click(); 1' > /dev/null; sleep 4; look 12-backup-saved
     adb shell ls -la /sdcard/Download | tee "$T/files"; grep -q "KiranaKonnect_Backup_.*json" "$T/files"; echo "ok   the backup is in Downloads, without internet"
@@ -120,7 +120,7 @@ update_and_sign_out() {
     echo "Alarms: $(alarms)"; [ "$(alarms)" -gt 0 ]
     adb install -r "$APK" > /dev/null; sleep 6; echo "After the update: $(alarms) alarms"; [ "$(alarms)" -gt 0 ]
     sleep 4; open_app "object /dashboard"; ask 'KK.alerts.test(); 1' > /dev/null; comes test "Phone par message" 10
-    ask 'location.href = "/logout"; 1' > /dev/null; sleep 5; says 'location.pathname' /signin 40; sleep 2; [ -z "$(shown)" ]; echo "Signed out: $(alarms) alarms"; [ "$(alarms)" = 0 ]; }
+    ask 'location.href = "/logout"; 1' > /dev/null; sleep 5; says 'location.pathname' '/(login|signin)' 40; sleep 2; [ -z "$(shown)" ]; echo "Signed out: $(alarms) alarms"; [ "$(alarms)" = 0 ]; }
 
 adb root > /dev/null; sleep 3; adb wait-for-device
 adb shell settings put global auto_time 0; adb shell settings put global auto_time_zone 0

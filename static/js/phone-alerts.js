@@ -95,7 +95,7 @@
         later: function () { try { localStorage.setItem('kk_alerts_later', Date.now()); } catch (e) {} }
     };
     if (!app) return;
-    if (/^\/(signin|signup)$/.test(location.pathname)) { try { app.alertsClear(); } catch (e) {} return; }  // signed out: nothing of that shop may show
+    if (/^\/(login|signin|signup)$/.test(location.pathname)) { try { app.alertsClear(); } catch (e) {} return; }  // signed out: nothing of that shop may show
     document.addEventListener('DOMContentLoaded', function () { open(); plan(); });
     window.addEventListener('kk-waiting', soon);
     window.addEventListener(KK.offline.EVENT, soon);

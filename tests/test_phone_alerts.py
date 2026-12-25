@@ -158,6 +158,15 @@ def test_every_link_leads_to_a_screen_the_phone_may_open():
     assert links >= {'low-stock', 'sales-report', 'profile', 'dashboard'} and links <= set(allowed)
 
 
+def test_signed_out_clears_the_phone(flask_app):
+    """Where /logout ends, the page must tell the app to forget the messages of the shop."""
+    c = _shop(flask_app, '9812300005')
+    end = c.get('/logout').headers['Location'].split('?')[0]
+    with open(os.path.join(ROOT, 'static/js/phone-alerts.js'), encoding='utf-8') as f:
+        pages = re.search(r'if \(/\^\\/\(([a-z|]+)\)\$/\.test\(location\.pathname\)\) \{ try \{ app\.alertsClear', f.read()).group(1).split('|')
+    assert end.lstrip('/') in pages and set(pages) == {'login', 'signin', 'signup'}
+
+
 def test_the_app_and_the_page_use_the_same_names():
     """What the page calls must exist in the Android app, and the other way round."""
     src = os.path.join(ROOT, 'mobile/kk-native/src/com/kiranakonnect/kk/')
