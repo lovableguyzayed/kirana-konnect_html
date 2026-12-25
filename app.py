@@ -248,6 +248,9 @@ def _limit_to_shop(state):
     if state.is_select or state.is_update or state.is_delete or state.is_relationship_load:
         state.statement = state.statement.options(
             with_loader_criteria(ShopScoped, lambda cls: cls.shop_id == sid, include_aliases=True))
+        # One who was joined to another customer is in no list, count or search (join_customers).
+        if not state.execution_options.get('joined'):
+            state.statement = state.statement.options(with_loader_criteria(Customer, Customer.joined_into.is_(None), include_aliases=True))
 
 @_sa_event.listens_for(_SASession, 'before_flush')
 def _stamp_shop(session, flush_context, instances):
@@ -421,7 +424,7 @@ STAFF_BLOCKED_API = {
     ('staff_api', 'POST'), ('staff_change', 'PUT'), ('staff_delete', 'DELETE'), ('delete_product', 'DELETE'),
     ('update_product', 'PUT'), ('update_product', 'PATCH'), ('seed_demo_data', 'POST'),
     ('seed_demo_data', 'DELETE'), ('restore_backup', 'POST'), ('undo_payment', 'POST'),
-    ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('auth_recovery_code', 'POST'),
+    ('add_old_udhar', 'POST'), ('undo_old_udhar', 'DELETE'), ('edit_customer', 'DELETE'), ('join_customers', 'POST'), ('separate_customer', 'POST'), ('auth_recovery_code', 'POST'),
     ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
     ('save_gst_default', 'POST'), ('save_staff_discount', 'POST'), ('server_copies', 'GET'),
@@ -451,7 +454,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-bill-maker"
+APP_VERSION = "2026-12-26-one-customer"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1100,7 +1103,7 @@ def _erase_shop_rows(uid):
     foreign keys). The account itself stays. The caller commits."""
     for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, StockIn, Offer, Product,
                   Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose, SavedOnce):
-        model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
+        model.query.execution_options(joined=True).filter(model.shop_id == uid).delete(synchronize_session=False)
 
 def delete_all_shop_data(user):
     """Erase ONE shop: its account and every row it owns. Other shops on the
@@ -1219,6 +1222,10 @@ class Customer(ShopScoped, db.Model):
     client_key = db.Column(db.String(40))  # customer added without internet: sent twice, still one customer
     offers_at = db.Column(db.DateTime)      # said yes to offers on WhatsApp on this day; None = did not
     offer_sent_at = db.Column(db.DateTime)  # WhatsApp was last opened with an offer for this customer
+    # Written down twice, now one account (join_customers). This row stays as it was, only out of sight.
+    joined_into = db.Column(db.Integer, index=True)  # the customer who has the bills and the udhar now
+    joined_at = db.Column(db.DateTime)
+    joined_was = db.Column(db.Text)  # on the one who has the account: the own name, number ... from before, JSON
     
     # Relationships
     bills = db.relationship('Bill', backref='customer', lazy=True)
@@ -1257,6 +1264,7 @@ class Bill(ShopScoped, db.Model):
     online_amount = db.Column(db.Float)    # received by UPI / card at the counter
     credit_amount = db.Column(db.Float)    # given on udhar
     credit_paid = db.Column(db.Float)      # part of the udhar paid back since (see settle_udhar)
+    joined_from = db.Column(db.Integer)    # came from this customer when two were joined (join_customers)
     tax_inclusive = db.Column(db.Boolean, default=False)  # GST already inside the prices (MRP)
     client_key = db.Column(db.String(40))  # one key per sale: a retry never makes a second bill
     
@@ -1271,7 +1279,7 @@ class Bill(ShopScoped, db.Model):
     replaces = db.Column(db.String(20))  # number of the wrong bill that this one was made in place of
 
     # Relationships
-    items = db.relationship('BillItem', backref='bill', lazy=True, cascade='all, delete-orphan')
+    items = db.relationship('BillItem', backref='bill', lazy=True, cascade='all, delete-orphan', order_by='BillItem.id')
 
 class BillItem(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1303,6 +1311,7 @@ class Payment(ShopScoped, db.Model):
     is_sale = db.Column(db.Boolean, default=False)  # paid at the counter with a bill, not udhar coming back
     voided_at = db.Column(db.DateTime)              # wrong entry, taken back by the owner (row is kept)
     client_key = db.Column(db.String(40))
+    joined_from = db.Column(db.Integer)             # as on Bill
 
     amount = db.Column(db.Float, nullable=False)
     payment_mode = db.Column(db.String(20), nullable=False)  # cash, online, upi, card
@@ -1320,6 +1329,7 @@ class UdharEntry(ShopScoped, db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     voided_at = db.Column(db.DateTime)
     client_key = db.Column(db.String(40))
+    joined_from = db.Column(db.Integer)  # as on Bill
 
 class Product(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1587,10 +1597,40 @@ def udhar_balances(customer_ids=None):
 def hold_udhar(*customer_ids):
     """The udhar of one customer is worked out by one counter at a time: the second one waits
     here and then sees what the first one saved. Always taken before bills and goods, and in
-    the same order, so that two counters never wait for each other."""
+    the same order, so that two counters never wait for each other. Returns the ids it holds."""
     ids = sorted({int(i) for i in customer_ids if str(i or '').isdigit() and len(str(i)) < 10})
-    if ids:  # FOR NO KEY UPDATE: new rows of this customer may still point at it
-        db.session.query(Customer.id).filter(Customer.id.in_(ids)).order_by(Customer.id).with_for_update(key_share=True).all()
+    if not ids:
+        return set()
+    # FOR NO KEY UPDATE: new rows of this customer may still point at it
+    return {i for (i,) in db.session.query(Customer.id).filter(Customer.id.in_(ids)).order_by(Customer.id).with_for_update(key_share=True)}
+
+def _customer(customer_id):
+    """The customer with this number, also for the old number of one who was joined to
+    another: a phone that had no internet, or an open bill, may still send it."""
+    for _ in range(9):
+        row = Customer.query.execution_options(joined=True).filter(Customer.id == int(customer_id)).populate_existing().first()
+        if row is None or not row.joined_into:
+            return row
+        customer_id = row.joined_into
+
+def _try_hold(ids, still=lambda: True):
+    """hold_udhar for all of them - or none: joined to another customer while we waited, then
+    everything is let go at once. Who keeps one and waits for the next can block two counters."""
+    if db.engine.dialect.name != 'postgresql':  # one writer at a time
+        return hold_udhar(*ids) >= ids and still()
+    spot = db.session.begin_nested()
+    if hold_udhar(*ids) >= ids and still():
+        spot.commit()
+        return True
+    spot.rollback()
+    return False
+
+def _held(customer):
+    """The customer, held until we are done. Joined to another one while we waited: that one."""
+    for _ in range(9):
+        if customer is None or _try_hold({customer.id}):
+            return customer
+        customer = _customer(customer.id)
 
 def settle_udhar(customer_id):
     """Match the money paid back with the oldest udhar first, so every bill
@@ -2742,9 +2782,9 @@ def _remove_demo(shop):
     StockIn.query.filter(StockIn.product_id.in_(gone)).delete(synchronize_session=False)
     Offer.query.filter(Offer.product_id.in_(gone)).delete(synchronize_session=False)
     removed['products'] = Product.query.filter(Product.id.in_(gone)).delete(synchronize_session=False) if gone else 0
-    busy = {i for m in (Bill, Payment, UdharEntry) for (i,) in db.session.query(m.customer_id) if i}
-    gone = [i for (i,) in db.session.query(Customer.id).filter(old(Customer)) if i not in busy]
-    removed['customers'] = Customer.query.filter(Customer.id.in_(gone)).delete(synchronize_session=False) if gone else 0
+    busy = {i for m in (Bill, Payment, UdharEntry) for row in db.session.query(m.customer_id, m.joined_from) for i in row if i}
+    gone = [i for (i,) in db.session.query(Customer.id).execution_options(joined=True).filter(old(Customer)) if i not in busy]
+    removed['customers'] = Customer.query.execution_options(joined=True).filter(Customer.id.in_(gone)).delete(synchronize_session=False) if gone else 0
     shop.demo_at = None
     db.session.commit()
     return removed
@@ -2752,7 +2792,7 @@ def _remove_demo(shop):
 @app.route('/api/customer/<int:customer_id>')
 def get_customer(customer_id):
     """Get a single customer (used by the cart's customer picker)."""
-    customer = db.session.get(Customer, customer_id)
+    customer = _customer(customer_id)
     if not customer:
         return jsonify({'success': False, 'error': 'Customer not found'}), 404
     return jsonify(_customer_dict(customer))
@@ -2836,8 +2876,9 @@ def _customer_input(data, customer=None):
         phone = _clean_mobile(data.get('phone'))
         if not phone:
             return None, (jsonify({'error': 'Enter a valid 10-digit mobile number'}), 400)
-        same = Customer.query.filter(Customer.phone.in_([phone, '+91 ' + phone, '+91' + phone]))
-        same = same.filter(Customer.id != customer.id).first() if customer else same.first()
+        # Also the second number of one who was joined: it leads to the account of today.
+        same = next((c for c in map(lambda x: _customer(x.id), Customer.query.execution_options(joined=True).filter(
+            Customer.phone.in_([phone, '+91 ' + phone, '+91' + phone])).order_by(Customer.id).all()) if c and c is not customer), None)
         if same:
             return known(same, error=f'{same.name} already uses this number')
     # The same name once more splits one person's udhar in two, so it is asked first. Two numbers
@@ -2869,7 +2910,8 @@ def create_customer():
     """Create a new customer (name is enough)."""
     data = request.get_json(silent=True) or {}
     key = str(data.get('client_key') or '')[:40] or None
-    known = Customer.query.filter_by(client_key=key).first() if key else None
+    known = Customer.query.execution_options(joined=True).filter_by(client_key=key).first() if key else None
+    known = known and _customer(known.id)
     if known:
         return jsonify(dict(_customer_dict(known), message='Customer already saved'))
     values, error = _customer_input(data)
@@ -2889,14 +2931,16 @@ def create_customer():
 @app.route('/api/customers/<int:customer_id>', methods=['PUT', 'DELETE'])
 def edit_customer(customer_id):
     """Correct a name or number; delete only a customer without any record."""
-    customer = db.session.get(Customer, customer_id)
+    customer = _customer(customer_id)
     if not customer:
         return jsonify({'error': 'Customer not found'}), 404
+    customer_id = customer.id
     if request.method == 'DELETE':
         for model in (Bill, Payment, UdharEntry):
             if model.query.filter(model.customer_id == customer_id).first():
                 return jsonify({'error': 'This customer has bills or udhar entries, so it cannot be deleted. You can change the name.'}), 409
         Notification.query.filter_by(customer_id=customer_id).delete()
+        Customer.query.execution_options(joined=True).filter(Customer.joined_into == customer_id).delete(synchronize_session=False)
         db.session.delete(customer)
         db.session.commit()
         return jsonify({'success': True})
@@ -2910,6 +2954,104 @@ def edit_customer(customer_id):
         _say_offers(customer, data['offers'] is True)
     db.session.commit()
     return jsonify(dict(_customer_dict(customer), success=True))
+
+JOINED_ROWS = (Bill, Payment, UdharEntry)
+
+JOINED_FIELDS = ('name', 'phone', 'address', 'offers_at', 'offer_sent_at')
+
+def _own_again(keep, leaving, others):
+    """`leaving` goes his own way: a name, number or address that `keep` had from him gives
+    way to the own one of `keep`, as noted in joined_was. What was typed since stays."""
+    import json
+    own = json.loads(keep.joined_was or '{}')
+    if own and leaving.phone and keep.phone == leaving.phone != own['phone']:
+        # What the customer said about offers belongs to the number and goes with it.
+        leaving.offers_at, leaving.offer_sent_at = keep.offers_at, keep.offer_sent_at
+        used = own['phone'] and Customer.query.filter(Customer.phone == own['phone'], Customer.id != keep.id).first()
+        keep.phone = '' if used else own['phone']
+        for field in ('offers_at', 'offer_sent_at'):
+            setattr(keep, field, datetime.fromisoformat(own[field]) if own[field] and not used else None)
+    for field in ('name', 'address'):
+        if own and getattr(keep, field) == getattr(leaving, field) != own[field]:
+            setattr(keep, field, own[field])
+    if not others:
+        keep.joined_was = None
+
+@app.route('/api/customers/<int:customer_id>/join', methods=['POST'])
+def join_customers(customer_id):
+    """Somebody who was written down twice: `other_id` becomes a part of this customer.
+    Bills, udhar and payments of both are one account from now on. name_of / phone_of =
+    'other': that name / number is kept. Nothing is deleted, see separate_customer."""
+    import json
+    data = request.get_json(silent=True) or {}
+    if not str(data.get('other_id') or '').isdigit() or int(data['other_id']) == customer_id:
+        return jsonify({'error': 'Choose the other customer'}), 400
+    for _ in range(3):
+        keep, other = _customer(customer_id), _customer(data['other_id'])
+        if not keep or not other:
+            return jsonify({'error': 'Customer not found'}), 404
+        if keep.id == other.id:  # tapped twice, or the answer got lost
+            return jsonify(dict(_customer_dict(keep), success=True))
+        if _try_hold({keep.id, other.id}):
+            break  # else another phone was faster: look again
+    else:
+        return jsonify({'error': 'Please try again.'}), 409
+    keep, other = _customer(keep.id), _customer(other.id)
+    if not keep.joined_was:
+        keep.joined_was = json.dumps({f: v.isoformat() if isinstance(v, datetime) else v for f, v in (
+            (f, getattr(keep, f)) for f in JOINED_FIELDS)}, ensure_ascii=False)
+    if data.get('name_of') == 'other':
+        keep.name = other.name
+    if other.phone and (not keep.phone or data.get('phone_of') == 'other'):
+        keep.phone, keep.offers_at, keep.offer_sent_at = other.phone, other.offers_at, other.offer_sent_at
+    keep.address = keep.address or other.address
+    # Those who were joined to `other` before come along; he himself is noted down as he was.
+    came = Customer.query.execution_options(joined=True).filter(Customer.joined_into == other.id).all()
+    for n, one in enumerate(came):
+        _own_again(other, one, came[n + 1:])
+        one.joined_into = keep.id
+    for model in JOINED_ROWS:  # what came with an earlier joining keeps its first name
+        model.query.filter(model.customer_id == other.id).update(
+            {'customer_id': keep.id, 'joined_from': db.func.coalesce(model.joined_from, other.id)}, synchronize_session=False)
+    Notification.query.filter_by(customer_id=other.id).delete(synchronize_session=False)
+    other.joined_into, other.joined_at = keep.id, datetime.utcnow()
+    settle_udhar(keep.id)
+    db.session.commit()
+    return jsonify(dict(_customer_dict(keep), success=True))
+
+@app.route('/api/customers/<int:customer_id>/separate', methods=['POST'])
+def separate_customer(customer_id):
+    """They were two people after all. This one comes back with the name, number, bills,
+    udhar and payments from before; what was written since stays with the other one."""
+    find = Customer.query.execution_options(joined=True).filter(Customer.id == customer_id).populate_existing()
+    for _ in range(9):
+        row = find.first()
+        if not row:
+            return jsonify({'error': 'Customer not found'}), 404
+        if not row.joined_into:  # done already
+            return jsonify(dict(_customer_dict(row), success=True, phone_of=None))
+        with_him = row.joined_into
+        if _try_hold({with_him}, lambda: find.first().joined_into == with_him):
+            break
+    else:
+        return jsonify({'error': 'Please try again.'}), 409
+    keep = _customer(with_him)
+    _own_again(keep, row, Customer.query.execution_options(joined=True).filter(Customer.joined_into == keep.id, Customer.id != row.id).first())
+    holder = row.phone and Customer.query.filter(Customer.phone == row.phone).first()
+    if holder:  # somebody has got this number since: it cannot be on two customers
+        row.phone, row.offers_at = '', None
+    row.joined_into = row.joined_at = None
+    db.session.flush()
+    bills = [i for (i,) in db.session.query(Bill.id).filter(Bill.joined_from == row.id)]
+    Payment.query.filter(Payment.customer_id == keep.id, db.or_(Payment.joined_from == row.id, Payment.bill_id.in_(bills))).update(
+        {'customer_id': row.id, 'joined_from': None}, synchronize_session=False)
+    for model in (Bill, UdharEntry):
+        model.query.filter(model.joined_from == row.id, model.customer_id == keep.id).update({'customer_id': row.id, 'joined_from': None}, synchronize_session=False)
+    Notification.query.filter_by(customer_id=keep.id).delete(synchronize_session=False)
+    for one in sorted((keep.id, row.id)):
+        settle_udhar(one)
+    db.session.commit()
+    return jsonify(dict(_customer_dict(row), success=True, phone_of=holder.name if holder else None))
 
 @app.route('/api/udhar', methods=['POST'])
 def add_udhar():
@@ -2928,7 +3070,7 @@ def add_udhar():
         'client_key': data.get('client_key'), 'generated_by': data.get('generated_by'), 'by_role': data.get('by_role'), 'age_seconds': data.get('age_seconds'),
         'items': [{'name': note, 'quantity': 1, 'unit_price': amount, 'total_price': amount, 'custom': True}]})
     if status in (200, 201):
-        payload['balance'] = udhar_balances([int(data['customer_id'])]).get(int(data['customer_id']), 0.0)
+        payload['balance'] = _customer(data['customer_id']).balance
     return jsonify(payload), status
 
 @app.route('/api/udhar/old', methods=['POST'])
@@ -2938,7 +3080,7 @@ def add_old_udhar():
     amount = _amount(data.get('amount'))
     if amount is None:
         return jsonify({'error': 'Enter the udhar amount'}), 400
-    customer = db.session.get(Customer, int(data.get('customer_id') or 0))
+    customer = _held(_customer(data.get('customer_id') or 0))
     if not customer:
         return jsonify({'error': 'Customer not found'}), 404
     key = str(data.get('client_key') or '')[:40] or None
@@ -2954,7 +3096,9 @@ def undo_old_udhar(entry_id):
     entry = db.session.get(UdharEntry, entry_id)
     if not entry or entry.voided_at:
         return jsonify({'error': 'Entry not found'}), 404
-    entry.voided_at = datetime.utcnow()
+    _held(_customer(entry.customer_id))
+    db.session.refresh(entry)
+    entry.voided_at = entry.voided_at or datetime.utcnow()
     settle_udhar(entry.customer_id)
     db.session.commit()
     return jsonify({'success': True, 'balance': udhar_balances([entry.customer_id]).get(entry.customer_id, 0.0)})
@@ -2993,25 +3137,30 @@ def _split_parts(data, mode, total):
     parts[parts.index(max(parts))] += total - sum(parts)
     return tuple(round(p, 2) for p in parts), None
 
-def _bill_to_change(number, *customer_ids):
-    """The bill, held until we are done: two phones never cancel or correct it at the same moment.
-    Its customer (and customer_ids) are held before it, see hold_udhar."""
+def _bill_to_change(number, customer=None):
+    """(the bill, customer), held until we are done: two phones never cancel or correct it at the
+    same moment. The customers (of the bill, and the given one) are held before it, see hold_udhar."""
     which = Bill.query.filter_by(bill_number=str(number)[:20])
-    hold_udhar(*customer_ids, *(i for (i,) in which.with_entities(Bill.customer_id)))
-    return which.with_for_update().first()
+    owner = lambda: {i for (i,) in which.with_entities(Bill.customer_id) if i}
+    for _ in range(9):
+        ids = owner()
+        if _try_hold(ids | ({customer.id} if customer else set()), lambda: owner() == ids):
+            break
+        customer = customer and _customer(customer.id)
+    return which.with_for_update().populate_existing().first(), customer
 
-def _bill_to_correct(data):
-    """(the wrong bill, None) or (None, why it can not be corrected)."""
-    old = _bill_to_change(data['replaces'], data.get('customer_id'))
+def _bill_to_correct(data, customer):
+    """(the wrong bill, None, customer) or (None, why it can not be corrected, customer)."""
+    old, customer = _bill_to_change(data['replaces'], customer)
     if old is None:
-        return None, 'Bill not found'
+        return None, 'Bill not found', customer
     if old.payment_status == 'cancelled':
-        return None, 'This bill was already corrected or cancelled.'
+        return None, 'This bill was already corrected or cancelled.', customer
     try:  # goods came back on another phone since it was opened
         same = abs(float(data['replaces_total']) - old.total_amount) < 0.01
     except (KeyError, TypeError, ValueError):
         same = False
-    return (old, None) if same else (None, 'This bill has changed. Open it again.')
+    return (old, None, customer) if same else (None, 'This bill has changed. Open it again.', customer)
 
 def _lock_goods(product_ids):
     """The goods of two bills together, in the order of _products_for: no deadlock with another counter."""
@@ -3174,7 +3323,7 @@ def save_bill(data):
         cash, online, credit = parts
         customer = None
         if data.get('customer_id'):
-            customer = db.session.get(Customer, int(data['customer_id']))
+            customer = _customer(data['customer_id'])
             if not customer:
                 return {'error': 'Customer not found'}, 400
         if credit > 0 and customer is None:
@@ -3184,14 +3333,17 @@ def save_bill(data):
         if data.get('replaces'):  # a wrong bill is corrected: it is cancelled and this one made, both or none
             if staff_mode_on():
                 return {'error': 'Owner PIN needed. Ask the shop owner to unlock.', 'staff_mode': True}, 403
-            old, problem = _bill_to_correct(data)
+            old, problem, customer = _bill_to_correct(data, customer)
             if problem:
                 db.session.rollback()
                 return _saved_bill(client_key) or ({'error': problem}, 409)
             _lock_goods([i.product_id for i in old.items] + [it.get('product_id') for it in items])
             _undo_bill(old, 'Bill corrected')
         elif customer is not None:
-            hold_udhar(customer.id)
+            customer = _held(customer)
+        if data.get('customer_id') and customer is None:  # deleted on another phone just now
+            db.session.rollback()
+            return {'error': 'Customer not found'}, 400
 
         products = _products_for(items)
         need = {}
@@ -3239,7 +3391,8 @@ def save_bill(data):
             generated_by=str(data.get('generated_by') or 'Owner')[:100], by_role=str(data.get('by_role') or '')[:50] or None,
             include_dates=bool(data.get('include_dates', True)),
             client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None,
-            offer_code=code, offer_off=whole_off if code and whole_off else None, replaces=old.bill_number if old else None)
+            offer_code=code, offer_off=whole_off if code and whole_off else None, replaces=old.bill_number if old else None,
+            joined_from=old.joined_from if old and customer and old.customer_id == customer.id else None)
         db.session.add(bill)
         db.session.flush()
         # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
@@ -3416,9 +3569,10 @@ def _taken(item):
 def api_customer_ledger(customer_id):
     """The customer's udhar page: every entry, newest first, with the balance
     after it. Wrong entries stay visible but count as zero."""
-    customer = db.session.get(Customer, customer_id)
+    customer = _customer(customer_id)
     if not customer:
         return jsonify({'success': False, 'error': 'Customer not found'}), 404
+    customer_id = customer.id
     rows = []
     for e in UdharEntry.query.filter_by(customer_id=customer_id):
         rows.append({'type': 'old', 'id': e.id, 'at': e.created_at, 'amount': e.amount, 'note': e.note,
@@ -3441,7 +3595,9 @@ def api_customer_ledger(customer_id):
         r['balance'] = balance
         r['at'] = utc_iso(r['at'])
     rows.reverse()
-    return jsonify({'success': True, 'customer': _customer_dict(customer, balance), 'entries': rows})
+    joined = Customer.query.execution_options(joined=True).filter(Customer.joined_into == customer_id).order_by(Customer.joined_at).all()
+    return jsonify({'success': True, 'customer': _customer_dict(customer, balance), 'entries': rows,
+                    'joined': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'at': utc_iso(c.joined_at)} for c in joined]})
 
 def _bill_dict(b):
     """Money side of one bill, the same everywhere in the app."""
@@ -3557,7 +3713,7 @@ def cancel_bill(bill_number):
     """Cancel a wrong bill: stock goes back, it leaves sales and udhar, and
     money already received is booked as given back today.
     The bill is kept (marked CANCELLED) so the record stays honest."""
-    bill = _bill_to_change(bill_number)
+    bill, _ = _bill_to_change(bill_number)
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
     if bill.payment_status == 'cancelled':
@@ -3578,7 +3734,7 @@ def return_bill_items(bill_number):
     """Customer brings back part of a bill. Stock goes back, the bill shrinks
     (GST and discount in proportion). Udhar still due on the bill is reduced
     first; only what was really paid is given back as cash/UPI."""
-    bill = _bill_to_change(bill_number)
+    bill, _ = _bill_to_change(bill_number)
     if not bill:
         return jsonify({'success': False, 'error': 'Bill not found'}), 404
     if bill.payment_status == 'cancelled':
@@ -3783,7 +3939,7 @@ def offer_people():
 @app.route('/api/customers/<int:customer_id>/offers', methods=['POST'])
 def customer_offers(customer_id):
     """{yes: true/false} what the customer said about offers; {sent: true} WhatsApp was opened."""
-    customer = db.session.get(Customer, customer_id)
+    customer = _customer(customer_id)
     if not customer:
         return jsonify({'error': 'Customer not found'}), 404
     data = request.get_json(silent=True) or {}
@@ -3847,10 +4003,10 @@ BACKUP_TABLES = (
     ('products', Product, {}), ('product_photos', ProductPhoto, {'product_id': 'products'}), ('stock_in', StockIn, {'product_id': 'products'}),
     ('offers', Offer, {'product_id': 'products'}),
     ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
-    ('bills', Bill, {'customer_id': 'customers'}),
+    ('bills', Bill, {'customer_id': 'customers', 'joined_from': 'customers'}),
     ('bill_items', BillItem, {'bill_id': 'bills', 'product_id': 'products'}),
-    ('payments', Payment, {'customer_id': 'customers', 'bill_id': 'bills'}),
-    ('udhar_entries', UdharEntry, {'customer_id': 'customers'}),
+    ('payments', Payment, {'customer_id': 'customers', 'joined_from': 'customers', 'bill_id': 'bills'}),
+    ('udhar_entries', UdharEntry, {'customer_id': 'customers', 'joined_from': 'customers'}),
     ('bill_returns', BillReturn, {'bill_id': 'bills'}),
     ('expenses', Expense, {}), ('supplier_entries', SupplierEntry, {'supplier_id': 'suppliers'}),
     ('day_closings', DayClose, {}))
@@ -3938,7 +4094,10 @@ def put_back(dump, user):
         db.session.flush()
         ids[name] = {old: m.id for old, m in made}
         counts[name] = len(made)
-        if name == 'products':
+        if name == 'customers':
+            for _, c in made:
+                c.joined_into = ids[name].get(c.joined_into)
+        elif name == 'products':
             for _, p in made:
                 data = here.pop(p.name.strip().lower(), None)
                 p.photo = _photo_mark(data) if data else None
@@ -4452,10 +4611,9 @@ def create_payment():
     if mode not in ('cash', 'online', 'upi', 'card'):
         mode = 'cash'
     try:
-        customer = db.session.get(Customer, int(data['customer_id']))
+        customer = _held(_customer(data['customer_id']))
         if not customer:
             return jsonify({'error': 'Customer not found'}), 404
-        hold_udhar(customer.id)
         key = str(data.get('client_key') or '')[:40] or None
         payment = Payment.query.filter_by(client_key=key).first() if key else None
         if payment is None:
@@ -4482,6 +4640,8 @@ def undo_payment(payment_id):
     payment = db.session.get(Payment, payment_id)
     if not payment or payment.is_sale:
         return jsonify({'success': False, 'error': 'Payment not found'}), 404
+    _held(_customer(payment.customer_id))
+    db.session.refresh(payment)
     if not payment.voided_at:
         payment.voided_at = datetime.utcnow()
         settle_udhar(payment.customer_id)

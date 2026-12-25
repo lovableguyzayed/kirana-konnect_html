@@ -96,6 +96,18 @@ Account > Staff me do naam jodo: Anil (Cashier) aur Priya (Helper).
 | 6 | Home > Udhar diya se udhar likho, phir Bill list dekho | Us line me bhi Anil ka naam |
 | 7 | Agle din Staff kholo | Priya phir se "Aaj aaya" par |
 
+## A1h. Do baar bane grahak ko ek karna
+
+Do grahak banao: "Test Anil" (number ke saath, ₹100 udhar) aur "Test Anil B" (₹50 udhar).
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Udhar > Test Anil > upar pencil > "Do baar likha hai? Ek karo" | "Test Anil B" list me sabse pehle |
+| 2 | Usko chuno | Dono ka udhar, "Dono ka milakar: ₹150 udhar", kaunsa naam rakhna hai |
+| 3 | "Haan, ek karo" | Ek hi khata, ₹150, niche "Is khate me jude hue: Test Anil B" |
+| 4 | Udhar list dekho | Test Anil ek hi baar, kul udhar pehle jitna |
+| 5 | Khate me niche "Alag karo" | Dono wapas: ₹100 aur ₹50 |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

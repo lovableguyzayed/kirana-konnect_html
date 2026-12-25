@@ -34,6 +34,7 @@
             <div class="calls"><button type="button" id="c-wa">{{ icon('whatsapp') }}<span>Reminder</span></button><a id="c-call">{{ icon('phone') }}<span>Call</span></a><button type="button" id="c-qr">{{ icon('qr') }}<span>Payment QR</span></button></div></section>
         <h2 class="h"><span>All entries</span><button type="button" class="btn sm line-b" id="c-old">{{ icon('plus') }}Old udhar</button></h2>
         <div id="entries"></div>
+        <div id="joined" data-raw></div>
     </main>
     <div class="dockbar no-print"><div class="two"><button type="button" class="btn red" id="c-give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="c-take">{{ icon('cash') }}Money received</button></div></div>
 </div>
@@ -89,7 +90,9 @@ KK.screen(function ({ KK, document, window, location, history }) {
         const id = current;
         return KK.live(`/api/customers/${id}/ledger`, d => {
             if (id !== current) return;
+            if (d.customer.id !== id && !KK.offline.isNew(id)) { current = d.customer.id; history.replaceState(null, '', '/customer-ledger?id=' + current); }  // joined to this one
             me = d.customer; rows = d.entries;
+            if (d.joined) KK.put($('joined'), d.joined.length ? `<h2 class="h"><span>${esc(t('Joined to this account'))}</span></h2><div class="list">` + d.joined.map(j => `<div class="it"><span class="pic">${esc(j.name.trim().charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(j.name)}</span><span class="muted">${esc(j.phone || t('No mobile number'))} · ${esc(KK.when(j.at))}</span></span>${shop.staff_mode ? '' : `<button type="button" class="btn sm line-b" data-sep="${j.id}" data-name="${esc(j.name)}">${esc(t('Separate'))}</button>`}</div>`).join('') + '</div>' : '');
             $('c-name').textContent = me.name;
             $('c-label').textContent = t(me.balance < -0.004 ? 'Advance with you' : 'Udhar now');
             $('c-bal').textContent = inr(Math.abs(me.balance)); $('c-bal').className = me.balance > 0.004 ? 'out' : 'in';
@@ -117,6 +120,14 @@ KK.screen(function ({ KK, document, window, location, history }) {
             try { await (x.type === 'old' ? KK.api('/api/udhar/old/' + x.id, 'DELETE') : KK.api(`/api/payments/${x.id}/undo`, 'POST')); w.close(); KK.toast('Entry removed.', 'ok'); loadOne(); }
             catch (err) { KK.toast(err.message, 'error'); }
         };
+    });
+    $('joined').addEventListener('click', async e => {
+        const b = e.target.closest('[data-sep]'); if (!b) return;
+        if (!await KK.ask(t('Separate {name} again?', { name: b.dataset.name }), t('Name, number, bills, udhar and payments from before go back to {name}. What was written after joining stays with {other}.', { name: b.dataset.name, other: me.name }), 'Separate')) return;
+        try {
+            const d = await KK.api('/api/customers/' + b.dataset.sep + '/separate', 'POST');
+            KK.toast(d.phone_of ? t('{name} is separate again, but the number is with {other} now.', { name: d.name, other: d.phone_of }) : t('{name} is separate again.', { name: d.name }), d.phone_of ? 'error' : 'ok'); loadOne();
+        } catch (x) { KK.toast(x.message, 'error'); }
     });
     $('c-give').onclick = () => me && KKUdhar.give(me, loadOne); $('c-take').onclick = () => me && KKUdhar.take(me, loadOne); $('c-old').onclick = () => me && KKUdhar.old(me, loadOne);
     $('c-edit').onclick = async () => { if (!me) return; const c = await KKUdhar.edit(me); if (c && c.deleted) go(0); else if (c) loadOne(); };

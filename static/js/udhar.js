@@ -6,6 +6,7 @@
  *   KKUdhar.old(customer, done)    udhar from the paper copy
  *   KKUdhar.edit(customer, done)   correct name / number, or delete
  *   KKUdhar.add(typed, true)       new customer who wants offers: the number is needed
+ *   KKUdhar.join(customer, other)  written down twice: one account from now on
  */
 (function () {
     'use strict';
@@ -39,6 +40,33 @@
         return KK.api('/api/customers/' + who.id, 'PUT', { name: who.name, phone: phone, address: who.address || typed.address, offers: !!who.offers || typed.offers }, 12000).catch(function (e) { if (e.offline) return later(); throw e; });
     }
 
+    // Written down twice: `other` becomes a part of c. -> the customer, 'other' (somebody else after all) or null
+    function join(c, other, o) {
+        o = o || {};
+        // What still waits on this phone is a part of the two sums.
+        return KK.offline.sync().then(function () { return Promise.all([KK.api('/api/customer/' + c.id), KK.api('/api/customer/' + other.id)]); }).then(function (two) {
+            var a = two[0], b = two[1], sum = KK.round((a.balance || 0) + (b.balance || 0)), names = a.name !== b.name, phones = a.phone && b.phone && a.phone !== b.phone;
+            if (a.id === b.id) return a;
+            function choice(title, key, x, y, second) {
+                return '<span class="lbl">' + t(title) + '</span><div class="seg" data-raw data-' + key + 's><button type="button" data-' + key + '="this" aria-pressed="' + !second + '">' + esc(x) + '</button><button type="button" data-' + key + '="other" aria-pressed="' + !!second + '">' + esc(y) + '</button></div>';
+            }
+            return new Promise(function (resolve) {
+                var w = KK.sheet('<form><h3>' + t('Are both the same person?') + '</h3><div class="list" style="margin:10px 0 0;pointer-events:none">' + rowHtml(a, ' tabindex="-1"') + rowHtml(b, ' tabindex="-1"') + '</div>' +
+                    '<p class="note" style="margin-top:10px" data-raw>' + esc(t(sum < -0.004 ? 'Together: {amount} advance' : 'Together: {amount} udhar', { amount: KK.inr(Math.abs(sum)) })) + '</p>' +
+                    (names ? choice('Which name stays?', 'n', a.name, b.name) : '') + (phones ? choice('Which number stays?', 'p', a.phone, b.phone, o.phone) : '') +
+                    '<p class="err" role="alert"></p><button type="submit" class="btn">' + t('Yes, make it one') + '</button><p class="hint" style="text-align:center">' + t('Was it a mistake? You can separate them again on the page of this customer.') + '</p>' +
+                    (o.asks ? '<button type="button" class="btn line-b" data-other>' + t('No, this is somebody else') + '</button>' : '') + '</form>', { onClose: function (v) { resolve(v || null); } });
+                var name = names && KK.segment(w.q('[data-ns]'), 'n'), phone = phones && KK.segment(w.q('[data-ps]'), 'p');
+                if (o.asks) w.q('[data-other]').onclick = function () { w.close('other'); };
+                KK.submit(w.q('form'), function () {
+                    return KK.api('/api/customers/' + a.id + '/join', 'POST', { other_id: b.id, name_of: name && name(), phone_of: phone && phone() }).then(function (saved) {
+                        w.close(saved); KK.toast(t('{name}: both are one account now.', { name: saved.name }), 'ok');
+                    });
+                });
+            });
+        });
+    }
+
     // One form for a new and for an existing customer.
     function form(c, typed, wants) {
         return new Promise(function (resolve) {
@@ -50,6 +78,7 @@
                 '<label for="cu-addr">' + t('Address or sign') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-addr" maxlength="300" autocomplete="off" value="' + esc(c ? c.address : '') + '" placeholder="' + t('e.g. behind the temple') + '">' +
                 '<label class="tick"><input type="checkbox" id="cu-offers"' + (wants || (c && c.offers) ? ' checked' : '') + '> <span>' + t('Said yes to offers on WhatsApp') + '</span></label>' +
                 '<p class="err" role="alert"></p><button type="submit" class="btn">' + t('Save') + '</button>' +
+                (c && !KK.offline.isNew(c.id) ? '<button type="button" class="btn line-b" data-twice hidden>' + KK.icon('team') + t('Written twice? Make it one') + '</button>' : '') +
                 (c ? '<button type="button" class="btn redtext" data-del>' + t('Delete customer') + '</button>' : '') + '</form>', { onClose: function (v) { resolve(v || null); } });
             function send(extra) {
                 var body = Object.assign({ name: w.q('#cu-name').value.trim(), phone: cleanPhone(w.q('#cu-phone').value), address: w.q('#cu-addr').value.trim(), offers: w.q('#cu-offers').checked }, extra);
@@ -64,7 +93,13 @@
                 KK.need(ph || !w.q('#cu-offers').checked, 'Offers on WhatsApp need the mobile number.');
                 return send().catch(function (e) {
                     var d = e.data || {};
-                    if (!d.existing_id || c) throw e;
+                    if (!d.existing_id || (c && staff)) throw e;
+                    // Changed to the name or number of somebody who is in the list: the same person, twice?
+                    if (c) return join(c, d.existing, { phone: true, asks: d.same_name }).then(function (say) {
+                        if (say === 'other') return send({ allow_same_name: true });
+                        if (!say) throw new Error(e.message);
+                        return say;
+                    });
                     if (!d.same_name) return KK.ask(e.message, 'Use that customer?', 'Yes, use it').then(function (yes) { if (!yes) throw new Error(e.message); return KK.api('/api/customer/' + d.existing_id); });
                     return samePerson(e.message, d.existing, ph).then(function (say) {
                         if (say === 'other') return send({ allow_same_name: true });
@@ -72,6 +107,12 @@
                     });
                 }).then(function (saved) { if (saved) w.close(saved); });
             });
+            var staff = true, twice = w.q('[data-twice]');
+            KK.me.then(function (me) { staff = !!me.staff_mode; if (twice) twice.hidden = staff; }).catch(function () {});
+            if (twice) twice.onclick = function () {
+                pick('Who is the same person?', { not: c.id, typed: c.name.split(' ')[0] }).then(function (other) { return other && join(c, other); })
+                    .then(function (saved) { if (saved) w.close(saved); }).catch(function (e) { KK.toast(e.message, 'error'); });
+            };
             if (c) w.q('[data-del]').onclick = function () {
                 KK.ask(t('Delete {name}?', { name: c.name }), 'Only possible when there is no bill or udhar entry.', 'Delete', true).then(function (yes) {
                     if (yes) KK.api('/api/customers/' + c.id, 'DELETE').then(function () { w.close({ deleted: true }); }).catch(function (e) { KK.toast(e.message, 'error'); });
@@ -86,10 +127,10 @@
             var w = KK.sheet('<h3>' + t(title || 'Which customer?') + '</h3><div class="with" style="margin-top:12px">' + KK.icon('search') +
                 '<input type="search" autocomplete="off" placeholder="' + t('Name or mobile number') + '" aria-label="' + t('Search customer') + '" data-focus></div>' +
                 '<div data-new style="margin-top:10px"></div><div class="list" data-list style="margin:10px 0 0;min-height:120px"></div>', { onClose: function (v) { resolve(v || null); } });
-            var input = w.q('input'), list = w.q('[data-list]'), all = [], loaded = false;
+            var input = w.q('input'), list = w.q('[data-list]'), all = [], loaded = false, hint = options.typed || '';
             function paint(rows) {
                 var q = input.value.trim();
-                w.q('[data-new]').innerHTML = '<button type="button" class="btn line-b" data-add style="margin:0">' + KK.icon('plus') + '<span data-raw>' + (q ? esc(t('Add "{name}" as new customer', { name: q })) : t('New customer')) + '</span></button>' +
+                if (!options.not) w.q('[data-new]').innerHTML = '<button type="button" class="btn line-b" data-add style="margin:0">' + KK.icon('plus') + '<span data-raw>' + (q ? esc(t('Add "{name}" as new customer', { name: q })) : t('New customer')) + '</span></button>' +
                     (options.typedName && q && !/^\d+$/.test(q) ? '<button type="button" class="btn sec" data-only><span data-raw>' + esc(t('Only write "{name}" on the bill', { name: q })) + '</span></button>' : '');
                 list.innerHTML = rows.map(function (c) { return rowHtml(c); }).join('') || '<p class="empty">' + t(q ? 'Nobody with this name' : 'No customers yet') + '</p>';
                 list._rows = rows;
@@ -100,8 +141,10 @@
             }
             paint([]); list.innerHTML = '<div class="sk" style="margin:10px"></div><div class="sk" style="margin:10px"></div>';
             // Those who took udhar last come first: they are the regular ones.
-            KK.live('/api/customers/with-balance?all=1', function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }); loaded = true; search(); }, function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
-            input.addEventListener('input', search);
+            KK.live('/api/customers/with-balance?all=1', function (d) { all = d.customers.sort(function (a, b) { return (b.last_credit_at || '') > (a.last_credit_at || '') ? 1 : (b.last_credit_at || '') < (a.last_credit_at || '') ? -1 : 0; }); if (options.not) all = all.filter(function (x) { return x.id !== options.not && !KK.offline.isNew(x.id); });
+                if (hint && KK.search(hint, all, KK.search.person).length) { input.value = hint; hint = ''; }
+                loaded = true; search(); }, function (e) { list.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; });
+            input.addEventListener('input', function () { hint = ''; search(); });
             w.addEventListener('click', function (e) {
                 var b = e.target.closest('button'); if (!b) return;
                 if (b.dataset.id) w.close((list._rows || []).filter(function (c) { return String(c.id) === b.dataset.id; })[0]);
@@ -184,5 +227,5 @@
     });
 
     window.KKUdhar = { pick: pick, give: give, take: take, old: old, row: rowHtml, balance: balanceText,
-        add: function (typed, wants) { return form(null, typed, wants); }, edit: function (c) { return form(c); } };
+        add: function (typed, wants) { return form(null, typed, wants); }, edit: function (c) { return form(c); }, join: join };
 })();
