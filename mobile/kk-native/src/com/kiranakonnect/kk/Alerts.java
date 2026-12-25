@@ -214,7 +214,9 @@ final class Alerts {
         if (open == null) return;
         open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(LINK, m.optString("link", "/dashboard"));
         b.setSmallIcon(c.getResources().getIdentifier("kk_alert", "drawable", c.getPackageName())).setColor(0xFF2E7D32)
-                .setContentTitle(title).setContentText(text).setAutoCancel(true).setShowWhen(true).setWhen(System.currentTimeMillis())
+                .setContentTitle(title).setContentText(text).setAutoCancel(true)
+                .setGroup(kind)  // alone: Android's own bundle cuts the words off, and a tap on it only opens Home
+                .setShowWhen(true).setWhen(System.currentTimeMillis())
                 .setContentIntent(PendingIntent.getActivity(c, kind.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         if (note != null && !note.isEmpty()) b.setSubText(note);
         if (!m.isNull("short")) {  // names and money do not show on a locked phone that hides private things
