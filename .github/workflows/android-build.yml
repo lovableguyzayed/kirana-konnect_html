@@ -17,6 +17,7 @@ on:
       - "mobile/**"
       - "!mobile/*.md"
       - "!mobile/smoke-*"
+      - "!mobile/alerts*"
   workflow_dispatch:
     inputs:
       app_url:
@@ -102,6 +103,8 @@ jobs:
           "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -q "com.kiranakonnect.kk.ShareProvider"
           "$AAPT" dump resources "$APK" | grep -A3 "drawable/ic_cdv_splashscreen" | grep -q "\.png"  # our logo, not Cordova's robot
           unzip -p "$APK" 'classes*.dex' | grep -aq "com/kiranakonnect/kk/KKNative"
+          "$AAPT" dump badging "$APK" | grep -q "android.permission.POST_NOTIFICATIONS"
+          for x in AlertsClock AlertsJob; do "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -q "com.kiranakonnect.kk.$x"; done
           unzip -p "$APK" res/xml/config.xml | strings -el | grep -i "kknative" || true
 
       - name: Upload test APK
@@ -150,6 +153,82 @@ jobs:
           path: ${{ runner.temp }}/app
           if-no-files-found: error
           retention-days: ${{ steps.release.outputs.signed == 'yes' && 90 || 1 }}
+
+      # The same app for the test "alerts": it opens a made-up shop on the test
+      # computer. Only a debug build may use http. Never published.
+      - name: Build the app for the messages test
+        run: |
+          sed -i 's#APP_URL: ".*"#APP_URL: "http://localhost:5000"#' www/js/config.js
+          sed -i 's#<allow-navigation href="[^"]*"#<allow-navigation href="http://localhost:5000/*"#' config.xml
+          mkdir -p platforms/android/app/src/debug
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:usesCleartextTraffic="true" /></manifest>' > platforms/android/app/src/debug/AndroidManifest.xml
+          cordova build android -- --versionCode=$((20000 + GITHUB_RUN_NUMBER))
+          cp platforms/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/alerts.apk"
+
+      - name: Upload it for the messages test
+        uses: actions/upload-artifact@v4
+        with:
+          name: only-for-the-messages-test
+          path: ${{ runner.temp }}/alerts.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Messages in the notification bar while the app is closed: a made-up shop, and
+  # the clock of the phone and of the server is moved to the hours that matter.
+  alerts:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Get the app and what the made-up shop needs
+        run: |
+          pip install -q -r requirements.txt pillow
+          sudo apt-get update -qq && sudo apt-get install -y -qq faketime
+
+      - name: Get the APK
+        uses: actions/download-artifact@v4
+        with:
+          name: only-for-the-messages-test
+          path: apk
+
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Try the messages
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          script: bash mobile/alerts-test.sh apk/alerts.apk
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alerts-screenshots
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Opens the test APK on an Android 14 emulator without internet: the app must
   # start, show its "no internet" page, and the native helpers must answer.
@@ -205,7 +284,7 @@ jobs:
 
   # Only an app that opened on the emulator, and only from main.
   publish:
-    needs: [build, smoke]
+    needs: [build, smoke, alerts]
     if: github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 10

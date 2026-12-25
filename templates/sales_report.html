@@ -17,6 +17,10 @@ KK.screen(function ({ KK, document, window, location, history }) {
     const cat = c => NAMES[c] ? t(NAMES[c]) : c.charAt(0).toUpperCase() + c.slice(1).replace(/_/g, ' ');
     let turn = 0;
     const period = KK.segment($('period'), 'p', load);
+    // From a message of the phone: a week or a month that is over gets its own button.
+    const asked = new URLSearchParams(location.search).get('period'), over = { lastweek: 'Last week', lastmonth: 'Last month' }[asked];
+    if (over) $('period').insertAdjacentHTML('afterbegin', `<button type="button" data-p="${asked}" aria-pressed="false">${esc(t(over))}</button>`);
+    if (asked && $('period').querySelector(`[data-p="${CSS.escape(asked)}"]`)) period.set(asked);
     const line = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
     function load(again) {
         const mine = ++turn; if (again !== true) KK.put($('view'), '<div class="sk"></div>');

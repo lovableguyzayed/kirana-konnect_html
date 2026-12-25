@@ -558,7 +558,7 @@
     // ---------------------------------------------------------------- the strip on top
     function goneOffline() { usedAt = Date.now(); if (!used) { used = true; strip(); } }
     function backOnline() { if (used) { used = false; strip(); } }
-    function recount(list) { count = list.length; bad = list.filter(function (e) { return e.error; }).length; strip(); }
+    function recount(list) { count = list.length; bad = list.filter(function (e) { return e.error; }).length; strip(); window.dispatchEvent(new Event('kk-waiting')); }
     var WORKS = /^\/(dashboard|cart|pending-credits|customer-ledger|inventory|receipt)$/;
     function strip(busy) {
         if (!document.body) return;

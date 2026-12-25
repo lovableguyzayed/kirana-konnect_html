@@ -42,7 +42,11 @@
     <section class="card" id="printer" hidden><h2>Bluetooth printer</h2><p id="printer-name" class="muted" data-raw></p>
         <button type="button" class="btn line-b" id="printer-pick">{{ icon('print') }}Choose printer</button><button type="button" class="btn sec" id="printer-test" hidden>Print a test</button></section>
 
-    <section class="card"><h2>Alerts</h2><label class="tick"><input type="checkbox" data-alert="low_stock_alerts" disabled> <span>When stock is running low</span></label><label class="tick"><input type="checkbox" data-alert="expiry_alerts" disabled> <span>When items are about to expire</span></label></section>
+    <section class="card" id="alerts"><h2>Alerts</h2>
+        <div id="in-phone" hidden><p class="note" id="phone-state"></p><button type="button" class="btn" id="phone-on" hidden>{{ icon('bell') }}Turn on phone messages</button></div>
+        <label class="tick"><input type="checkbox" data-alert="low_stock_alerts" disabled> <span>When stock is running low</span></label><label class="tick"><input type="checkbox" data-alert="expiry_alerts" disabled> <span>When items are about to expire</span></label>
+        <div id="only-phone" hidden><label class="tick"><input type="checkbox" data-alert="udhar_alerts" disabled> <span>Udhar, and customers who do not pay</span></label><label class="tick"><input type="checkbox" data-alert="daily_summary" disabled> <span>Sales of the day, week and month</span></label><label class="tick"><input type="checkbox" data-alert="backup_alerts" disabled> <span>No internet, and time for a backup</span></label>
+            <p class="hint">Goods at 9 in the morning, udhar at 11, sales at 9 in the evening.</p><button type="button" class="btn line-b" id="phone-test">Show one now</button></div></section>
 
     <div class="list">
         <a class="it" href="/staff"><span class="pic">{{ icon('team') }}</span><span class="mid"><span class="t">Staff</span></span>{{ icon('right') }}</a>
@@ -77,7 +81,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         if (location.hash === '#backup' || /highlight=backup/.test(location.search)) $('backup').scrollIntoView({ block: 'center' });
         if (/highlight=notifications/.test(location.search)) document.querySelector('[data-alert]').scrollIntoView({ block: 'center' });
     }
-    document.querySelectorAll('[data-alert]').forEach(x => x.addEventListener('change', () => KK.api('/api/notification-settings', 'POST', { [x.dataset.alert]: x.checked }).then(() => KK.toast('Saved.', 'ok')).catch(e => { x.checked = !x.checked; KK.toast(e.message, 'error'); })));
+    document.querySelectorAll('[data-alert]').forEach(x => x.addEventListener('change', () => KK.api('/api/notification-settings', 'POST', { [x.dataset.alert]: x.checked }).then(() => { KK.toast('Saved.', 'ok'); KK.alerts.plan(true); }).catch(e => { x.checked = !x.checked; KK.toast(e.message, 'error'); })));
 
     $('edit').onclick = () => {
         const w = KK.sheet(`<form><h3>${t('Change shop details')}</h3>${text('e-shop', 'Shop name', me.shop_name, 'maxlength="100"')}${text('e-name', 'Your name', me.owner_name, 'maxlength="100"')}${text('e-phone', 'Mobile number', me.phone, 'type="tel" inputmode="numeric" maxlength="16"')}<p class="hint">${t('You sign in with this number.')}</p>
@@ -90,7 +94,17 @@ KK.screen(function ({ KK, document, window, location, history }) {
             gst_number: val(w, 'e-gst'), udyam_number: me.udyam_number, gst_inclusive: inc() === 'in' }).then(() => { w.close(); KK.toast('Saved.', 'ok'); location.reload(); }));
     };
 
+    // ---------------------------------------------------------------- messages in the phone's notification bar
+    function phone() {
+        const s = KK.alerts.state(); $('in-phone').hidden = $('only-phone').hidden = s === 'none'; $('phone-on').hidden = s === 'on'; $('phone-test').hidden = s !== 'on';
+        $('phone-state').className = 'note' + (s === 'on' ? '' : ' warn');
+        $('phone-state').textContent = t(s === 'on' ? 'Messages come to the bar on top of your phone, also when the app is closed.' : s === 'off' ? 'Your phone does not allow messages from this app. Tap, then switch on "Notifications".' : 'Messages do not come to your phone yet.');
+    }
+    $('phone-on').onclick = () => KK.alerts.enable(phone); $('phone-test').onclick = KK.alerts.test; phone();
+    document.addEventListener('visibilitychange', () => { if (!window.document || !document.hidden) phone(); });
+
     // ---------------------------------------------------------------- restore
+    $('save-file').addEventListener('click', e => { if (navigator.onLine === false || me.offline) { e.preventDefault(); KK.copies.download(me).catch(x => KK.toast(x.message, 'error')); } });
     $('send-file').onclick = e => { const b = e.currentTarget; b.disabled = true; KK.copies.send(me).catch(x => KK.toast(x.message, 'error')).then(() => { b.disabled = false; }); };
     $('restore').onclick = () => {
         const server = kept.map(c => `<label class="it" style="margin:0"><input type="radio" name="src" value="s${c.id}" style="width:24px;height:24px"><span class="mid" data-raw>${esc(KK.when(c.made_at))}<br><span class="muted">${esc(t('{a} items, {b} customers, {c} bills.', { a: c.products, b: c.customers, c: c.bills }))}</span></span></label>`).join('');

@@ -1341,6 +1341,7 @@ class NotificationSettings(ShopScoped, db.Model):
     low_stock_alerts = db.Column(db.Boolean, default=True)
     expiry_alerts = db.Column(db.Boolean, default=True)
     daily_summary = db.Column(db.Boolean, default=True)
+    udhar_alerts = db.Column(db.Boolean, default=True)
     
     # Customer SMS settings
     credit_purchase_sms = db.Column(db.Boolean, default=True)
@@ -4132,7 +4133,8 @@ def mark_all_notifications_read():
 
 # Alert switches the owner can change in Profile. (The SMS columns of older
 # versions stay in the table, but no SMS was ever sent, so they are not shown.)
-ALERT_SWITCHES = ('low_stock_alerts', 'expiry_alerts')
+# The last three are only for messages in the phone's notification bar.
+ALERT_SWITCHES = ('low_stock_alerts', 'expiry_alerts', 'udhar_alerts', 'daily_summary', 'backup_alerts')
 
 @app.route('/api/notification-settings', methods=['GET'])
 def get_notification_settings_api():
@@ -4155,6 +4157,84 @@ def update_notification_settings_api():
     db.session.commit()
     return jsonify({'message': 'Settings updated successfully'})
 
+# --- Messages in the phone's notification bar (words and times: phone_alerts.py) --
+def _sales_between(first, last):
+    """What a report message says about the days first..last (India time)."""
+    start, end = ist_day_start_utc(first), ist_day_start_utc(last) + timedelta(days=1)
+    total = db.func.sum
+    sales, given, bills = db.session.query(total(Bill.total_amount), total(Bill.credit_amount), db.func.count(Bill.id)).filter(
+        Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
+    got = db.session.query(total(Payment.amount)).filter(
+        Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).scalar()
+    return {'sales': float(sales or 0), 'given': float(given or 0), 'bills': bills, 'got': float(got or 0),
+            'profit': _profit_between(start, end)[0] if bills else 0}
+
+def _owing_since():
+    """[{id, name, amount, since}]: who owes money, and the day (India) of the last
+    payment - or of the oldest udhar that is not paid, when nothing came since."""
+    balances = {i: v for i, v in udhar_balances().items() if v > 0.004}
+    if not balances:
+        return []
+    unpaid = dict(db.session.query(Bill.customer_id, db.func.min(Bill.created_at)).filter(
+        Bill.payment_status.in_(('pending', 'partial'))).group_by(Bill.customer_id).all())
+    old = {i: (day, float(v or 0)) for i, day, v in db.session.query(
+        UdharEntry.customer_id, db.func.min(UdharEntry.created_at), db.func.sum(UdharEntry.amount)).filter(
+        UdharEntry.voided_at.is_(None)).group_by(UdharEntry.customer_id)}
+    paid = {i: (day, float(v or 0)) for i, day, v in db.session.query(
+        Payment.customer_id, db.func.max(Payment.created_at), db.func.sum(Payment.amount)).filter(
+        _live_udhar_payment()).group_by(Payment.customer_id)}
+    out = []
+    for c in Customer.query.filter(Customer.id.in_(balances)):
+        first = [unpaid[c.id]] if c.id in unpaid else []
+        if c.id in old and old[c.id][1] > paid.get(c.id, (None, 0))[1] + 0.004:  # money that comes back pays old udhar first
+            first.append(old[c.id][0])
+        first = [min(first)] if first else []
+        since = max(first + [paid[c.id][0]]) if c.id in paid else first[0] if first else None
+        out.append({'id': c.id, 'name': c.name, 'amount': balances[c.id], 'since': to_ist(since).date() if since else None})
+    return out
+
+@app.route('/api/phone-alerts')
+def phone_alerts_api():
+    """The messages of the next days for the Android app, which shows them at
+    their time. In staff mode only those about goods."""
+    import phone_alerts as pa
+    lang = request.args.get('lang') if request.args.get('lang') in pa.LANGS else 'hinglish'
+    now, today, owner = ist_now(), ist_today(), not staff_mode_on()
+    settings = get_notification_settings()
+    on = {k: getattr(settings, k) is not False for k in ALERT_SWITCHES}
+    off = {kind for switch, kinds in (('low_stock_alerts', ('stock',)), ('expiry_alerts', ('expiry',)), ('udhar_alerts', ('udhar', 'late')),
+                                      ('daily_summary', ('day', 'week', 'month')), ('backup_alerts', ('net', 'backup'))) if not on[switch] for kind in kinds}
+    check_low_stock()
+    new = dict(db.session.query(Notification.product_id, Notification.created_at).filter(
+        Notification.type == 'inventory', Notification.is_read.is_(False), Notification.product_id.isnot(None)))
+    left = lambda p, q=None: pa.quantity(p.stock_quantity if q is None else q, product_unit(p), lang)
+    low = [{'id': p.id, 'name': p.name, 'left': left(p), 'out': (p.stock_quantity or 0) <= 0, 'since': to_ist(new.get(p.id))}
+           for p in Product.query.filter(Product.stock_quantity <= Product.reorder_level)]
+    dated = Product.query.filter(Product.stock_quantity > 0, Product.expiry_date.between(
+        today - timedelta(days=1), today + timedelta(days=pa.DAYS + max(pa.EXPIRY_AT)))).all()
+    lots = {}
+    for x in StockIn.query.filter(StockIn.product_id.in_([p.id for p in dated]), StockIn.remaining > 0) if dated else ():
+        lots.setdefault(x.product_id, []).append(x)
+    goods = [{'id': p.id, 'name': p.name, 'left': left(p, _expiry_quantity(p, lots.get(p.id))), 'date': p.expiry_date} for p in dated]
+    facts = {'now': now, 'off': off, 'low': low, 'goods': goods, 'owing': _owing_since() if owner else [], 'day': None, 'week': None, 'month': None}
+    if owner and on['daily_summary']:
+        facts['day'] = _sales_between(today, today)
+        soon = (now + timedelta(days=1)).date()  # the report of a week or a month that is over, or ends tonight
+        for on_day in {today, soon}:
+            if on_day.weekday() == 0:
+                facts['week'] = dict(_sales_between(on_day - timedelta(days=7), on_day - timedelta(days=1)), on=on_day,
+                                     before=_sales_between(on_day - timedelta(days=14), on_day - timedelta(days=8))['sales'])
+            if on_day.day == 1:
+                last = on_day - timedelta(days=1)
+                before = last.replace(day=1) - timedelta(days=1)
+                facts['month'] = dict(_sales_between(last.replace(day=1), last), on=on_day,
+                                      before=_sales_between(before.replace(day=1), before)['sales'])
+    plan = pa.make_plan(facts, lang)
+    for x in plan:
+        x['at'] = int((x['at'] - IST_OFFSET - datetime(1970, 1, 1)).total_seconds() * 1000)
+    groups, as_of = pa.names(lang)
+    return jsonify({'success': True, 'plan': plan, 'groups': groups, 'as_of': as_of, 'off': sorted(off)})
+
 def get_time_ago(datetime_obj):
     """Calculate human-readable time difference"""
     now = datetime.utcnow()
@@ -4176,12 +4256,14 @@ def _report_period(period):
     today = ist_today()
     return {'daily': (today, today), 'yesterday': (today - timedelta(days=1),) * 2,
             'monthly': (today - timedelta(days=29), today),
+            'lastweek': (today - timedelta(days=today.weekday() + 7), today - timedelta(days=today.weekday() + 1)),
+            'lastmonth': ((today.replace(day=1) - timedelta(days=1)).replace(day=1), today.replace(day=1) - timedelta(days=1)),
             'month': (today.replace(day=1), today)}.get(period, (today - timedelta(days=6), today))
 
 @app.route('/api/sales-data')
 def api_sales_data():
     """Sales report: daily | yesterday | weekly (7 days) | monthly (30 days) |
-    month (this calendar month), in India time. Every sale counts, udhar too;
+    month (this calendar month) | lastweek (Monday to Sunday) | lastmonth, in India time. Every sale counts, udhar too;
     money really received is reported separately."""
     period = request.args.get('period', 'weekly')
     first, last = _report_period(period)

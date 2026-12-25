@@ -51,10 +51,12 @@ public class KKNative extends CordovaPlugin {
     private static final String TAG = "KKNative";
     private static final int ASK_STORAGE = 71;
     private static final int ASK_BLUETOOTH = 72;
+    private static final int ASK_ALERTS = 73;
     private static final UUID SERIAL_PORT = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final Pattern FILE_NAME = Pattern.compile("filename=\"?([^\";]+)\"?", Pattern.CASE_INSENSITIVE);
 
     private WebView web;
+    private volatile String openLink = "";  // of a tapped message, until the page asks for it
     private DownloadManager.Request waiting;  // until Android 9 and older allow saving
 
     @Override
@@ -64,6 +66,40 @@ public class KKNative extends CordovaPlugin {
         web = (WebView) webView.getView();
         web.addJavascriptInterface(new Page(), "KKNative");
         web.setDownloadListener((url, agent, disposition, type, size) -> download(url, agent, disposition, type));
+        tapped(cordova.getActivity().getIntent());
+    }
+
+    // ------------------------------------------------------------ messages in the notification bar (Alerts.java)
+
+    private void tapped(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        String link = intent.getStringExtra(Alerts.LINK);
+        if (link == null) return;
+        intent.removeExtra(Alerts.LINK);
+        openLink = link;
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        tapped(intent);
+        if (!openLink.isEmpty()) alerts("open()");
+    }
+
+    @Override
+    public void onResume(boolean multitasking) {
+        Alerts.appOpen = true;
+    }
+
+    @Override
+    public void onPause(boolean multitasking) {
+        Alerts.appOpen = false;
+        CookieManager.getInstance().flush();  // the background job needs the sign-in
+        Alerts.soon(cordova.getActivity().getApplicationContext(), 3000);  // the numbers after the last bill
+    }
+
+    /** Tells static/js/phone-alerts.js something. */
+    private void alerts(String call) {
+        cordova.getActivity().runOnUiThread(() -> web.evaluateJavascript("window.KK && KK.alerts && KK.alerts." + call, null));
     }
 
     private void say(String text) {
@@ -105,6 +141,10 @@ public class KKNative extends CordovaPlugin {
     public void onRequestPermissionResult(int code, String[] permissions, int[] results) {
         if (code == ASK_BLUETOOTH) {  // when refused the page keeps its own explanation
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) page("permission()");
+            return;
+        }
+        if (code == ASK_ALERTS) {
+            alerts("answer()");
             return;
         }
         if (code != ASK_STORAGE || waiting == null) return;
@@ -252,6 +292,89 @@ public class KKNative extends CordovaPlugin {
                 }
                 page("answer('" + state + "')");
             });
+        }
+
+        /** The plan of this phone, see phone-alerts.js and Alerts.java. */
+        @JavascriptInterface
+        public void alertsSet(String json) {
+            try {
+                Alerts.set(app(), json);
+            } catch (JSONException | RuntimeException e) {
+                Log.w(TAG, "bad plan", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void alertsClear() {
+            Alerts.clear(app());
+        }
+
+        /** "on", "ask" or "off" (the person refused twice, or switched it off in the phone's settings). */
+        @JavascriptInterface
+        public String alertsState() {
+            String state = Alerts.state(app());
+            return state.equals("ask") && asked() && !cordova.getActivity().shouldShowRequestPermissionRationale(NOTIFY) ? "off" : state;
+        }
+
+        /** Asks the phone; the page hears answer(). "settings": Android does not ask again, so its settings open. */
+        @JavascriptInterface
+        public String alertsAsk() {
+            String state = alertsState();
+            if (state.equals("on")) return state;
+            if (state.equals("ask")) {
+                app().getSharedPreferences("kk_alerts_asked", Context.MODE_PRIVATE).edit().putBoolean("yes", true).apply();
+                cordova.getActivity().runOnUiThread(() -> cordova.requestPermission(KKNative.this, ASK_ALERTS, NOTIFY));
+                return "ask";
+            }
+            Intent settings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app().getPackageName())
+                    : new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app().getPackageName()));
+            cordova.getActivity().runOnUiThread(() -> cordova.getActivity().startActivity(settings));
+            return "settings";
+        }
+
+        @JavascriptInterface
+        public void alertsTest(String json) {
+            try {
+                Alerts.post(app(), new JSONObject(json), null);
+            } catch (JSONException | RuntimeException e) {
+                Log.w(TAG, "bad message", e);
+            }
+        }
+
+        /** Where a tapped message leads; asked once. */
+        @JavascriptInterface
+        public String alertsOpen() {
+            String link = openLink;
+            openLink = "";
+            return link;
+        }
+
+        private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
+
+        private Context app() { return cordova.getActivity().getApplicationContext(); }
+
+        private boolean asked() { return app().getSharedPreferences("kk_alerts_asked", Context.MODE_PRIVATE).getBoolean("yes", false); }
+
+        /** One file into Downloads, also without internet. false: this Android is too old for it (then "share" helps). */
+        @JavascriptInterface
+        public boolean saveFile(String base64, String name, String type) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
+            try {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName(name));
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, type);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri file = app().getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                try (OutputStream out = app().getContentResolver().openOutputStream(file)) {
+                    out.write(Base64.decode(base64, Base64.DEFAULT));
+                }
+                say("File phone ke Downloads folder me hai.");
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "save failed", e);
+                return false;
+            }
         }
 
         /** Opens "send with" (WhatsApp, Drive, printer apps...) for one file. */

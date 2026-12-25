@@ -397,13 +397,27 @@
         },
         // Send today's copy away from this phone. Resolves true when it left (or was downloaded).
         send: function (me) {
-            return copies.list(me.phone).then(function (have) { return have[0] && Date.now() - have[0].at < 864e5 ? have[0] : copies.save(me); }).then(function (c) {
+            return copies.list(me.phone).then(function (have) { return have[0] && Date.now() - have[0].at < 864e5 ? have[0] : copies.save(me).catch(function () { return copies.older(have); }); }).then(function (c) {
                 var name = 'KiranaKonnect_Backup_' + new Date(c.at + 198e5).toISOString().slice(0, 10) + '.json';
                 return sendFile(new Blob([c.text], { type: 'application/json' }), name, 'Kirana Konnect backup').then(function (sent) {
                     if (!sent) { location.href = '/export/backup.json'; toast('Backup file is downloading. Keep it in Google Drive or send it to yourself on WhatsApp.', 'ok'); }
                     copies.sentAt(me, Date.now()); return true;
                 });
             });
+        },
+        // The server cannot be reached: the last copy of this phone, and say from when it is.
+        older: function (have) {
+            if (!have[0]) throw new Error(t('No internet, and no copy on this phone yet.'));
+            toast(t('No internet. This is the copy from {date}.', { date: when(have[0].at) }), 'ok'); return have[0];
+        },
+        // Without internet the "Download" link cannot work: the copy of this phone goes to Downloads.
+        download: function (me) {
+            return copies.list(me.phone).then(copies.older).then(function (c) {
+                var name = 'KiranaKonnect_Backup_' + new Date(c.at + 198e5).toISOString().slice(0, 10) + '.json', blob = new Blob([c.text], { type: 'application/json' });
+                if (!window.KKNative) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000); return true; }
+                return new Promise(function (ok, no) { var x = new FileReader(); x.onload = function () { ok(x.result.split(',')[1]); }; x.onerror = no; x.readAsDataURL(blob); })
+                    .then(function (data) { return KKNative.saveFile && KKNative.saveFile(data, name, blob.type) ? true : sendFile(blob, name, 'Kirana Konnect backup'); });
+            }).then(function (ok) { if (ok) copies.sentAt(me, Date.now()); return ok; });
         },
         // When a copy last left this phone (the first look starts the clock).
         sentAt: function (me, at) {

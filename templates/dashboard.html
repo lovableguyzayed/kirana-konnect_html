@@ -82,6 +82,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         document.querySelectorAll('[data-owner],#to-profile').forEach(x => { x.hidden = !!me.staff_mode; });
         let html = '', later = '';
         if (stats.demo && !me.staff_mode) html += `<div class="note warn ban"><p>${esc(t('This is sample data, not your shop.'))}</p><button type="button" class="btn sm red" data-a="undemo">${esc(t('Remove it'))}</button></div>`;
+        if (KK.alerts.offer() && !me.staff_mode && !empty) html += `<div class="note" data-raw><p><b>${esc(t('Shall the phone remind you?'))}</b></p><p style="font-weight:500">${esc(t('Udhar, expiry, low stock and the sales of the day: a message comes also when the app is closed.'))}</p><div class="two" style="margin-top:8px"><button type="button" class="btn line-b" data-a="alerts-later">${esc(t('Not now'))}</button><button type="button" class="btn" data-a="alerts">${KK.icon('bell')}${esc(t('Turn on'))}</button></div></div>`;
         // Things that can wait: below the last bills.
         if (!me.recovery_set && !me.staff_mode) later += `<div class="note warn ban"><p>${esc(t('Save your recovery code. Without it a forgotten password cannot be changed.'))}</p><button type="button" class="btn sm" data-a="code">${esc(t('Get code'))}</button></div>`;
         else if (!empty && !me.staff_mode && !stats.demo && !me.offline && Date.now() - KK.copies.sentAt(me) > 7 * 864e5) later += `<div class="note warn ban"><p>${esc(t('Phone lost = accounts lost? Send a backup out of this phone once a week.'))}</p><button type="button" class="btn sm" data-a="send">${esc(t('Send now'))}</button></div>`;
@@ -114,6 +115,8 @@ KK.screen(function ({ KK, document, window, location, history }) {
         if (a === 'code') return code();
         if (a === 'send') { const b = e.target.closest('button'); b.disabled = true; KK.copies.send(me).then(() => { KK.put($('later'), ''); }).catch(x => { b.disabled = false; KK.toast(x.message, 'error'); }); return; }
         if (a === 'old') return KKUdhar.old(null, load);
+        if (a === 'alerts') return KK.alerts.enable(() => notes(true));
+        if (a === 'alerts-later') { KK.alerts.later(); notes(true); return; }
         if (a === 'bill') { location.href = '/cart'; return; }
         if (a !== 'demo' && a !== 'undemo') return;
         if (a === 'undemo' && !await KK.ask('Remove sample data?', 'Sample items, customers and bills go away. What you added yourself stays.', 'Remove', true)) return;
