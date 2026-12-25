@@ -262,6 +262,54 @@ def enter_shop(user):
     """Scope the rest of this request to `user`'s shop."""
     g.shop_id = user.id if user is not None else None
 
+class SavedOnce(ShopScoped, db.Model):
+    """The key of a new entry (header X-Once) and the answer it got. A table of its own: no other table changes."""
+    __tablename__ = 'saved_once'
+    __table_args__ = (db.UniqueConstraint('shop_id', 'key', name='uq_saved_once_shop_key'),)
+    id = db.Column(db.Integer, primary_key=True)
+    key = db.Column(db.String(40), nullable=False)
+    answer = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+def once(view):
+    """For everything that ADDS something. A bad internet can lose our answer after the entry was
+    saved; the shopkeeper presses Save again. The phone then sends the same key, and gets the first
+    answer once more instead of a second entry. The key is saved together with the entry: both or none."""
+    from functools import wraps
+    from sqlalchemy.exc import IntegrityError
+    @wraps(view)
+    def run(*args, **kwargs):
+        key = (request.headers.get('X-Once') or '').strip()[:40]
+        if request.method != 'POST' or not key:
+            return view(*args, **kwargs)
+        db.session.add(SavedOnce(key=key))
+        try:
+            db.session.flush()  # the same key from a request that still runs: waits here until that one is done
+        except IntegrityError:
+            db.session.rollback()
+            return _saved_before(key)
+        answer = app.make_response(view(*args, **kwargs))
+        if answer.status_code >= 400:
+            db.session.rollback()  # refused: the key is free again
+            return answer
+        SavedOnce.query.filter_by(key=key).update({'answer': answer.get_data(as_text=True)})
+        SavedOnce.query.filter(SavedOnce.created_at < datetime.utcnow() - timedelta(days=3)).delete()  # phones keep a key for 12 hours
+        db.session.commit()
+        return answer
+    return run
+
+def _saved_before(key):
+    import json, time
+    for _ in range(10):
+        row = SavedOnce.query.filter_by(key=key).first()
+        if row is None or row.answer:
+            break
+        db.session.rollback()
+        time.sleep(0.2)  # the first request is writing its answer just now
+    if row is None or not row.answer:
+        return jsonify({'success': False, 'error': 'This was already saved. It was not added twice.'}), 409
+    return jsonify(dict(json.loads(row.answer), already=utc_iso(row.created_at)))
+
 # Authentication setup (single-shop instance: one owner account)
 from datetime import timedelta as _timedelta
 app.permanent_session_lifetime = _timedelta(days=30)
@@ -403,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-offers"
+APP_VERSION = "2026-12-25-once"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1051,7 +1099,7 @@ def _erase_shop_rows(uid):
     """Remove every row of ONE shop (children before parents: PostgreSQL checks
     foreign keys). The account itself stays. The caller commits."""
     for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, StockIn, Offer, Product,
-                  Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
+                  Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose, SavedOnce):
         model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
 
 def delete_all_shop_data(user):
@@ -1613,6 +1661,7 @@ def khata_page():
     return render_template('khata.html', expense_categories=EXPENSE_CATEGORIES)
 
 @app.route('/api/expenses', methods=['GET', 'POST'])
+@once
 def expenses_api():
     if request.method == 'POST':
         data = request.get_json() or {}
@@ -1652,6 +1701,7 @@ def expense_delete(expense_id):
     return jsonify({'success': True})
 
 @app.route('/api/suppliers', methods=['GET', 'POST'])
+@once
 def suppliers_api():
     if request.method == 'POST':
         data = request.get_json() or {}
@@ -1690,6 +1740,7 @@ def supplier_detail(supplier_id):
                                  'payment_mode': e.payment_mode, 'created_at': utc_iso(e.created_at)} for e in entries]})
 
 @app.route('/api/suppliers/<int:supplier_id>/entries', methods=['POST'])
+@once
 def supplier_entry(supplier_id):
     s = db.session.get(Supplier, supplier_id)
     if not s or not s.is_active:
@@ -2323,6 +2374,7 @@ def _set_sell_price(product, price):
     product.price_per_kg = price if product.is_weight_based else None
 
 @app.route('/api/products', methods=['POST'])
+@once
 def create_product():
     """Create a new product (used by the Add Item page)."""
     data = request.get_json(silent=True) or {}
@@ -2360,6 +2412,7 @@ def create_product():
         return jsonify({'success': False, 'error': 'Failed to create product'}), 500
 
 @app.route('/api/products/bulk', methods=['POST'])
+@once
 def create_products_from_list():
     """Items picked from the ready list: all are saved, or none. Names already
     in the stock are left alone (nothing of an existing item changes)."""
@@ -2550,6 +2603,7 @@ def product_photo(product_id):
     return jsonify({'success': True, 'product': _product_to_dict(product)})
 
 @app.route('/api/products/<int:product_id>/refill', methods=['POST'])
+@once
 def refill_product(product_id):
     """New goods arrived. The bill amount can be given as total_cost (what the
     shopkeeper reads on the wholesaler's bill) or per unit as cost_price."""
@@ -3423,6 +3477,7 @@ def cancel_bill(bill_number):
         return jsonify({'success': False, 'error': 'Could not cancel the bill'}), 500
 
 @app.route('/api/bills/<bill_number>/return', methods=['POST'])
+@once
 def return_bill_items(bill_number):
     """Customer brings back part of a bill. Stock goes back, the bill shrinks
     (GST and discount in proportion). Udhar still due on the bill is reduced
@@ -3541,6 +3596,7 @@ def offers_expiring():
     return jsonify({'success': True, 'count': len(rows), 'percent': pct})
 
 @app.route('/api/offer-codes', methods=['GET', 'POST'])
+@once
 def offer_codes():
     """Offers that need a code. GET: those that run now. The bill screen keeps
     them on the phone, so a code works without internet too."""
@@ -4023,6 +4079,7 @@ def export_csv(kind):
     return jsonify({'success': False, 'error': 'Unknown export'}), 404
 
 @app.route('/api/staff', methods=['GET', 'POST'])
+@once
 def staff_api():
     """List active staff or add a new staff member."""
     if request.method == 'POST':

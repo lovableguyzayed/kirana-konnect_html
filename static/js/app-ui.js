@@ -160,10 +160,30 @@
     // Server call. Resolves with the JSON; rejects with an Error whose message
     // can be shown as it is (err.data = the server's answer, err.offline).
     // Without internet, lists come from the copy on this phone (offline.js).
+    // What ADDS something carries a key. When the answer gets lost on a bad internet, the same entry
+    // is sent again with the same key and the server does not add it twice (once() in app.py).
+    // Bills, udhar, payments and customers have their own client_key.
+    var ADDS = /^\/api\/(expenses|suppliers(\/\d+\/entries)?|products(\/bulk|\/\d+\/refill)?|bills\/[^\/]+\/return|staff|offer-codes)$/, open = null;
+    function onceKey(url, body) {
+        // Refill: the other boxes are left out when they equal the item, which may be fresh by now.
+        var s = url + JSON.stringify(body, /\/refill$/.test(url) ? ['quantity', 'total_cost', 'cost_price', 'expiry_date'] : null), a = 5381, b = 52711, now = Date.now();
+        for (var i = 0; i < s.length; i++) { a = (a * 33) ^ s.charCodeAt(i); b = (b * 31) ^ s.charCodeAt(i); }
+        s = (a >>> 0).toString(36) + (b >>> 0).toString(36) + s.length;  // only a mark of the entry stays on the phone, not the entry
+        if (!open) try { open = JSON.parse(localStorage.getItem('kk_once')); } catch (e) {}
+        open = open || {};
+        Object.keys(open).forEach(function (k) { if (now - open[k].at > 12 * 36e5) delete open[k]; });
+        open[s] = open[s] || { key: key(), at: now };
+        function keep() { try { localStorage.setItem('kk_once', JSON.stringify(open)); } catch (e) {} }
+        keep();
+        return { key: open[s].key, sent: open[s].sent, away: function () { if (open[s]) open[s].sent = true; keep(); }, answered: function () { delete open[s]; keep(); } };
+    }
     function api(url, method, body, ms) {
         var get = !method || method === 'GET', off = window.KK.offline, asked = Date.now(), o = { method: method || 'GET', headers: {} };
+        var one = method === 'POST' && ADDS.test(url) ? onceKey(url, body) : null, went = navigator.onLine !== false || !!(one && one.sent);
         if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
-        function lost() { var e = new Error(t(get ? 'No internet. Please try again.' : 'No internet. NOT saved - please try again.')); e.offline = true; return e; }
+        if (one) { o.headers['X-Once'] = one.key; if (went) one.away(); }
+        // Never "NOT saved" when it did leave this phone: it may be saved, only the answer is missing.
+        function lost() { var e = new Error(t(get ? 'No internet. Please try again.' : went ? 'The internet stopped. We do not know if it was saved. Press again: it is never added twice.' : 'No internet. NOT saved - please try again.')); e.offline = true; return e; }
         if (get && /\/new-/.test(url)) return off.get(url, true).then(function (d) { if (d) return d; var e = new Error(t('Customer not found')); e.status = 404; throw e; });
         return off.timed(url, o, ms || (get && off.kept(url) ? 8000 : 120000)).then(function (r) {
             var d; try { d = JSON.parse(r.text); } catch (e) { if (r.ok) throw e; d = {}; }  // a Wi-Fi login page is not our server
@@ -175,9 +195,13 @@
             if (r.status === 401) { location.href = '/logout?again=1';  // also clears the screens kept on this phone
                 return new Promise(function () {}); }
             off.online();
+            if (one && r.status < 500) one.answered();
             if (r.ok && r.d.success !== false) {
                 if (get) { off.keep(url, r.d, asked); return r.d; }
-                return off.changed(url, o.method, r.d).then(function () { return r.d; });
+                // Saved by an earlier try: told together with the screen's own message ("Give back ₹250 cash"),
+                // or alone when the screen says nothing. The lists are asked again.
+                if (r.d.already) { besides = t('This was already saved ({time}). Not added twice.', { time: when(r.d.already) }); setTimeout(function () { var m = besides; besides = ''; if (m) toast(m, 'ok'); }, 600); }
+                return off.changed(url, o.method, r.d.already ? {} : r.d).then(function () { return r.d; });
             }
             var e = new Error(serverText(r.d.error || 'Something went wrong. Please try again.')); e.data = r.d; e.status = r.status; throw e;
         });
@@ -272,9 +296,11 @@
         return host;
     }
     var ERROR_WORDS = /(error|could not|couldn't|not |wrong|failed|invalid|please|no internet|too many|required|must)/i;
+    var besides = '';  // one more line for the next message
     function toast(message, kind, restored) {
         var source = String(message == null ? '' : message);
         message = t(source);
+        if (besides && kind === 'ok') { message += '\n' + besides; besides = ''; }
         if (!document.body) { document.addEventListener('DOMContentLoaded', function () { toast(source, kind); }); return; }
         var isError = kind ? kind === 'error' : ERROR_WORDS.test(source), el = document.createElement('div');
         el.style.cssText = 'max-width:520px;width:100%;box-sizing:border-box;padding:14px 16px;border-radius:12px;font-weight:600;font-size:16px;line-height:1.4;color:#fff;' +

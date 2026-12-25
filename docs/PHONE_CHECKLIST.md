@@ -18,6 +18,14 @@ Jo sahi na ho, uska screenshot le lo.
 | 9 | Internet band karo, ek bill banao, internet chalu karo | Bill phone me ruke, phir khud save ho |
 | 10 | Dukaan setting > Backup Drive / WhatsApp par bhejo | File bhejne ki list khule |
 
+## A1. Net atak jaye to do baar na jude
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Stock > koi saaman > Maal aaya: 20 likho, "Stock me jodo" dabate hi airplane mode chalu karo | Laal likhawat: save nahi hua, ya pata nahi chala |
+| 2 | Airplane mode band karo, wahi button phir dabao | Stock sirf 20 badhe. Pehli baar pahunch gaya tha to "Yeh pehle hi save ho gaya tha" bhi dikhe |
+| 3 | Yahi Kharcha aur "Grahak saaman wapas laya" me karo | Kharcha aur wapsi ek hi baar likhi ho |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |
