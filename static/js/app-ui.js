@@ -48,9 +48,12 @@
         });
     }
     document.documentElement.lang = lang === 'hi' ? 'hi' : lang === 'en' ? 'en' : 'hi-Latn';
-    if (lang !== 'en') new MutationObserver(function (list) {
-        list.forEach(function (m) { m.addedNodes.forEach(translate); });
-    }).observe(document.documentElement, { childList: true, subtree: true });
+    var watcher = lang !== 'en' && new MutationObserver(function (list) {
+        list.forEach(function (m) { m.addedNodes.forEach(function (n) { if (!n.kkWatched) translate(n); }); });
+    });
+    // A screen that is not open at the moment is translated too (screens.js).
+    function watch(root) { root.kkWatched = true; if (watcher) watcher.observe(root, { childList: true, subtree: true }); }
+    if (watcher) watcher.observe(document.documentElement, { childList: true, subtree: true });
     function setLang(v) {
         try { localStorage.setItem('kk_lang', v); } catch (e) {}
         location.reload();
@@ -60,18 +63,6 @@
     // Injected as early as possible (this script is in <head>).
     (function nativeFeel() {
         var css = [
-            // Native-style screen changes (Chrome/Android WebView 126+): the bottom tabs
-            // simply change, a new screen comes in from the right, Back goes the other way.
-            '@view-transition { navigation: auto; }',
-            '::view-transition-old(root) { animation: 60ms linear both kkFadeOut; }',
-            '::view-transition-new(root) { animation: 90ms linear both kkFadeIn; }',
-            'html:active-view-transition-type(in)::view-transition-new(root) { animation: 170ms cubic-bezier(.2,.8,.2,1) both kkIn; }',
-            'html:active-view-transition-type(back)::view-transition-new(root) { animation: 170ms cubic-bezier(.2,.8,.2,1) both kkBack; }',
-            '@keyframes kkFadeOut { to { opacity: 0; } }',
-            '@keyframes kkFadeIn { from { opacity: 0; } }',
-            '@keyframes kkIn { from { opacity: 0; transform: translateX(8%); } }',
-            '@keyframes kkBack { from { opacity: 0; transform: translateX(-8%); } }',
-            '::view-transition-group(kk-nav) { animation: none; }',
             'html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }',
             'body { overscroll-behavior-y: contain; }',
             // No double-tap zoom delay; UI labels are not text-selectable (inputs still are).
@@ -79,48 +70,22 @@
             'a:active, button:active, [onclick]:active { opacity: .72; transition: opacity 0s; }',
             'button, [onclick] { transition: opacity .12s; cursor: pointer; }',
             // Room for the shared bottom bar on every screen that has it.
-            'body:has(.kk-nav) { padding-bottom: calc(80px + var(--safe-bottom, 0px)); }',
-            '#kk-progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: #2E7D32; z-index: 2147483005; transition: width 6s cubic-bezier(.1,.7,.2,1); }'
+            'body:has(.kk-nav) { padding-bottom: calc(80px + var(--safe-bottom, 0px)); }'
         ].join('\n');
         var st = document.createElement('style'); st.id = 'kk-native'; st.textContent = css;
         (document.head || document.documentElement).appendChild(st);
-        var TAB = /^\/(dashboard|inventory|cart|pending-credits)$/;
-        window.addEventListener('pagereveal', function (e) {
-            try {
-                var a = window.navigation && navigation.activation; if (!e.viewTransition || !a) return;
-                var back = a.navigationType === 'traverse' && a.from && a.entry.index < a.from.index;
-                if (back) e.viewTransition.types.add('back');
-                else if (!(a.from && TAB.test(new URL(a.from.url).pathname) && TAB.test(location.pathname))) e.viewTransition.types.add('in');
-            } catch (x) {}
-        });
-        // The first visit, before the screens are on this phone (sw.js): fetch a screen
-        // as soon as a finger touches its link.
-        try {
-            if (!(navigator.serviceWorker && navigator.serviceWorker.controller) && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
-                var sr = document.createElement('script'); sr.type = 'speculationrules';
-                sr.textContent = JSON.stringify({ prefetch: [{ source: 'document', eagerness: 'moderate',
-                    where: { and: [{ href_matches: '/*' },
-                                   { not: { href_matches: '/logout' } }, { not: { href_matches: '/api/*' } }, { not: { href_matches: '/export/*' } },
-                                   { not: { href_matches: '/export-business-data' } }, { not: { href_matches: '/account-deletion' } }] } }] });
-                (document.head || document.documentElement).appendChild(sr);
-            }
-        } catch (e) {}
     })();
 
     // Cache CSS/fonts/scripts on the phone and show a friendly page when offline.
+    // The app stays open for days: a new release is looked for when it comes to the front again.
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-        window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('/sw.js').then(function (reg) {
+                var at = Date.now();
+                document.addEventListener('visibilitychange', function () { if (!document.hidden && Date.now() - at > 18e5) { at = Date.now(); reg.update().catch(function () {}); } });
+            }).catch(function () {});
+        });
     }
-
-    // Thin progress bar, only while the next screen has to come from the server:
-    // one that is on this phone is there before the bar would show.
-    var barTimer = null;
-    function startProgress() {
-        var b = document.getElementById('kk-progress');
-        if (!b) { b = document.createElement('div'); b.id = 'kk-progress'; document.body.appendChild(b); }
-        b.style.width = '0'; void b.offsetWidth; b.style.width = '85%';
-    }
-    window.addEventListener('beforeunload', function () { if (document.body) barTimer = setTimeout(startProgress, 400); });
 
     // Back/Forward restored a screen from memory: make sure the user is still
     // signed in (after Logout, Back must not show private data) and refresh
@@ -128,7 +93,6 @@
     var hiddenAt = Date.now();
     window.addEventListener('pagehide', function () { hiddenAt = Date.now(); });
     window.addEventListener('pageshow', function (e) {
-        clearTimeout(barTimer); var bar = document.getElementById('kk-progress'); if (bar) bar.remove();
         if (!e.persisted) return;
         if (/^\/(signin|signup|login|privacy|terms|contact|account-deletion|splash)?$/.test(location.pathname)) return;
         fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' })
@@ -139,18 +103,18 @@
             }).catch(function () {});
     });
 
-    // Back opens a screen where it was left. The Android app does not keep screens in
-    // memory, so the place is written down when leaving (and used once there is something
-    // to scroll: KK.live calls settle() after every paint).
+    // A screen that had to be made again opens where it was left: once there is something
+    // to scroll (KK.live calls settle() after every paint). After a page load the place is in history.state.
     var goal = null;
     try {
         var how = performance.getEntriesByType('navigation')[0];
-        if (how && how.type === 'back_forward' && history.state && history.state.kkY > 0) goal = history.state.kkY;
+        if (how && /^(back_forward|reload)$/.test(how.type) && history.state && history.state.kkY > 0) goal = history.state.kkY;
     } catch (e) {}
     window.addEventListener('pagehide', function () { try { history.replaceState(Object.assign({}, history.state, { kkY: Math.round(window.scrollY) }), ''); } catch (e) {} });
-    ['touchstart', 'wheel', 'keydown'].forEach(function (x) { window.addEventListener(x, function () { goal = null; }, { passive: true, once: true }); });
-    // more() draws further rows of a long list; false when there are none left.
-    function settle(more) {
+    ['touchstart', 'wheel', 'keydown'].forEach(function (x) { window.addEventListener(x, function () { goal = null; }, { passive: true }); });
+    // more() draws further rows of a long list; false when there are none left. y = a new place to go to.
+    function settle(more, y) {
+        if (y) goal = y;
         if (goal === null) return;
         var root = document.documentElement;
         while (more && root.scrollHeight < goal + window.innerHeight && more() !== false);
@@ -237,10 +201,14 @@
         w.className = 'sheet-wrap';
         w.innerHTML = '<div class="sheet" role="dialog" aria-modal="true">' + (o.noX ? '' : '<button type="button" class="ib x" data-close aria-label="' + esc(t('Close')) + '">' + icon('close') + '</button>') + html + '</div>';
         var from = document.activeElement, watcher = null, done = false;
-        w.close = function (value) {
+        // Gone together with its screen: nobody has answered anything.
+        w.drop = function () {
             if (done) return; done = true;
             w.remove(); document.removeEventListener('keydown', onKey);
             if (watcher) try { watcher.destroy(); } catch (e) {}
+        };
+        w.close = function (value) {
+            if (done) return; w.drop();
             if (from && from.focus && document.contains(from)) try { from.focus({ preventScroll: true }); } catch (e) {}
             if (o.onClose) o.onClose(value);
         };
@@ -316,7 +284,7 @@
         el.addEventListener('click', function () { el.remove(); });
         var host = ensureToastHost();
         [].forEach.call(host.children, function (x) { if (x.dataset.ok) x.remove(); });  // never a pile of messages
-        if (!isError) el.dataset.ok = '1';
+        if (!isError) el.dataset.ok = '1'; el.kkAt = Date.now();
         host.appendChild(el);
         setTimeout(function () { el.remove(); }, Math.min(7000, 2500 + message.length * 40));
         if (!restored) try {  // survive an immediate page change (once)
@@ -373,7 +341,8 @@
         w.querySelector('h2').textContent = t(title);
         w.querySelector('p').textContent = t(text);
         var a = w.querySelector('a'); a.href = href || '/dashboard'; a.textContent = t(label || 'Go to Home');
-        (document.body || document.documentElement).appendChild(w);
+        var page = window.KK.page && window.KK.page();
+        (page ? page.root : document.body || document.documentElement).appendChild(w);
     }
     // ---------------------------------------------------------------- send a file (WhatsApp, Drive...)
     // true = the phone's own "share" was opened (or closed again by the person),
@@ -484,7 +453,8 @@
 
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
-                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle };
+                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle, watch: watch,
+                  within: function (page, fn) { return fn(); }, isOpen: function () { return true; } };
 
 
     // ---------------------------------------------------------------- staff mode

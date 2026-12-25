@@ -4,7 +4,8 @@
     {% include '_head.html' %}
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Bills</h1>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Bills</h1>
         <a class="ib" href="/export/bills.csv" id="csv" aria-label="Download bills (Excel)">{{ icon('download') }}</a><a class="ib" href="/cart" aria-label="New bill">{{ icon('plus') }}</a></div>
     <div style="max-width:680px;margin:0 auto;padding:0 12px 10px"><div class="with">{{ icon('search') }}<input id="q" type="search" placeholder="Name, mobile or bill number" aria-label="Search bills" autocomplete="off"></div>
         <div class="chips" id="f" role="group" aria-label="Filter" style="margin-top:10px"><button type="button" data-f="today" aria-pressed="true">Today</button><button type="button" data-f="all" aria-pressed="false">All</button><button type="button" data-f="udhar" aria-pressed="false">Udhar</button><button type="button" data-f="cancelled" aria-pressed="false">Cancelled</button></div></div></header>
@@ -13,9 +14,10 @@
     <div id="list"></div>
     <button type="button" id="more" class="btn line-b" hidden>Show more</button>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr } = KK, st = { q: '', page: 1, sum: 0 }; let turn = 0, saved = 'today';
     try { saved = sessionStorage.getItem('kk_bills_filter') || saved; } catch (e) {}
     const filter = KK.segment($('f'), 'f', f => { try { sessionStorage.setItem('kk_bills_filter', f); } catch (e) {} load(true); });
@@ -30,17 +32,18 @@
     }
     function load(reset) {
         const mine = ++turn, f = filter();
-        if (reset) { st.page = 1; $('more').hidden = true; KK.put($('list'), '<div class="sk"></div><div class="sk"></div><div class="sk"></div>'); }
+        if (reset) { st.page = 1; $('more').hidden = true; if (reset !== 'again') KK.put($('list'), '<div class="sk"></div>'); }
         const p = new URLSearchParams({ page: st.page, per_page: 30 });
         if (st.q) p.set('q', st.q); if (f === 'today') p.set('day', 'today'); else if (f !== 'all') p.set('status', f);
-        const failed = e => { if (mine !== turn) return; if (reset) KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`); else { st.page--; KK.toast(e.message, 'error'); } };
+        const failed = e => { if (mine !== turn) return; if (reset) KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`); else { st.page--; KK.toast(e.message, 'error'); } };
         if (reset) KK.live('/api/bills?' + p, show, failed); else KK.api('/api/bills?' + p).then(show, failed);
-        function show(d) {
+        function show(d, kept) {
         if (mine !== turn) return;
         if (reset) st.sum = 0;
         d.bills.forEach(b => { if (b.payment_status !== 'cancelled') st.sum += b.total_amount; });
         if (reset) KK.put($('list'), d.total ? '<div class="list">' + d.bills.map(row).join('') + '</div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : f === 'today' ? 'No bills today yet' : 'No bills here'))}</b></p></div>`);
         else { $('list').kkHtml = null; $('list').firstElementChild.insertAdjacentHTML('beforeend', d.bills.map(row).join('')); }
+        if (reset && !kept) KK.offline.ahead(d.bills.slice(0, 5).map(b => '/api/bills/' + encodeURIComponent(b.bill_number)));
         $('count').textContent = d.total ? (d.total === 1 ? t('1 bill') : t('{n} bills', { n: d.total })) : ''; $('sum').textContent = d.total && d.pages <= 1 ? inr(st.sum) : ''; $('more').hidden = st.page >= d.pages;
         }
     }
@@ -48,7 +51,8 @@
     $('q').addEventListener('input', e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value.trim(); if (st.q && filter() === 'today') filter.set('all'); load(true); }, 300); });
     $('more').onclick = () => { st.page++; load(false); };
     load(true);
-})();
+    window.addEventListener(KK.offline.EVENT, () => load('again'));
+});
 </script>
 </body>
 </html>

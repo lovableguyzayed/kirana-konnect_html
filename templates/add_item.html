@@ -7,7 +7,8 @@
     <script src="{{ asset('js/product-edit.js') }}"></script>
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Add new item</h1></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/inventory" data-back aria-label="Back">{{ icon('back') }}</a><h1>Add new item</h1></div></header>
 <main>
     <a class="list it" href="/ready-items" id="ready" style="margin-top:0"><span class="pic">{{ icon('stock') }}</span><span class="mid"><span class="t">Pick from the ready list</span><span class="muted">Atta, dal, soap... only type the price</span></span>{{ icon('right') }}</a>
     <form id="f" autocomplete="off">
@@ -39,9 +40,10 @@
         <button type="submit" class="btn line-b" id="again">Save and add another</button>
     </form>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, num } = KK, params = new URLSearchParams(location.search);
     $('name').value = params.get('name') || ''; $('bar').value = params.get('barcode') || '';
     let last = 'general'; try { last = localStorage.getItem('kk_last_cat') || last; } catch (e) {}
@@ -73,7 +75,7 @@
                     (d.duplicate === 'name' ? `<button type="button" class="btn line-b" data-a="new">${t('No, it is another item')}</button>` : '') + `<button type="button" class="btn sec" data-close>${t('Go back')}</button>`, { onClose: done });
                 w.addEventListener('click', ev => { const a = ev.target.closest('[data-a]'); if (a) w.close(a.dataset.a); });
             });
-            if (open === 'refill') { location.href = '/refill-stock?id=' + d.existing.id; return new Promise(() => {}); }
+            if (open === 'refill') { location.replace('/refill-stock?id=' + d.existing.id); return new Promise(() => {}); }
             return open === 'new' ? send(Object.assign(body, { allow_duplicate: true })) : null;
         }
     }
@@ -90,10 +92,10 @@
         try { localStorage.setItem('kk_last_cat', $('cat').value); } catch (e) {}
         await photo.save(d.product.id);
         KK.toast(t('{name} saved.', { name: d.product.name }), 'ok');
-        if (!next) { location.href = '/product-details?id=' + d.product.id; return; }
+        if (!next) { location.replace('/product-details?id=' + d.product.id); return; }
         ['name', 'bar', 'price', 'stock', 'cost', 'exp', 'hsn'].forEach(x => { $(x).value = ''; }); photo.clear(); paint(); scrollTo(0, 0); $('name').focus();
     });
-})();
+});
 </script>
 </body>
 </html>

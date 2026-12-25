@@ -7,18 +7,20 @@
     <script src="{{ asset('js/product-edit.js') }}" defer></script>
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Item</h1><button type="button" class="ib" id="edit" aria-label="Change item" hidden>{{ icon('edit') }}</button></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/inventory" data-back aria-label="Back">{{ icon('back') }}</a><h1>Item</h1><button type="button" class="ib" id="edit" aria-label="Change item" hidden>{{ icon('edit') }}</button></div></header>
 <main id="view"><div class="sk" style="height:150px"></div><div class="sk" style="height:220px"></div></main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, id = new URLSearchParams(location.search).get('id');
     if (!/^\d+$/.test(id || '')) { location.replace('/inventory'); return; }
     function load() {
         const me = KK.me.catch(() => ({}));
         return KK.live('/api/products/' + id, d => me.then(st => { draw(d.product, st, d.partial); KK.settle(); }), e => {
             if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
-            else KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`);
+            else KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`);
         });
     }
     // partial = from this phone: the buying price is still on its way.
@@ -45,7 +47,8 @@
         $('edit2').onclick = $('edit').onclick; $('photo').onclick = () => KKPhoto.change(p, load); $('offer').onclick = () => KKItems.setOffer(p, load); $('del').onclick = () => KKItems.remove(p, () => { location.replace('/inventory'); });
     }
     load();
-})();
+    window.addEventListener(KK.offline.EVENT, load);
+});
 </script>
 </body>
 </html>

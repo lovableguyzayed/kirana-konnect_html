@@ -5,7 +5,8 @@
     <script src="{{ asset('js/items.js') }}"></script>
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" id="up" href="/inventory" aria-label="Back">{{ icon('back') }}</a><h1>Stock came</h1></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" id="up" href="/inventory" data-back aria-label="Back">{{ icon('back') }}</a><h1>Stock came</h1></div></header>
 <main>
     <form id="f" hidden>
         <section class="card"><div style="display:flex;gap:12px;align-items:center"><span id="pic"></span><div style="min-width:0"><h2 id="name" data-raw style="font-size:20px"></h2><p class="muted" data-raw id="now"></p></div></div>
@@ -25,9 +26,10 @@
     </form>
     <div id="load"><div class="sk" style="height:140px"></div><div class="sk" style="height:180px"></div></div>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, focus }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty, num, round } = KK, id = new URLSearchParams(location.search).get('id');
     if (!/^\d+$/.test(id || '')) { KK.toast('Choose the item first.', 'ok'); location.replace('/inventory'); return; }
     let p = null, u = '';
@@ -53,11 +55,11 @@
         if (u && first) { $('size').hidden = false; $('s-big').textContent = t(u === 'L' ? 'Litre' : 'Kilo (kg)'); $('s-small').textContent = t(u === 'L' ? 'ml' : 'Gram'); } $('now').textContent = t('Stock now') + ': ' + qty(p.stock_quantity, u); if (first) $('unit').textContent = '(' + (u || t('pieces')) + ')';
         $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') }); $('s-label').textContent = t('Selling price') + ' (₹' + (u ? ' / ' + u : '') + ')';
         $('up').href = '/product-details?id=' + p.id;
-        $('load').hidden = true; $('f').hidden = false; paint(); if (first) $('n').focus();
+        $('load').hidden = true; $('f').hidden = false; paint(); if (first) focus($('n'));
         KK.me.then(st => { if (st.staff_mode) document.querySelectorAll('#money,#s,#s-label,#gain,#low,[for=low]').forEach(x => { x.hidden = true; }); }).catch(() => {});
     }, e => {
         if (e.status === 404) KK.notFound('Item not found', 'It may have been deleted from your stock.', '/inventory', 'See all items');
-        else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
+        else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`;
     });
     ['n', 'c', 's'].forEach(x => $(x).addEventListener('input', paint));
     window.KK_SCAN_TARGET = null; $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; window.KK_SCAN_TARGET = null; }; KKScan.open(); };
@@ -73,9 +75,9 @@
         if (one() > s && !await KK.ask('Buying price is more than selling price', 'You will lose money on every sale. Save anyway?', 'Save')) return;
         const d = await KK.api(`/api/products/${id}/refill`, 'POST', body);
         KK.toast(t('Stock added. Now: {stock}', { stock: qty(d.product.stock_quantity, u) }), 'ok');
-        location.href = '/product-details?id=' + id;
+        location.replace('/product-details?id=' + id);
     });
-})();
+});
 </script>
 </body>
 </html>

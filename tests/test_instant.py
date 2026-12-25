@@ -56,6 +56,27 @@ def test_screens_of_the_owner_are_known_to_the_phone(shop):
     assert sorted(guard.split('|')) == sorted(x[1:] for x in owner)
 
 
+def test_one_app_many_screens(shop):
+    """static/js/screens.js changes the screen without a page load. It must know
+    the same screens as the service worker, and every page must be built for it."""
+    js = open(os.path.join(ROOT, 'static', 'js', 'screens.js'), encoding='utf-8').read()
+
+    def names(text, name):
+        return re.findall(r"'(/[\w-]+)'", re.search(r'(?:var|const) %s = [\[{](.*?)[\]}];' % name, text, re.S).group(1))
+    for name in ('SCREENS', 'OWNER', 'SAME'):
+        assert names(js, name) == names(SW, name), name
+    for path in _list('SCREENS'):
+        page = shop.get(path).get_data(as_text=True)
+        assert page.count('<div class="screen">') == 1 and page.count('KK.screen(function (') == 1, path
+        assert "window.KK_V = \"%s\"" % kk.ASSET_VERSION in page, path
+        script = re.search(r'<script>\s*KK\.screen\((.*?)</script>', page, re.S).group(1)
+        # What is painted later has no "location" of its own: KK.again() and KK.go() are for that.
+        assert 'onclick="location' not in script, path
+        assert path == '/dashboard' or re.search(r'<a class="ib"[^>]* href="/[\w-]+" data-back ', page), path
+        between = page.split('<div class="screen">')[1].split('<nav ')[0]
+        assert '<script' not in between, path + ': a script inside a screen does not run when it is opened by a tap'
+
+
 def test_files_and_worker_ask_the_database_nothing(shop):
     asked = []
     with kk.app.app_context():

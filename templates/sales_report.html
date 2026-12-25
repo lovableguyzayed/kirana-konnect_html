@@ -4,21 +4,23 @@
     {% include '_head.html' %}
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Report <small id="dates" data-raw></small></h1><a class="ib" href="/export-business-data" aria-label="Download report (PDF)">{{ icon('pdf') }}</a></div>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Report <small id="dates" data-raw></small></h1><a class="ib" href="/export-business-data" aria-label="Download report (PDF)">{{ icon('pdf') }}</a></div>
     <div style="max-width:680px;margin:0 auto;padding:0 12px 10px"><div class="chips" id="period"><button type="button" data-p="daily" aria-pressed="true">Today</button><button type="button" data-p="yesterday" aria-pressed="false">Yesterday</button><button type="button" data-p="weekly" aria-pressed="false">7 days</button><button type="button" data-p="month" aria-pressed="false">This month</button><button type="button" data-p="monthly" aria-pressed="false">30 days</button></div></div></header>
 <main id="view"><div class="sk" style="height:140px"></div><div class="sk" style="height:220px"></div></main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK;
     const NAMES = { general: 'Other', others: 'Other', grains: 'Atta and grains', rice: 'Rice', pulses: 'Dal', oils: 'Oil and ghee', spices: 'Masala', snacks: 'Snacks', beverages: 'Tea and drinks', dairy: 'Milk items', household: 'Home and cleaning', personal: 'Soap and beauty', medical: 'Medicine' };
     const cat = c => NAMES[c] ? t(NAMES[c]) : c.charAt(0).toUpperCase() + c.slice(1).replace(/_/g, ' ');
     let turn = 0;
     const period = KK.segment($('period'), 'p', load);
     const line = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
-    function load() {
-        const mine = ++turn; KK.put($('view'), '<div class="sk" style="height:140px"></div><div class="sk" style="height:220px"></div>');
-        KK.live('/api/sales-data?period=' + period(), d => { if (mine === turn) show(d.data); }, e => { if (mine === turn) KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`); });
+    function load(again) {
+        const mine = ++turn; if (again !== true) KK.put($('view'), '<div class="sk"></div>');
+        KK.live('/api/sales-data?period=' + period(), d => { if (mine === turn) show(d.data); }, e => { if (mine === turn) KK.put($('view'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`); });
     }
     function show(d) {
         $('dates').textContent = d.from === d.to ? d.from : d.from + ' – ' + d.to;
@@ -39,7 +41,8 @@
         pick(d.chart.sales.indexOf(Math.max(...d.chart.sales)));
     }
     load();
-})();
+    window.addEventListener(KK.offline.EVENT, () => load(true));
+});
 </script>
 </body>
 </html>

@@ -4,16 +4,18 @@
     {% include '_head.html' %}
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Staff</h1></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Staff</h1></div></header>
 <main>
     <p class="muted" style="margin:0 4px 10px">These names can be chosen on a bill, so you know who made it.</p>
     <div id="list"><div class="sk"></div></div>
     <button type="button" class="btn" id="add">{{ icon('plus') }}Add staff</button>
     <section class="card" style="margin-top:16px"><h2>Giving the phone to a worker?</h2><p>Staff mode hides profit, report, galla and settings behind your PIN. Billing and udhar still work.</p><button type="button" class="btn line-b" id="lock">{{ icon('lock') }}Turn on staff mode</button></section>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc } = KK, ROLES = ['Cashier', 'Helper', 'Manager'];
     function load() {
         return KK.live('/api/staff?full=1', d => {
@@ -33,7 +35,8 @@
     };
     $('lock').onclick = () => KK.me.then(st => KK.lockStaffMode(st.owner_pin_set)).catch(() => KK.toast('No internet. Please try again.', 'error'));
     load();
-})();
+    window.addEventListener(KK.offline.EVENT, load);
+});
 </script>
 </body>
 </html>

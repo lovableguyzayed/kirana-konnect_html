@@ -3,6 +3,9 @@
 <head>
     {% include '_head.html' %}
     <script src="{{ asset('js/printer.js') }}"></script>
+</head>
+<body>
+<div class="screen">
     <style>
         .paper h2 { font-size: 21px; text-align: center; } .paper .c { text-align: center; }
         .paper .itm { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px dashed #C8D0CB; } .paper .itm > :last-child { font-weight: 700; white-space: nowrap; }
@@ -10,17 +13,15 @@
         .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; } .acts .btn { margin: 0; }
         @media print { @page { margin: 4mm; } body { background: #fff; font-size: 13px; padding: 0 !important; } main { padding: 0; max-width: none; } .paper { border: 0; padding: 0; } }
     </style>
-</head>
-<body>
 <header class="top"><div class="bar">
-    <a class="ib" href="/bills" aria-label="Back">{{ icon('back') }}</a>
+    <a class="ib" href="/bills" data-back aria-label="Back">{{ icon('back') }}</a>
     <h1>Bill <small id="no" data-raw></small></h1>
     <a class="ib" href="/cart" aria-label="New bill">{{ icon('plus') }}</a>
 </div></header>
 <main>
     <div id="done" class="note" hidden style="font-size:18px;display:flex;align-items:center;gap:10px">{{ icon('check') }}<span>Bill is ready</span></div>
     <p class="note warn" id="waits" hidden>No internet: this bill is kept on this phone. It is sent by itself later.</p>
-    <div id="load"><div class="sk" style="height:320px"></div></div>
+    <div id="load"><div class="sk"></div></div>
     <div id="view" hidden>
         <div class="acts no-print">
             <button type="button" class="btn wa" id="wa">{{ icon('whatsapp') }}WhatsApp</button>
@@ -36,9 +37,10 @@
         </div>
     </div>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search), no = params.get('bill'), wait = params.get('wait');  // wait = made without internet, still only on this phone
     if (!no && !wait) { location.replace('/bills'); return; }
     let bill = null, shop = {}, owes = null, asked = false;  // owes = the customer's whole udhar
@@ -82,22 +84,27 @@
         if (ask > 0 && shop.upi_id) { KK.qr($('qr'), KK.upiLink(shop.upi_id, shop.shop_name, ask, no ? 'Bill ' + no : 'Bill'), 190); $('upi-text').textContent = shop.upi_id + ' · ' + inr(ask); }
         if (b.customer_id && !off && !asked) { asked = true; KK.live('/api/customer/' + b.customer_id, c => { owes = bill.balance = c.balance; $('paper').kkHtml = null; $('bal').innerHTML = total(); }); }
     }
+    // Not opened on this phone yet: what the list knows of it shows at once, the items follow.
+    function sketch(b) {
+        $('load').innerHTML = `<section class="card paper" data-raw><h2>${esc(shop.shop_name || '')}</h2><p class="line" style="margin-top:8px"><span class="muted">${esc(KK.when(b.created_at))}</span><span>${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span></p>
+            <div class="sk"></div><p class="big"><span>${esc(t('Total'))}</span><span>${inr(b.total_amount)}</span></p></section>`;
+    }
     async function load() {
-        asked = false; owes = null;
+        asked = false;
         try {
             shop = await KK.me.catch(() => ({}));
             if (wait) {
-                const w = await KK.offline.bill(wait);
+                const w = await KK.hold(KK.offline.bill(wait));
                 if (w && w.number) { location.replace('/receipt?bill=' + encodeURIComponent(w.number)); return; }
                 if (!w) { KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills'); return; }
                 bill = w.bill; paint(); return;
             }
-            await KK.live('/api/bills/' + encodeURIComponent(no), (d, kept) => { bill = d; paint(); if (!kept) KK.copies.auto(); }, failed);
+            await KK.live('/api/bills/' + encodeURIComponent(no), (d, kept) => { if (d.partial) return sketch(d); bill = d; paint(); if (!kept) KK.copies.auto(); }, failed);
         } catch (e) { failed(e); }
     }
     function failed(e) {
             if (e.status === 404) KK.notFound('Bill not found', 'This bill is not in your shop.', '/bills', 'See all bills');
-            else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
+            else $('load').innerHTML = `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`;
     }
     // Always simple Hinglish: this text goes to the customer.
     function text() {
@@ -185,9 +192,9 @@
             });
         });
     };
-    if (wait) window.addEventListener(KK.offline.EVENT, load);
+    window.addEventListener(KK.offline.EVENT, load);
     load();
-})();
+});
 </script>
 </body>
 </html>

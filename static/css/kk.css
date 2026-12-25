@@ -44,7 +44,7 @@ body.dock main { padding-bottom: 150px; }
 .tagx.w { background: var(--amber-tint); color: var(--amber); }
 #kk-offline { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; border: 0; border-radius: 0; padding: calc(8px + var(--safe-top, 0px)) 14px 8px; text-align: left; font-size: 15px; font-weight: 600; line-height: 1.35; background: var(--amber-tint); color: var(--amber); }
 #kk-offline span { flex: 1; } #kk-offline b { text-decoration: underline; } #kk-offline.off { background: #37474F; color: #fff; } #kk-offline.bad { background: var(--red-tint); color: var(--red); }
-#kk-offline + .top, #kk-offline + div > .top { padding-top: 0; }
+#kk-offline + .top, #kk-offline + .screen .top { padding-top: 0; }
 .note.warn { background: var(--amber-tint); color: var(--amber); } .note.bad { background: var(--red-tint); color: var(--red); }
 
 /* buttons */
@@ -95,11 +95,20 @@ button.ph { border: 0; padding: 0; }
 .tagx.g { background: var(--tint); color: var(--brand-dark); } .tagx.r { background: var(--red-tint); color: var(--red); } .tagx.b { background: var(--blue-tint); color: var(--blue); } .tagx.a { background: var(--amber-tint); color: var(--amber); }
 .void { opacity: .7; } .void .t, .void .end { text-decoration: line-through; }
 .empty { text-align: center; padding: 36px 16px; color: var(--muted); } .empty > .i { width: 44px; height: 44px; fill: #B6C2BC; display: block; margin: 0 auto 10px; }
-.sk { height: 64px; border-radius: 14px; margin-bottom: 10px; background: linear-gradient(90deg, #E6EBE7 25%, #F3F6F4 37%, #E6EBE7 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite, late .15s .25s both; }
-/* Grey blocks only when it takes a moment: usually the numbers are on this phone. */
+/* Something is on its way from the server. Usually it is on this phone and this never
+   shows; if it takes a moment: one small ring, no grey lines. */
+.sk, .ring { display: block; width: 36px; height: 36px; margin: 40px auto; border: 4px solid #D3DDD6; border-top-color: var(--brand); border-radius: 50%; animation: turn .8s linear infinite, late .2s .5s both; }
+.sk ~ .sk { display: none; } #kk-ring { position: fixed; left: 50%; top: 40%; margin: 0 -18px; z-index: 40; }
+.skt { display: inline-block; width: 1em; } .skt::before { content: "…"; animation: late .2s .5s both; }
 @keyframes late { from { opacity: 0; } }
-.skt { animation: late .15s .25s both; display: inline-block; width: 4.5em; height: .9em; border-radius: 6px; background: #E1E7E3; vertical-align: -.05em; }
-@keyframes sk { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+/* one app, many screens (static/js/screens.js): the tabs change at once, a new screen
+   comes from the right, Back goes the other way. Only the middle moves. */
+.screen.opens main { animation: come .16s cubic-bezier(.2,.8,.2,1) both; } .screen.returns main { animation: come .16s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes come { from { opacity: 0; transform: translateX(var(--from, 0)); } }
+/* Moving sideways must never make the page wider: phones would then zoom out and the bottom bar leaves the screen. */
+@supports (overflow-x: clip) { .screen { overflow-x: clip; --from: 28px; } .screen.returns { --from: -28px; } }
 
 /* bar with the main button, always visible above the bottom tabs */
 .dockbar { position: fixed; left: 0; right: 0; bottom: var(--nav); z-index: 30; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0,0,0,.08); }

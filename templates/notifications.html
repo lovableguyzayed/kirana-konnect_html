@@ -4,11 +4,13 @@
     {% include '_head.html' %}
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Alerts</h1><button type="button" class="btn sm line-b" id="all" hidden style="margin-right:8px">Clear all</button></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Alerts</h1><button type="button" class="btn sm line-b" id="all" hidden style="margin-right:8px">Clear all</button></div></header>
 <main id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, qty } = KK;
     let rows = [];
     // What one alert says and where it leads: [icon, colour, title, text, link]
@@ -29,10 +31,11 @@
                 <button type="button" class="ib" data-i="${i}" aria-label="${esc(t('Clear'))}">${KK.icon('close')}</button></div>`;
         }).join('') + '</div>' : `<div class="empty">${KK.icon('check')}<p><b>${esc(t('No alerts'))}</b></p><p>${esc(t('Low stock and expiry alerts show here.'))}</p></div>`);
     }
-    KK.live('/api/notifications', d => { rows = d.notifications; paint(); }, e => { KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`); });
+    const load = () => KK.live('/api/notifications', d => { rows = d.notifications; paint(); }, e => { KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`); });
+    load(); window.addEventListener(KK.offline.EVENT, load);
     $('list').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) KK.api(`/api/notifications/${rows[b.dataset.i].id}/mark-read`, 'POST').then(() => { rows.splice(b.dataset.i, 1); paint(); }).catch(x => KK.toast(x.message, 'error')); });
     $('all').onclick = () => KK.api('/api/notifications/mark-all-read', 'POST').then(() => { rows = []; paint(); }).catch(x => KK.toast(x.message, 'error'));
-})();
+});
 </script>
 </body>
 </html>

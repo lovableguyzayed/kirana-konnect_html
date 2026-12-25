@@ -3,16 +3,17 @@
 <head>
     {% include '_head.html' %}
     <script src="{{ asset('js/udhar.js') }}"></script>
+</head>
+<body class="dock">
+<div class="screen">
     <style>
         .sumbox { text-align: center; } .sumbox b { display: block; font-size: 34px; line-height: 1.2; font-weight: 800; }
         .calls { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .calls > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 60px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; } .calls .i { font-size: 20px; color: var(--brand); }
         .en { align-items: flex-start; } .en .bal { font-size: 14px; font-weight: 500; color: var(--muted); display: block; }
     </style>
-</head>
-<body class="dock">
 <!-- all customers -->
 <div id="v-list" hidden>
-    <header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Udhar</h1>
+    <header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Udhar</h1>
         <a class="ib" href="/export/udhar.csv" id="csv" aria-label="Download udhar list (Excel)">{{ icon('download') }}</a>
         <button type="button" class="ib" id="add" aria-label="New customer">{{ icon('plus') }}</button></div></header>
     <main>
@@ -26,7 +27,7 @@
 
 <!-- one customer -->
 <div id="v-one" hidden>
-    <header class="top"><div class="bar"><button type="button" class="ib" id="back" aria-label="Back">{{ icon('back') }}</button><h1 id="c-name" data-raw></h1>
+    <header class="top"><div class="bar"><a class="ib" href="/pending-credits" data-back aria-label="Back">{{ icon('back') }}</a><h1 id="c-name" data-raw></h1>
         <button type="button" class="ib" id="c-edit" aria-label="Change customer">{{ icon('edit') }}</button></div></header>
     <main>
         <section class="card"><div class="sumbox"><span class="muted" id="c-label">Udhar now</span><b data-raw id="c-bal"></b><span class="muted" id="c-since" data-raw></span></div>
@@ -36,13 +37,17 @@
     </main>
     <div class="dockbar no-print"><div class="two"><button type="button" class="btn red" id="c-give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="c-take">{{ icon('cash') }}Money received</button></div></div>
 </div>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr } = KK;
-    let all = [], me = null, shop = {}, current = 0, listY = 0;
+    // The list, or (/customer-ledger?id=5) one customer.
+    const asked = new URLSearchParams(location.search).get('id') || '';
+    let all = [], me = null, shop = {}, current = KK.offline.isNew(asked) ? asked : Number(asked) || 0;
+    const go = id => { location.href = id ? '/customer-ledger?id=' + id : '/pending-credits'; };
     KK.me.then(st => { shop = st; $('csv').hidden = !!st.staff_mode; }).catch(() => {});
-    const failed = e => `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`;
+    const failed = e => `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`;
 
     // ---------------------------------------------------------------- list
     const sort = KK.segment($('sort'), 's', paintList);
@@ -62,6 +67,7 @@
             all = d.customers; const owe = all.filter(c => c.balance > 0.004);
             $('total').textContent = inr(d.total_due); $('howmany').textContent = t('from {n} customers', { n: owe.length });
             paintList();
+            if (!kept) KK.offline.ahead(owe.slice(0, 5).map(c => `/api/customers/${c.id}/ledger`));
         }, e => { $('total').textContent = '–'; KK.put($('list'), failed(e)); });
     }
     $('q').addEventListener('input', paintList);
@@ -94,7 +100,7 @@
         }, async e => {
             if (id !== current) return;
             const real = e.status === 404 && KK.offline.isNew(id) && await KK.offline.realId(id);
-            if (real) { history.replaceState(null, '', '/customer-ledger?id=' + real); show(); }
+            if (real) now(real);
             else if (e.status === 404) { KK.toast('Customer not found', 'error'); location.replace('/pending-credits'); } else KK.put($('entries'), failed(e));
         });
     }
@@ -128,24 +134,18 @@
         KK.qr(w.q('[data-qr]'), KK.upiLink(shop.upi_id, shop.shop_name, Math.max(me.balance, 0), 'Udhar ' + me.name), 230);
     };
 
-    // ---------------------------------------------------------------- list <-> customer (Back works)
-    function go(id) { if (id && !current) listY = scrollY; history.pushState(null, '', id ? '/customer-ledger?id=' + id : '/pending-credits'); show(); }
-    $('back').onclick = () => { if (history.length > 1) history.back(); else location.replace('/pending-credits'); };
-    function show() {
-        const asked = new URLSearchParams(location.search).get('id') || '', id = KK.offline.isNew(asked) ? asked : Number(asked) || 0;
-        current = id; $('v-one').hidden = !id; $('v-list').hidden = !!id; scrollTo(0, id ? 0 : listY);
-        if (id) { me = null; $('c-name').textContent = (all.find(c => c.id === id) || {}).name || ''; $('c-bal').innerHTML = '<span class="skt"></span>'; KK.put($('entries'), '<div class="sk"></div><div class="sk"></div>'); loadOne(); } else loadList();
-    }
-    window.addEventListener('popstate', show);
-    // What waited on this phone is now on the server: show its answer. A customer
-    // added without internet has a real number now.
-    window.addEventListener(KK.offline.EVENT, async () => {
+    // ---------------------------------------------------------------- start
+    // A customer added without internet has a real number now.
+    function now(id) { current = id; history.replaceState(null, '', '/customer-ledger?id=' + id); return loadOne(); }
+    async function load() {
+        if (!current) return loadList();
         const real = KK.offline.isNew(current) && await KK.offline.realId(current);
-        if (real) { history.replaceState(null, '', '/customer-ledger?id=' + real); show(); } else if (current) loadOne(); else loadList();
-    });
-    show();
+        return real ? now(real) : loadOne();
+    }
+    $('v-one').hidden = !current; $('v-list').hidden = !!current;
+    load(); window.addEventListener(KK.offline.EVENT, load);
     if (new URLSearchParams(location.search).get('action') === 'create') $('add').click();
-})();
+});
 </script>
 </body>
 </html>

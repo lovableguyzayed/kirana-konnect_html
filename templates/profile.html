@@ -5,12 +5,13 @@
     <script src="{{ asset('js/printer.js') }}"></script>
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Shop settings</h1></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Shop settings</h1></div></header>
 <main>
     <section class="card"><h2 data-raw id="p-shop" style="font-size:21px;min-height:1.3em"></h2><p data-raw id="p-owner" style="min-height:1.5em"></p>
         <div id="shop-lines"></div><button type="button" class="btn line-b" id="edit">{{ icon('edit') }}Change shop details</button></section>
 
-    <section class="card"><h2>Language</h2>{% include '_lang_pick.html' %}</section>
+    <section class="card"><h2>Language</h2>{% set in_app = true %}{% include '_lang_pick.html' %}</section>
 
     <section class="card" id="backup"><h2>Backup</h2>
         <p class="note" id="auto"></p>
@@ -51,9 +52,10 @@
     <button type="button" class="btn sec" id="out">{{ icon('logout') }}Sign out</button>
     <a class="btn redtext" href="/account-deletion">Delete my shop account</a>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc } = KK; let me = {}, copies = [], kept = [];
     const line = (a, b) => `<p class="line"><span>${esc(t(a))}</span><span data-raw style="white-space:normal;text-align:right;font-weight:600">${b ? esc(b) : '<span class="muted">' + esc(t('Not set')) + '</span>'}</span></p>`;
     const text = (id, label, value, more) => `<label for="${id}">${t(label)}</label><input id="${id}" autocomplete="off" value="${esc(value || '')}" ${more || ''}>`;
@@ -158,8 +160,9 @@
         const left = (await KK.offline.waiting()).length;  // they stay on this phone and go when this shop signs in again
         if (left ? await KK.ask('Entries are not sent yet', t('{n} entries are only on this phone. They are sent when you sign in to this shop on this phone again.', { n: left }), 'Sign out anyway', true) : await KK.ask('Sign out?', 'You will need your mobile number and password to come back.', 'Sign out')) location.href = '/logout';
     };
+    KK.segment($('lang'), 'l', KK.setLang).set(KK.lang());
     load();
-})();
+});
 </script>
 </body>
 </html>

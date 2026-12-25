@@ -5,23 +5,25 @@
     <script src="{{ asset('js/items.js') }}"></script>
 </head>
 <body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Expiry <small>Next 30 days</small></h1></div></header>
+<div class="screen">
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Expiry <small>Next 30 days</small></h1></div></header>
 <main>
     <div class="two" id="acts" hidden style="margin-bottom:12px"><button type="button" class="btn line-b" id="all" style="margin:0">{{ icon('percent') }}Offer on all</button><button type="button" class="btn wa" id="share" style="margin:0">{{ icon('whatsapp') }}Send offers</button></div>
     <div id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK;
-    let rows = [], shop = {}; KK.me.then(st => { shop = st; }).catch(() => {});
+    let rows = [], shop = {}; KK.me.then(st => { shop = st; $('acts').hidden = !soon().length || !!shop.staff_mode; }).catch(() => {});
     const price = p => KK.round(p.sell_price * (100 - (p.offer_percent || 0)) / 100), soon = () => rows.filter(p => !p.is_expired);
     function load() {
         return KK.live('/api/products', d => {
             const all = d.products;
             rows = all.filter(p => p.stock_quantity > 0 && KKItems.days(p) !== null && KKItems.days(p) <= 30).sort((a, b) => KKItems.days(a) - KKItems.days(b));
             show();
-        }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`));
+        }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`));
     }
     function show() {
         $('acts').hidden = !soon().length || !!shop.staff_mode;
@@ -47,8 +49,9 @@
         if (!on.length) { KK.toast('Set an offer on at least one item first.', 'error'); return; }
         KK.whatsapp('', `🎉 ${shop.shop_name || 'Hamari dukaan'} - Aaj ke OFFER!\n\n${on.map(p => `• ${p.name}: ${inr(p.sell_price)} → *${inr(price(p))}*${KKItems.per(p)} (${p.offer_percent}% OFF)`).join('\n')}\n\nStock khatam hone se pehle le jaiye. 🙏`);
     };
-    KK.me.catch(() => {}).then(load);
-})();
+    load();
+    window.addEventListener(KK.offline.EVENT, load);
+});
 </script>
 </body>
 </html>

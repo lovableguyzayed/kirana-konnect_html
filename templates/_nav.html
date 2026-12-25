@@ -1,9 +1,9 @@
 {# One bottom bar for every main screen: Home - Stock - [Scan] - Bill - Udhar.
-   The active tab comes from `nav_active` (app.py). Real links, so the phone
-   can prefetch them and Back works. #}
+   The active tab comes from `nav_active` (app.py), later from static/js/screens.js:
+   the bar stays, only the screen above it changes. #}
 <style>
     .kk-nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; background: #fff; border-top: 1px solid #E4E7EB;
-              padding-bottom: var(--safe-bottom, 0px); view-transition-name: kk-nav; }
+              padding-bottom: var(--safe-bottom, 0px); }
     .kk-nav ul { list-style: none; margin: 0 auto; padding: 0; display: flex; max-width: 640px; height: 64px; }
     .kk-nav li { flex: 1; display: flex; min-width: 0; }
     .kk-nav a, .kk-nav button { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;

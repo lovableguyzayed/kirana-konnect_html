@@ -3,6 +3,9 @@
 <head>
     {% include '_head.html' %}
     <script src="{{ asset('js/udhar.js') }}"></script>
+</head>
+<body class="dock">
+<div class="screen">
     <style>
         .ln { padding: 8px 12px 10px; border-top: 1px solid #EEF1EE; }
         .ln:first-child { border-top: 0; }
@@ -26,10 +29,8 @@
         #often.few .t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 700; font-size: 15px; line-height: 1.25; } #often.few .muted { white-space: nowrap; }
         .find { position: absolute; left: 0; right: 0; top: 54px; z-index: 15; box-shadow: 0 10px 28px rgba(0,0,0,.18); max-height: 56vh; overflow: auto; margin: 0; }
     </style>
-</head>
-<body class="dock">
 <header class="top"><div class="bar">
-    <a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a>
+    <a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a>
     <h1>New bill</h1>
     <button type="button" class="ib" id="clear" aria-label="Empty the bill" hidden>{{ icon('trash') }}</button>
     <a class="ib" href="/bills" aria-label="Old bills">{{ icon('bill') }}</a>
@@ -103,9 +104,10 @@
     <div class="two"><div class="sum"><span class="muted" id="total-for" data-raw></span><b data-raw id="total"></b></div>
         <button type="button" class="btn" id="make">{{ icon('check') }}Make bill</button></div>
 </div></div>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, finish }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty, num, round } = KK;
     let items = KKCart.read(), stock = {}, all = [], shop = {}, customer = KKCart.part('customer'), saving = false, best = [];
     const kept = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
@@ -115,7 +117,7 @@
     let extra = KKCart.part('extra') || {};
     function keepTyped() { typed.forEach(id => { if (id !== 'g-pct' || shop.shop_id) extra[id] = $(id).value; }); extra.mode = mode(); KKCart.part('extra', extra); }
     function startOver() {
-        items = []; customer = null; extra = {}; KKCart.clear();
+        items = []; customer = null; extra = {}; own = true; KKCart.clear(); own = false;
         typed.forEach(id => { $(id).value = ''; }); if (shop.gst_default != null) $('g-pct').value = shop.gst_default;
         mode.set('cash'); paint();
     }
@@ -204,7 +206,8 @@
             $('qr-text').textContent = shop.upi_id ? shop.upi_id : t('Save your UPI ID in Shop settings to show a payment QR here.');
         }
     }
-    function save() { KKCart.write(items); paint(); }
+    let own = false;  // written by this screen itself
+    function save() { own = true; KKCart.write(items); own = false; paint(); }
     function gone(i) { items.splice(i, 1); if (items.length) save(); else startOver(); }
 
     // What this shop sells most, one tap away; a shop without bills sees its first items.
@@ -328,6 +331,7 @@
         if (st.gst_number) { gstKind.set(st.gst_inclusive === false ? 'out' : 'in'); try { $('gst').checked = localStorage.getItem('kk_gst_bill') === '1'; } catch (e) {} $('gst-box').hidden = !$('gst').checked; $('gst-open').setAttribute('aria-expanded', $('gst').checked); }
         paint();
     }).catch(() => {});
+    function load() {
     KK.live('/api/staff', d => {
         $('by-box').hidden = !d.staff.length; if (!d.staff.length) return;
         let last = ''; try { last = localStorage.getItem('kk_bill_by') || ''; } catch (e) {}
@@ -348,6 +352,7 @@
         if (gone) KK.toast('An item was removed because it is no longer in your stock.', 'error');
         save(); find();
     }, e => KK.toast(e.message, 'error'));
+    }
 
     // ---------------------------------------------------------------- save the bill
     // The same bill keeps the same key until it is saved: a second tap, or a
@@ -396,15 +401,18 @@
                 if (!await KK.ask('Please check', e.data.problems.map(problemText).join('\n'), 'Make bill anyway')) return;
                 d = await KK.offline.save('bill', '/api/bills', Object.assign(body, { confirmed: true }), customer);
             }
-            KKCart.clear();
+            own = true; KKCart.clear(); finish();
             try { localStorage.removeItem('kk_bill_key'); } catch (e) {}
-            location.href = '/receipt?new=1&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number));
+            KK.go('/receipt?new=1&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number)), { replace: true });
         } catch (e) { KK.toast(e.message, 'error'); }
         finally { saving = false; $('make').disabled = false; $('make').lastChild.textContent = t('Make bill'); }
     };
     paint();
-    window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
-})();
+    // An item was added on another screen (Stock, Scan) while this bill was waiting here.
+    window.addEventListener('kk-cart', () => { if (own) return; items = KKCart.read(); paint(); });
+    window.addEventListener(KK.offline.EVENT, load);
+    load();
+});
 </script>
 </body>
 </html>

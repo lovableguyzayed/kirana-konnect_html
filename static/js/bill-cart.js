@@ -33,7 +33,7 @@
         },
         write: function (items) {
             try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) { KK.toast('This phone has no space left. Free some space and try again.', 'error'); }
-            this.badge();
+            this.badge(); window.dispatchEvent(new Event('kk-cart'));  // the bill screen may be open behind this one
         },
         // What else belongs to this bill: the customer, and the offer, GST % and way
         // of paying. Kept with the items, so closing the app loses nothing.
@@ -152,7 +152,7 @@
             w.close();
             // On the bill itself the new line is the answer; a message would only cover the search box.
             if (next || !options.done) KK.toast(KK.t('{name} added to the bill', { name: p.name }), 'ok');
-            if (next) KKScan.open(); else if (options.done) options.done(); else if (options.scanned) location.href = '/cart';
+            if (next) KKScan.open(); else if (options.done) options.done(); else if (options.scanned) KK.go('/cart');
         });
     };
 })();

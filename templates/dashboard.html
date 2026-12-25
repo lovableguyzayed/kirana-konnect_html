@@ -3,6 +3,9 @@
 <head>
     {% include '_head.html' %}
     <script src="{{ asset('js/udhar.js') }}"></script>
+</head>
+<body>
+<div class="screen">
     <style>
         .sale b.n { display: block; font-size: 38px; line-height: 1.15; font-weight: 800; }
         .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; text-align: center; } .three > div { background: var(--bg); border-radius: 10px; padding: 8px 2px; font-size: 14px; color: var(--muted); } .three b { display: block; font-size: 17px; color: var(--ink); white-space: nowrap; }
@@ -10,8 +13,6 @@
         .dot { position: absolute; top: 4px; right: 2px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; line-height: 20px; padding: 0 5px; text-align: center; }
         .ban { display: flex; gap: 10px; align-items: center; } .ban p { flex: 1; } .ban .btn { flex: 0 0 auto; }
     </style>
-</head>
-<body>
 <header class="top"><div class="bar"><img src="{{ asset('icons/icon-192.png') }}" alt="" width="40" height="40" style="border-radius:11px;margin-left:8px"><h1 id="shop" data-raw></h1>
     <a class="ib" href="/notifications" aria-label="Alerts">{{ icon('bell') }}<span class="dot" id="bell" hidden data-raw></span></a><a class="ib" href="/profile" aria-label="Profile and settings" id="to-profile">{{ icon('user') }}</a></div></header>
 <main>
@@ -39,9 +40,10 @@
         <a href="/khata?tab=kharcha" data-owner>{{ icon('expense') }}Expenses</a><a href="/khata?tab=supplier" data-owner>{{ icon('supplier') }}Wholesalers</a><a href="/profile" data-owner>{{ icon('shop') }}Shop settings</a>
     </nav>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr } = KK;
     let me = {}, stats = null;
     function billRow(b) {
@@ -65,9 +67,12 @@
     function load() {
         KK.live('/api/dashboard/stats', numbers, e => {
             ['sale', 'cash', 'online', 'credit', 'owe'].forEach(x => { $(x).textContent = '–'; });
-            KK.put($('last'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`);
+            KK.put($('last'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`);
         });
-        KK.live('/api/bills?limit=3', d => KK.put($('last'), d.bills.length ? '<div class="list">' + d.bills.map(billRow).join('') + '</div>' : `<p class="empty" style="padding:16px">${esc(t('No bills yet.'))}</p>`), () => { if (stats) KK.put($('last'), ''); });
+        KK.live('/api/bills?limit=3', (d, kept) => {
+            KK.put($('last'), d.bills.length ? '<div class="list">' + d.bills.map(billRow).join('') + '</div>' : `<p class="empty" style="padding:16px">${esc(t('No bills yet.'))}</p>`);
+            if (!kept) KK.offline.ahead(['/api/bills?page=1&per_page=30&day=today'].concat(d.bills.map(b => '/api/bills/' + encodeURIComponent(b.bill_number))));
+        }, () => { if (stats) KK.put($('last'), ''); });
         KK.live('/api/notifications', d => { $('bell').hidden = !d.count; $('bell').textContent = d.count > 99 ? '99+' : d.count; });
     }
     // What the shopkeeper should do first, most important on top.
@@ -119,7 +124,7 @@
     window.addEventListener(KK.offline.EVENT, load);
     $('give').onclick = () => KKUdhar.give(null, load); $('take').onclick = () => KKUdhar.take(null, load);
     load();
-})();
+});
 </script>
 </body>
 </html>

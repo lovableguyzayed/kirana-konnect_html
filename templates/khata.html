@@ -2,14 +2,15 @@
 <html lang="en">
 <head>
     {% include '_head.html' %}
+</head>
+<body>
+<div class="screen">
     <style>
         .tabs { display: flex; max-width: 680px; margin: 0 auto; } .tabs button { flex: 1; min-height: 48px; border: 0; background: none; font-weight: 700; color: var(--muted); border-bottom: 4px solid transparent; }
         .tabs button[aria-selected=true] { color: var(--brand-dark); border-bottom-color: var(--brand); }
         .day { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; } .day .ib:disabled { opacity: .3; }
     </style>
-</head>
-<body>
-<header class="top"><div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1 id="title">Galla</h1></div>
+<header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1 id="title">Galla</h1></div>
     <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="galla" aria-selected="true">Galla</button><button type="button" role="tab" data-tab="kharcha" aria-selected="false">Expenses</button><button type="button" role="tab" data-tab="supplier" aria-selected="false">Wholesalers</button></div></header>
 <main>
     <section id="tab-galla">
@@ -36,9 +37,10 @@
         <div id="s-list"><div class="sk"></div></div><button type="button" class="btn" id="s-add">{{ icon('plus') }}Add wholesaler</button>
     </section>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, num } = KK, DAY = 864e5, IST = 198e5, iso = d => new Date(d).toISOString().slice(0, 10);
     const line = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`, sad = e => `<p class="empty">${esc(e.message)}</p>`;
     let day = Date.now() + IST, book = null; const today = iso(day);
@@ -103,14 +105,15 @@
     }
 
     // ---------------------------------------------------------------- tabs
-    const tabs = [...document.querySelectorAll('[role=tab]')], TABS = ['galla', 'kharcha', 'supplier'];
+    const tabs = [...document.querySelectorAll('[role=tab]')], TABS = ['galla', 'kharcha', 'supplier']; let open;
     function show(name) {
         tabs.forEach(b => { b.setAttribute('aria-selected', String(b.dataset.tab === name)); if (b.dataset.tab === name) $('title').textContent = b.textContent; }); TABS.forEach(x => { $('tab-' + x).hidden = x !== name; });
-        history.replaceState(null, '', '/khata?tab=' + name); load[name]();
+        open = name; history.replaceState(null, '', '/khata?tab=' + name); load[name]();
     }
     tabs.forEach(b => { b.onclick = () => show(b.dataset.tab); });
     const start = new URLSearchParams(location.search).get('tab'); show(TABS.includes(start) ? start : 'galla');
-})();
+    window.addEventListener(KK.offline.EVENT, () => load[open]());
+});
 </script>
 </body>
 </html>

@@ -5,6 +5,9 @@
     <script src="{{ asset('js/items.js') }}"></script>
     <script src="{{ asset('js/photo.js') }}"></script>
     <script src="{{ asset('js/product-edit.js') }}" defer></script>
+</head>
+<body>
+<div class="screen">
     <style>
         .bar2 { max-width: 680px; margin: 0 auto; padding: 0 12px 10px; }
         .p { display: flex; align-items: center; gap: 4px; border-top: 1px solid #EEF1EE; padding: 8px 2px 8px 10px; } .p:first-child { border-top: 0; }
@@ -12,10 +15,8 @@
         .p .s { display: block; font-size: 15px; margin-top: 1px; } .p .s b { white-space: nowrap; }
         .p .add { min-width: 48px; min-height: 48px; border: 0; border-radius: 12px; background: var(--tint); color: var(--brand-dark); font-size: 19px; } .p .ib { min-width: 40px; }
     </style>
-</head>
-<body>
 <header class="top">
-    <div class="bar"><a class="ib" href="/dashboard" aria-label="Back">{{ icon('back') }}</a><h1>Stock <small id="count" data-raw></small></h1>
+    <div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Stock <small id="count" data-raw></small></h1>
         <a class="ib" href="/export/products.csv" id="csv" aria-label="Download stock list (Excel)">{{ icon('download') }}</a><a class="ib" href="/add-item" aria-label="Add new item">{{ icon('plus') }}</a></div>
     <div class="bar2"><div class="with">{{ icon('search') }}<input id="q" type="search" autocomplete="off" placeholder="Type item name" aria-label="Search item"><button type="button" class="ib" onclick="KKScan.open()" aria-label="Scan barcode">{{ icon('scan') }}</button></div>
         <div class="chips" id="cats" style="margin-top:10px" role="group" aria-label="Filter"></div></div>
@@ -27,9 +28,10 @@
     <a class="btn line-b" href="/ready-items">{{ icon('stock') }}Pick from the ready list</a>
     <a class="btn line-b" href="/expiry-alert">{{ icon('calendar') }}Expiring items and offers</a>
 </main>
+</div>
 {% include '_nav.html' %}
 <script>
-(function () {
+KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search);
     let all = [], rows = [], shown = 0, filter = params.get('filter') || 'all', staff = false;
     $('q').value = params.get('search') || '';
@@ -41,7 +43,7 @@
         const cats = [...new Set(all.map(p => p.category))].sort((a, b) => KKItems.category(a).localeCompare(KKItems.category(b)));
         const list = Object.keys(FILTERS).map(k => [k, t(FILTERS[k][0]), all.filter(FILTERS[k][1]).length]).filter(x => x[0] === 'all' || x[2] || x[0] === filter);
         cats.length > 1 && cats.forEach(c => list.push(['c:' + c, KKItems.category(c), 0]));
-        $('cats').innerHTML = list.map(([k, name, n]) => `<button type="button" data-f="${esc(k)}" aria-pressed="${k === filter}" data-raw>${k.startsWith('c:') ? KK.emoji(k.slice(2)) + '&nbsp;' : ''}${esc(name)}${n && k !== 'all' ? ' (' + n + ')' : ''}</button>`).join('');
+        KK.put($('cats'), list.map(([k, name, n]) => `<button type="button" data-f="${esc(k)}" aria-pressed="${k === filter}" data-raw>${k.startsWith('c:') ? KK.emoji(k.slice(2)) + '&nbsp;' : ''}${esc(name)}${n && k !== 'all' ? ' (' + n + ')' : ''}</button>`).join(''));
     }
     function row(p) {
         const u = KKItems.unit(p), none = p.stock_quantity <= 0;
@@ -74,7 +76,7 @@
         history.replaceState(history.state, '', '/inventory' + (String(s) ? '?' + s : ''));
     }
     function load() {
-        return KK.live('/api/products', d => { all = d.products; chips(); paint(true); }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="location.reload()">${esc(t('Try again'))}</button></div>`));
+        return KK.live('/api/products', d => { all = d.products; chips(); paint(true); }, e => KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`));
     }
     new IntersectionObserver(x => { if (x[0].isIntersecting) more(); }, { rootMargin: '800px' }).observe($('end'));
     $('q').addEventListener('input', () => { paint(); remember(); });
@@ -94,7 +96,7 @@
     });
     load();
     window.addEventListener(KK.offline.EVENT, load);
-})();
+});
 </script>
 </body>
 </html>
