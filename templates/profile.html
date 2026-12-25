@@ -79,9 +79,9 @@ KK.screen(function ({ KK, document, window, location, history }) {
         $('auto').textContent = copies[0] ? t('Last copy on this phone: {date}', { date: KK.when(copies[0].at) }) : t('The app keeps a copy on this phone once a day.');
         KK.api('/api/server-copies').then(d => { kept = d.copies; if (kept[0]) { $('server-copy').hidden = false; $('server-copy').textContent = t('Last copy on the second server: {date}', { date: KK.when(kept[0].made_at) }); } }).catch(() => {});
         // Without internet: as they were set, never all empty as if they were off.
-        const kept = 'kk_alert_switches_' + me.shop_id, show = (s, open) => document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = !open; });
-        keepSwitches = () => { const s = {}; document.querySelectorAll('[data-alert]').forEach(x => { s[x.dataset.alert] = x.checked; }); try { localStorage.setItem(kept, JSON.stringify(s)); } catch (e) {} };
-        let known = null; try { known = JSON.parse(localStorage.getItem(kept)); } catch (e) {}
+        const place = 'kk_alert_switches_' + me.shop_id, show = (s, open) => document.querySelectorAll('[data-alert]').forEach(x => { x.checked = !!s[x.dataset.alert]; x.disabled = !open; });
+        keepSwitches = () => { const s = {}; document.querySelectorAll('[data-alert]').forEach(x => { s[x.dataset.alert] = x.checked; }); try { localStorage.setItem(place, JSON.stringify(s)); } catch (e) {} };
+        let known = null; try { known = JSON.parse(localStorage.getItem(place)); } catch (e) {}
         if (known) show(known, false);
         KK.api('/api/notification-settings').then(d => { show(d.settings || d, true); keepSwitches(); }).catch(() => { if (!known) { $('switches').hidden = true; $('switches-off').hidden = false; } });
         if (location.hash === '#backup' || /highlight=backup/.test(location.search)) $('backup').scrollIntoView({ block: 'center' });
