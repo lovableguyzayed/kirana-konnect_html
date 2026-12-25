@@ -20,6 +20,7 @@
         .ln .dates { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; font-size: 14px; color: var(--muted); margin: -2px 0 6px; }
         .ln .dates button { border: 0; background: none; min-height: 44px; padding: 0 4px; font-weight: 700; font-size: 14px; color: var(--brand-dark); } .ln .dates button[data-nodates] { color: var(--red); }
         .tiles { display: flex; gap: 8px; margin-top: 10px; } .tiles .btn { flex: 1; min-width: 0; flex-direction: column; gap: 3px; margin: 0; min-height: 70px; padding: 8px 3px; font-size: 15px; line-height: 1.2; }
+        #m-split input.rest { background: var(--tint); border-color: var(--brand); font-weight: 700; }
         #ro-row { justify-content: space-between; margin: 0; } #ro-row > span:first-child { display: flex; align-items: center; gap: 10px; }
         /* the way of paying is always in sight: a bill for udhar must not end as cash */
         body.dock main { padding-bottom: 220px; } #dock .seg button { min-height: 48px; padding: 4px 2px; } #dock .two { margin-top: 8px; align-items: center; }
@@ -84,10 +85,11 @@
             </div>
             <div id="m-split" hidden>
                 <h2>Mixed payment</h2>
-                <p class="hint">Type what you got now. The rest goes to udhar.</p>
+                <p class="hint" id="s-says" data-raw role="status"></p>
                 <div class="two"><div><label for="s-cash">Cash (₹)</label><input id="s-cash" inputmode="decimal" autocomplete="off"></div>
                 <div><label for="s-online">UPI (₹)</label><input id="s-online" inputmode="decimal" autocomplete="off"></div></div>
-                <p class="line" style="margin-top:8px;border:0"><span>Udhar</span><span id="s-credit" data-raw class="out"></span></p>
+                <div class="two" style="align-items:flex-end"><div><label for="s-credit">Udhar (₹)</label><input id="s-credit" inputmode="decimal" autocomplete="off"></div>
+                <div><button type="button" class="btn line-b" id="s-owe" aria-pressed="false" style="margin:0;min-height:50px">Rest to udhar</button></div></div>
             </div>
         </section>
 
@@ -117,7 +119,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     const kept = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
     // Offer, GST % and way of paying chosen for this bill: still there after another
     // screen, a phone call or the app being closed.
-    const typed = ['d-code', 'd-rs', 'd-pct', 'g-pct', 's-cash', 's-online'];
+    const typed = ['d-code', 'd-rs', 'd-pct', 'g-pct', 's-cash', 's-online', 's-credit'];
     let extra = KKCart.part('extra') || {};
     function keepTyped() { typed.forEach(id => { if (id !== 'g-pct' || shop.shop_id) extra[id] = $(id).value; }); extra.mode = mode(); KKCart.part('extra', extra); }
     function startOver() {
@@ -189,9 +191,30 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         else if (m === 'online' || m === 'split') $('pay').scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
     const gstKind = KK.segment($('gst-kind'), 'g', g => { if (extra.fix) remember('gst', '', g); paint(); });
+    // Mixed payment: extra.rest is the one that nobody typed. It gets what is left of the
+    // total, also when the bill changes later. Udhar only when the shopkeeper says so.
+    const PARTS = { cash: 's-cash', online: 's-online', credit: 's-credit' }, amount = id => num($(id).value) || 0;
     function split() {
-        const total = sums().total, cash = num($('s-cash').value) || 0, online = num($('s-online').value) || 0;
-        return { cash, online, credit: round(total - cash - online) };
+        const p = {}, ids = Object.values(PARTS);
+        if (!ids.includes(extra.rest)) extra.rest = amount('s-credit') ? 's-cash' : amount('s-cash') && amount('s-online') ? 's-credit' : amount('s-online') ? 's-cash' : 's-online';
+        const any = ids.some(id => id !== extra.rest && amount(id) > 0), left = round(sums().total - ids.reduce((s, id) => s + (id === extra.rest ? 0 : amount(id)), 0));
+        for (const k in PARTS) p[k] = PARTS[k] !== extra.rest ? amount(PARTS[k]) : any ? left : 0;
+        return Object.assign(p, { any, left });
+    }
+    function paintSplit() {
+        const p = split(), over = p.left < -0.004;
+        $(extra.rest).value = p.any ? String(Math.max(p.left, 0)) : '';
+        for (const k in PARTS) $(PARTS[k]).classList.toggle('rest', p.any && PARTS[k] === extra.rest);
+        $('s-owe').setAttribute('aria-pressed', extra.rest === 's-credit'); $('s-owe').className = 'btn ' + (extra.rest === 's-credit' ? 'picked' : 'line-b');
+        $('s-says').className = over ? 'err' : 'hint'; $('s-says').textContent = over ? t('Too much by {amount}', { amount: inr(-p.left) }) : t('Write one amount. The rest goes into the other one by itself.');
+    }
+    // The amount typed last is the one that stays; the one next to it gives way.
+    function typedPart(id) {
+        const was = extra.rest;
+        if (id !== 's-credit') { if (was !== 's-credit') extra.rest = id === 's-cash' ? 's-online' : 's-cash'; }
+        else if (was !== 's-cash') extra.rest = amount('s-cash') ? 's-online' : 's-cash';
+        if (was && was !== id && was !== extra.rest) $(was).value = '';
+        paintSplit(); keepTyped();
     }
 
     // MFG / EXP under a line: typed for this bill, else the expiry date of the stock.
@@ -254,7 +277,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         $('total-for').textContent = who ? t(m === 'credit' ? 'Udhar' : 'Mixed') + ' · ' + who : t('Total'); $('total-for').className = 'muted' + (who ? ' out' : '');
         $('pay').hidden = m !== 'online' && m !== 'split';
         $('m-online').hidden = m !== 'online'; $('m-split').hidden = m !== 'split';
-        if (m === 'split') { const c = split().credit; $('s-credit').textContent = c >= 0 ? inr(c) : t('Too much by {amount}', { amount: inr(-c) }); }
+        if (m === 'split') paintSplit();
         if (m === 'online') {
             const link = shop.upi_id ? KK.upiLink(shop.upi_id, shop.shop_name, s.total, 'Bill') : '';
             if (link !== qrFor) { qrFor = link; $('qr').innerHTML = ''; if (link && s.total > 0) KK.qr($('qr'), link, 190); }
@@ -369,7 +392,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     $('d-code').addEventListener('input', () => { keepTyped(); paint(); });
     $('codes').addEventListener('click', e => { const b = e.target.closest('[data-code]'); if (b) { $('d-code').value = b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.code; keepTyped(); paint(); } });
     $('d-rs').addEventListener('input', () => { $('d-pct').value = ''; keepTyped(); paint(); }); $('d-pct').addEventListener('input', () => { $('d-rs').value = ''; keepTyped(); paint(); });
-    ['d-code', 'd-rs', 'd-pct', 's-cash', 's-online'].forEach(id => { $(id).value = extra[id] || ''; });
+    ['d-code', 'd-rs', 'd-pct', 's-cash', 's-online', 's-credit'].forEach(id => { $(id).value = extra[id] || ''; });
     if (extra.mode && !(extra.mode === 'credit' && !(customer && customer.id))) mode.set(extra.mode);
     $('g-pct').addEventListener('input', () => { keepTyped(); paint(); });
     $('g-chips').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { $('g-pct').value = b.dataset.p; keepTyped(); paint(); } });
@@ -383,7 +406,12 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     $('dates').onclick = () => { const on = !datesOn(); $('dates').setAttribute('aria-pressed', on); remember('dates', 'kk_bill_dates', on); if (on) items.forEach(x => { if (x.dates && !x.dates.mfg && !x.dates.exp) x.dates = null; }); markDates(); save(); };
     $('ro').addEventListener('change', () => { remember('ro', 'kk_round_off', $('ro').checked); paint(); });
     usual();
-    ['s-cash', 's-online'].forEach(id => $(id).addEventListener('input', () => { keepTyped(); paintPay(); }));
+    Object.values(PARTS).forEach(id => $(id).addEventListener('input', () => typedPart(id)));
+    $('s-owe').onclick = () => {
+        const back = extra.rest === 's-credit'; $(extra.rest).value = '';
+        extra.rest = !back ? 's-credit' : amount('s-cash') || !amount('s-online') ? 's-online' : 's-cash';
+        paintSplit(); keepTyped();
+    };
     $('gst').addEventListener('change', () => { remember('gst', 'kk_gst_bill', extra.fix ? $('gst').checked && gstKind() : $('gst').checked); paint(); });
     KK.me.then(st => { shop = st; usual(); paint(); }).catch(() => {});
     $('fix-stop').onclick = () => { const no = extra.fix.no; startOver(); KK.go('/receipt?bill=' + encodeURIComponent(no), { replace: true }); KK.toast('The bill stays as it was.', 'ok'); };
@@ -437,9 +465,9 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     }
     $('make').onclick = async () => {
         if (saving) return;
-        const m = mode(), s = sums(), parts = m === 'split' ? split() : null;
+        const m = mode(), s = sums(), mixed = m === 'split' ? split() : null, parts = mixed && { cash: mixed.cash, online: mixed.online, credit: mixed.credit };
         if (!items.length) return;
-        if (parts && parts.credit < -0.004) { KK.toast('Cash + UPI is more than the total.', 'error'); $('s-cash').focus(); return; }
+        if (mixed && (!mixed.any || mixed.left < -0.004)) { KK.toast(mixed.any ? t('Too much by {amount}', { amount: inr(-mixed.left) }) : 'Write how much came in cash or by UPI.', 'error'); $('s-cash').focus(); return; }
         if ((m === 'credit' || (parts && parts.credit > 0)) && !(customer && customer.id)) { chooseCustomer('Who is taking udhar?'); return; }
         if (staffOver(s)) { KK.toast(t('Staff can give at most {n}% off. Ask the owner to unlock.', { n: shop.staff_discount }), 'error'); return; }
         if (s.code && s.code.why && !await KK.ask(t('The code {code} is not used', { code: s.code.code }), s.code.why, 'Make bill without it')) return;

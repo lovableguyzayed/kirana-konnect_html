@@ -58,6 +58,18 @@ Pehle net chalu rakh kar app ek baar kholo (Home aur Stock), phir phone ka inter
 | 5 | App poori band karke kholo, phir internet chalu karo | "entry server par save ho gayi", patti gayab |
 | 6 | Saaman ka stock aur Kharcha dekho | Stock = pehle + aaya − bika. Kharcha ek hi baar |
 
+## A1e. Aadha-aadha paisa (Cash + UPI + udhar)
+
+₹1,550 ka bill banao aur niche "Aadha-aadha" dabao.
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Cash me 250 likho | UPI me 1300 khud aaye |
+| 2 | UPI me 500 likho | Cash me 1050 khud aaye |
+| 3 | Cash me 500 likho, phir "Baaki udhar me" dabao | UPI khali, udhar me 1050 |
+| 4 | Cash me 2000 likho | "₹450 zyada hai", bill na bane |
+| 5 | Sahi rakam likh kar bill banao | Raseed par Cash aur UPI alag-alag sahi |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

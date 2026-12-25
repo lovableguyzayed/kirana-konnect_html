@@ -90,6 +90,7 @@
             var rates = b.items.map(function (i) { return i.gst_rate; }), one = rates.every(function (v) { return v === rates[0]; });
             var extra = { mode: mode, 'd-code': code ? b.offer_code : '', 'd-rs': own > 0.004 ? String(own) : '',
                           's-cash': mode === 'split' && ways[0] ? String(r(cash)) : '', 's-online': mode === 'split' && ways[1] ? String(r(upi)) : '',
+                          's-credit': mode === 'split' && ways[2] ? String(r(credit)) : '', rest: ways[2] ? 's-credit' : 's-online',
                           fix: { no: b.bill_number, total: b.total_amount, at: b.created_at, customer: b.customer_id, credit: credit, by: b.generated_by || 'Owner', dates: dated,
                                  gst: b.tax_amount ? b.tax_inclusive ? 'in' : 'out' : '', ro: Math.abs(b.total_amount - Math.round(b.total_amount)) < 0.004 } };
             if (b.tax_amount) extra['g-pct'] = one && rates[0] != null ? String(rates[0]) : '';
