@@ -113,6 +113,15 @@ A phone that has the old test APK must remove it once before the real one instal
   `static/js/printer.js`). It never searches for devices, so it needs only the
   "Nearby devices" permission on Android 12+, and none before.
 - **WhatsApp on a bill** opens "send with" and sends the PDF itself.
+- **Messages in the notification bar** (`Alerts.java`), also while the app is
+  closed. The app keeps a plan of the next days: goods, udhar and sales come from
+  the server (`/api/phone-alerts`, words in `phone_alerts.py`), waiting entries, no
+  internet and backup from the page (`static/js/phone-alerts.js`). An alarm shows
+  each one at its hour; a job fetches a new plan about every six hours. No Firebase
+  and no other service is needed. Android may show a message some minutes late, and
+  up to an hour late when the phone sleeps deeply. Some makers (Xiaomi, Oppo, Vivo,
+  Realme) stop closed apps: there the person allows "Autostart" for the app.
+  `alerts-test.sh` tries it all on an emulator with a made-up shop.
 
 Building by hand: run `cordova plugin add ./kk-native` once after
 `cordova platform add android`.

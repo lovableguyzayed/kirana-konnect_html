@@ -296,7 +296,7 @@ window.KK_WORDS = {
     // Messages in the phone's notification bar
     'Shall the phone remind you?': ['Phone aapko yaad dilaye?', 'फ़ोन आपको याद दिलाए?'], 'Not now': ['Abhi nahi', 'अभी नहीं'], 'Turn on': ['Chalu karo', 'चालू करें'],
     'Udhar, expiry, low stock and the sales of the day: a message comes also when the app is closed.': ['Udhar, expiry, kam stock aur din ki bikri: app band ho tab bhi message aayega.', 'उधार, एक्सपायरी, कम स्टॉक और दिन की बिक्री: ऐप बंद हो तब भी मैसेज आएगा।'],
-    'Phone messages are on': ['Phone par message chalu ho gaye', 'फ़ोन पर मैसेज चालू हो गए'], 'Turn on phone messages': ['Phone par message chalu karo', 'फ़ोन पर मैसेज चालू करें'],
+    'Phone messages are on': ['Phone par message chalu ho gaye', 'फ़ोन पर मैसेज चालू हो गए'], 'Turn on phone messages': ['Message chalu karo', 'फ़ोन पर मैसेज चालू करें'],
     'Udhar, expiry, low stock and sales will show here, also when the app is closed.': ['Udhar, expiry, kam stock aur bikri ki khabar yahan aayegi, app band ho tab bhi.', 'उधार, एक्सपायरी, कम स्टॉक और बिक्री की ख़बर यहाँ आएगी, ऐप बंद हो तब भी।'],
     'Done. Messages now come to the bar on top of your phone.': ['Ho gaya. Ab message phone me upar notification bar me aayenge.', 'हो गया। अब मैसेज फ़ोन में ऊपर नोटिफ़िकेशन बार में आएँगे।'],
     'Messages come to the bar on top of your phone, also when the app is closed.': ['Message phone me upar notification bar me aate hain, app band ho tab bhi.', 'मैसेज फ़ोन में ऊपर नोटिफ़िकेशन बार में आते हैं, ऐप बंद हो तब भी।'],

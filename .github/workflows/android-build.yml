@@ -121,7 +121,8 @@ jobs:
           SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}  # password:keystore in base64
         run: |
           KEYFILE="$RUNNER_TEMP/release.keystore"
-          trap 'rm -f "$KEYFILE" "$RUNNER_TEMP/build.json"' EXIT
+          # Cordova keeps the password in a file of its own: away with it too.
+          trap 'rm -f "$KEYFILE" "$RUNNER_TEMP/build.json" platforms/android/release-signing.properties' EXIT
           if [ -n "$SIGNING_KEY" ]; then
             echo "signed=yes" >> "$GITHUB_OUTPUT"
           else
