@@ -40,7 +40,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
             ${d.categories.length > 1 ? `<section class="card"><h2>${esc(t('Sale by type'))}</h2>${d.categories.map(c => `<div data-raw style="padding:6px 0"><p style="display:flex;justify-content:space-between"><span>${esc(cat(c.name))}</span><b>${inr(c.amount)}</b></p><div class="hbar"><span style="width:${Math.min(c.percentage, 100)}%"></span></div></div>`).join('')}</section>` : ''}
             <section class="card">${line('Goods in stock (buying price)', inr(d.stockValue)) + line('Money received in this time', inr(d.cashReceived)) + line('Average bill', inr(d.avgBillValue))}</section>`);
         const bars = $('bars'); if (!bars || !other) return;
-        const pick = i => { bars.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.i === String(i)))); $('pick').textContent = d.chart.labels[i] + ': ' + inr(d.chart.sales[i]) + (d.chart.profit[i] ? ' · ' + t('Profit') + ' ' + inr(d.chart.profit[i]) : ''); };
+        const pick = i => { bars.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.i === String(i)))); $('pick').textContent = d.chart.labels[i] + ': ' + inr(d.chart.sales[i]) + (d.chart.profit[i] ? ' · ' + t('Profit from goods') + ' ' + inr(d.chart.profit[i]) : ''); };
         bars.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) pick(b.dataset.i); });
         pick(d.chart.sales.indexOf(Math.max(...d.chart.sales)));
     }

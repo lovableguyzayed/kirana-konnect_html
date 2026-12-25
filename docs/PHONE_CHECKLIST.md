@@ -36,6 +36,15 @@ Jo sahi na ho, uska screenshot le lo.
 | 4 | "Bill sudharo" dabao, phir "Chhodo" | Bill pehle jaisa hi rahe |
 | 5 | Naya bill banate hi "Yeh bill cancel karo" | "Bill ban gaya" gayab, "CANCEL HO GAYA" dikhe |
 
+## A1c. Munafa aur kharcha
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Home par "Aaj ka bacha munafa" dekho, phir Hisab > Aaj kholo | Dono jagah wahi number |
+| 2 | Kharcha me rakam likho, naam chune bina save karo | "Kis cheez ka kharcha hai? Upar chuno.", kuch save na ho |
+| 3 | Ek naam chuno, save karo, Home par aao | Munafa kharche jitna kam, neeche "Saaman se munafa − kharcha" |
+| 4 | Woh kharcha delete karo | Munafa pehle jaisa |
+
 ## A2. Offer
 
 | # | Kya karo | Kya dikhna chahiye |

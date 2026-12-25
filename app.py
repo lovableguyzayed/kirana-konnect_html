@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-correct"
+APP_VERSION = "2026-12-25-one-profit"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -2757,6 +2757,12 @@ def _profit_between(start, end):
             profit += gain
     return round(profit, 2), round(unknown, 2)
 
+def _expenses_between(start, end):
+    """What the shop itself cost. Profit left = profit from goods - this, on every screen,
+    in the PDF and in the message of the evening."""
+    return round(float(db.session.query(db.func.sum(Expense.amount)).filter(
+        Expense.created_at >= start, Expense.created_at < end).scalar() or 0), 2)
+
 @app.route('/api/dashboard/stats')
 def get_dashboard_stats():
     """Today's numbers for the Home screen."""
@@ -2771,12 +2777,15 @@ def get_dashboard_stats():
     owner = not staff_mode_on()
     profit, unknown = _profit_between(start, end) if owner else (None, None)
     before, _ = _profit_between(start - timedelta(days=1), start) if owner else (None, None)
+    spent = _expenses_between(start, end) if owner else None
     balances = [v for v in udhar_balances().values() if v > 0.004]
     back = db.session.query(total(Payment.amount)).filter(
         Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).scalar()
     r = lambda v: round(float(v or 0), 2)
     return jsonify({
-        'today_profit': profit,
+        'today_profit': profit,  # from goods
+        'today_expenses': spent,
+        'today_net': r(profit - spent) if owner else None,
         'sales_without_cost': unknown,
         'profit_growth': None if not owner else round((profit - before) / before * 100, 1) if before > 0 else 0,
         'actual_cost': None if not owner else r(r(sales) - profit - unknown),
@@ -4492,8 +4501,9 @@ def _sales_between(first, last):
         Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
     got = db.session.query(total(Payment.amount)).filter(
         Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).scalar()
+    spent = _expenses_between(start, end) if bills else 0
     return {'sales': float(sales or 0), 'given': float(given or 0), 'bills': bills, 'got': float(got or 0),
-            'profit': _profit_between(start, end)[0] if bills else 0}
+            'profit': round(_profit_between(start, end)[0] - spent, 2) if bills else 0, 'spent': spent}
 
 def _owing_since():
     """[{id, name, amount, since}]: who owes money, and the day (India) of the last
@@ -4639,8 +4649,7 @@ def api_sales_data():
     top = sorted(items.values(), key=lambda x: -x['amount'])[:10]
     for it in top:
         it.update(amount=r(it['amount']), quantity=round(it['quantity'], 3), profit=r(it['profit']))
-    expenses = float(db.session.query(db.func.sum(Expense.amount)).filter(
-        Expense.created_at >= start, Expense.created_at < end).scalar() or 0)
+    expenses = _expenses_between(start, end)
     stock_value = goods_worth()
     return jsonify({'success': True, 'data': {
         'period': period, 'from': first.strftime('%d/%m/%Y'), 'to': last.strftime('%d/%m/%Y'),
@@ -4688,7 +4697,8 @@ def export_business_data():
         month = db.session.query(db.func.count(Bill.id), db.func.sum(Bill.total_amount), db.func.sum(Bill.credit_amount)).filter(
             Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
         profit, unknown = _profit_between(start, end)
-        spent = db.session.query(db.func.sum(Expense.amount)).filter(Expense.created_at >= start, Expense.created_at < end).scalar() or 0
+        spent = _expenses_between(start, end)
+        left = round(profit - spent, 2)
         products = Product.query.order_by(Product.name).all()
         balances = udhar_balances()
         owing = sorted(((c, balances[c.id]) for c in Customer.query.all() if balances.get(c.id, 0) > 0.004), key=lambda x: -x[1])
@@ -4698,7 +4708,7 @@ def export_business_data():
                  Paragraph(f"Business report · {first.strftime('%d/%m/%Y')} to {today.strftime('%d/%m/%Y')}", text),
                  Paragraph('This month', section)]
         rows = [['Bills made', month[0]], ['Total sales', inr(month[1] or 0)], ['Sold on udhar', inr(month[2] or 0)],
-                ['Profit on goods', inr(profit)], ['Shop expenses', inr(spent)], ['Net profit', inr(profit - spent)]]
+                ['Profit from goods', inr(profit)], ['Shop expenses', inr(spent)], ['Loss' if left < 0 else 'Profit left', inr(abs(left))]]
         if unknown > 0.5:
             rows.append(['Sales without a buying price (not in profit)', inr(unknown)])
         rows += [['Udhar to collect (all customers)', inr(sum(b for _, b in owing))],

@@ -21,7 +21,7 @@
     <div id="normal">
         <section class="card sale"><span class="muted">Today's sale</span> <span class="muted" id="bills" data-raw></span><b class="n" id="sale" data-raw><span class="skt"></span></b>
             <div class="three"><div><b id="cash" data-raw><span class="skt" style="width:3em"></span></b>Cash</div><div><b id="online" data-raw><span class="skt" style="width:3em"></span></b>UPI</div><div><b id="credit" data-raw><span class="skt" style="width:3em"></span></b>Udhar</div></div>
-            <p class="line" id="gain" hidden style="margin-top:8px"><span>Today's profit</span><span class="in" id="gain-n" data-raw></span></p>
+            <div id="gain" hidden style="margin-top:8px"><p class="line" style="border:0"><span id="gain-t">Profit left today</span><span class="in" id="gain-n" data-raw></span></p><p class="muted" id="gain-of" data-raw hidden></p></div>
             <p class="muted" id="got" hidden style="margin-top:8px" data-raw></p></section>
         <a class="btn" href="/cart" style="min-height:64px;font-size:20px;margin-top:0">{{ icon('plus') }}New bill</a>
         <div class="two" style="margin-bottom:12px"><button type="button" class="btn red" id="give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="take">{{ icon('cash') }}Money received</button></div>
@@ -60,7 +60,12 @@ KK.screen(function ({ KK, document, window, location, history }) {
         $('got').hidden = !d.udhar_received_today; $('got').textContent = t('Old udhar received today') + ': ' + inr(d.udhar_received_today);
         // The profit is never kept on the phone: its line waits for the server.
         if (kept) { if ($('gain').hidden) { $('gain').hidden = !d.transaction_count || !!me.staff_mode; $('gain-n').textContent = '…'; } }
-        else { $('gain').hidden = !d.today_profit; $('gain-n').textContent = inr(d.today_profit); $('gain-n').className = d.today_profit < 0 ? 'out' : 'in'; }
+        else {  // the same sum, with the same names, as in the report
+            const left = d.today_net, spent = d.today_expenses;
+            $('gain').hidden = !left && !spent; $('gain-t').textContent = t(left < 0 ? 'Loss today' : 'Profit left today');
+            $('gain-n').textContent = inr(Math.abs(left)); $('gain-n').className = left < 0 ? 'out' : 'in';
+            $('gain-of').hidden = !spent; $('gain-of').textContent = t('Profit from goods {a} − expenses {b}', { a: inr(d.today_profit), b: inr(spent) });
+        }
         $('owe').textContent = inr(d.outstanding_amount); $('owe-n').textContent = t('from {n} customers', { n: d.customers_with_credit });
         $('low-row').hidden = !d.low_stock_products; $('low').textContent = d.low_stock_products; $('exp-row').hidden = !d.expired_products; $('exp').textContent = d.expired_products;
         notes(kept);

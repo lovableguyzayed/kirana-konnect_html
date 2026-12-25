@@ -58,6 +58,7 @@ WORDS = {
     'month': ("Last month's sales: {rs}", 'Pichhle mahine ki bikri {rs}', 'पिछले महीने की बिक्री {rs}'), 'month_short': ("Last month's report is ready", 'Pichhle mahine ka hisaab taiyar hai', 'पिछले महीने का हिसाब तैयार है'),
     'bills1': ('1 bill', '1 bill', '1 बिल'), 'bills': ('{n} bills', '{n} bill', '{n} बिल'),
     'profit': ('Profit {rs}', 'Munafa {rs}', 'मुनाफ़ा {rs}'), 'loss': ('Loss {rs}', 'Nuksan {rs}', 'नुक़सान {rs}'),
+    'spent': ('(after expenses of {rs})', '(kharcha {rs} ghata kar)', '(खर्चा {rs} घटाकर)'),
     'given': ('Udhar given {rs}', 'Udhar diya {rs}', 'उधार दिया {rs}'), 'got': ('Udhar received {rs}', 'Udhar wapas aaya {rs}', 'उधार वापस आया {rs}'),
     'up': ('{n}% more than before', 'pehle se {n}% zyada', 'पहले से {n}% ज़्यादा'), 'down': ('{n}% less than before', 'pehle se {n}% kam', 'पहले से {n}% कम'),
 }
@@ -84,7 +85,7 @@ def make_plan(facts, lang='hinglish'):
 
     facts: now (India time); off = kinds that are switched off; low = [{id, name, left, out, since}];
     goods = [{id, name, left, date}]; owing = [{id, name, amount, since}]; day / week / month =
-    {sales, bills, profit, given, got, before} or None (staff mode, or not known yet).
+    {sales, bills, profit (what is left), spent, given, got, before} or None (staff mode, or not known yet).
     """
     column, now, off = LANGS.get(lang, 1), facts['now'], facts['off']
     today, out = now.date(), []
@@ -152,8 +153,8 @@ def make_plan(facts, lang='hinglish'):
             change = round((d['sales'] - d['before']) / d['before'] * 100)
             if change:
                 parts.append(w('up' if change > 0 else 'down', n=abs(change)))
-        if d['profit']:
-            parts.append(w('profit' if d['profit'] > 0 else 'loss', rs=rupees(abs(d['profit']))))
+        if d['profit'] or d.get('spent'):
+            parts.append(w('loss' if d['profit'] < 0 else 'profit', rs=rupees(abs(d['profit']))) + (' ' + w('spent', rs=rupees(d['spent'])) if d.get('spent') else ''))
         parts += [w(k, rs=rupees(d[k])) for k in ('given', 'got') if d.get(k)]
         add(kind, day, at, 'report', w(kind, rs=rupees(d['sales'])) if d['bills'] else w('day_none'), ' · '.join(parts if d['bills'] else parts[1:]),
             link, short=w(kind + '_short'), wait=True)
