@@ -1,18 +1,13 @@
-# Render Blueprint: deploys the Flask app AND a PostgreSQL database.
+# Render Blueprint: deploys the Flask app. The database is NOT on Render.
 #
-# !!! BEFORE REAL SHOPS USE THIS !!!
-# Render deletes a FREE database: it expires 30 days after it was created and
-# is removed 14 days later - with every bill and udhar entry in it. The free
-# plan is only for trying the app. Before the first real shop, move to Neon
-# (free, does not expire), or choose a paid plan here. Both: DEPLOY.md.
+# Render's free database closes 30 days after it was created and is deleted 14
+# days later, with every bill and udhar entry in it (this happened to us in
+# December 2026: nobody could sign in). So no database is listed here - Render
+# would make a new free one at every sync. Use a free Neon project, which does
+# not expire: DEPLOY.md.
 #
-# Without DATABASE_URL the app uses the database below, so it also starts
-# without Neon. Deploy: push to GitHub, then in Render click "New +" ->
-# "Blueprint" and pick this repo.
-databases:
-  - name: kirana-konnect-db
-    plan: free   # <- change before real use (see the warning above)
-
+# Deploy: push to GitHub, then in Render click "New +" -> "Blueprint", pick this
+# repo and paste the Neon address when it asks for DATABASE_URL.
 services:
   - type: web
     name: kirana-konnect
@@ -29,12 +24,6 @@ services:
       # sync: false = Render keeps what is there and never puts the old one back.
       - key: DATABASE_URL
         sync: false
-      # Render's own free database. While DATABASE_URL is another, still empty
-      # one, the start copies every shop from here (move_database.py).
-      - key: OLD_DATABASE_URL
-        fromDatabase:
-          name: kirana-konnect-db
-          property: connectionString
       # A second database (another free Neon project), typed in the dashboard:
       # every shop is copied there once a day (daily_backup.py, DEPLOY.md).
       - key: BACKUP_DATABASE_URL
