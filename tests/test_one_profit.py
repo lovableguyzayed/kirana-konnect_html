@@ -51,10 +51,14 @@ def test_staff_sees_none_of_it(shop):
 def test_words_of_the_message():
     from test_phone_alerts import plan
     day = {'sales': 500, 'bills': 1, 'profit': -140, 'spent': 200, 'given': 0, 'got': 0}
-    assert plan(day=day)[0]['text'] == '1 bill · Nuksan ₹140 (kharcha ₹200 ghata kar)'
+    # The rent is no loss of this day: the two stand side by side.
+    assert plan(day=day)[0]['text'] == '1 bill · Munafa ₹60 · Kharcha ₹200'
+    assert plan(day=dict(day, profit=-230))[0]['text'] == '1 bill · Nuksan ₹30 · Kharcha ₹200'
+    assert plan(day=dict(day, profit=-140, spent=0))[0]['text'] == '1 bill · Nuksan ₹140'
+    assert plan(day=dict(day, profit=140))[0]['text'] == '1 bill · Munafa ₹140 (kharcha ₹200 ghata kar)'
     assert plan(day=dict(day, profit=0, spent=60))[0]['text'] == '1 bill · Munafa ₹0 (kharcha ₹60 ghata kar)'
     assert plan(day=dict(day, profit=60, spent=0))[0]['text'] == '1 bill · Munafa ₹60'
-    assert all(len(v) == 3 for v in (phone_alerts.WORDS['spent'], phone_alerts.WORDS['profit']))
+    assert all(len(v) == 3 for v in (phone_alerts.WORDS['spent'], phone_alerts.WORDS['cost'], phone_alerts.WORDS['profit']))
 
 
 def test_the_pdf(shop):

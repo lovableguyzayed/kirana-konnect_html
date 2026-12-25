@@ -341,7 +341,7 @@
 
     KK.go = go; KK.back = back; KK.again = function () { again(); }; KK.within = within;
     KK.page = function () { return running || current; };
-    KK.path = function () { return current ? current.url.pathname : location.pathname; };
+    KK.path = function (whole) { var u = current ? current.url : location; return u.pathname + (whole ? u.search : ''); };
     KK.isOpen = function (page) { return !page || page === current; };
     // The shop itself changed (its name, UPI, GST...): screens that know the old one start anew.
     KK.reset = function () { all.slice().forEach(function (p) { if (p !== current) drop(p); }); if (current) setTimeout(warm, 1500); };

@@ -604,10 +604,10 @@
     function backOnline() { if (used) { used = false; strip(); } }
     function recount(list) { count = list.length; bad = list.filter(function (e) { return e.error; }).length; strip(); window.dispatchEvent(new Event('kk-waiting')); }
     var WORKS = /^\/(dashboard|cart|pending-credits|customer-ledger|inventory|receipt)$/;
-    var KEPT = { '/refill-stock': 'Goods that came are kept on this phone.', '/khata': 'Expenses are kept on this phone.' };
+    var KEPT = { '/refill-stock': 'Goods that came are kept on this phone.', '/khata?tab=kharcha': 'Expenses are kept on this phone.' };
     function strip(busy) {
         if (!document.body) return;
-        var b = document.getElementById('kk-offline'), off = used || navigator.onLine === false, path = KK.path ? KK.path() : location.pathname;
+        var b = document.getElementById('kk-offline'), off = used || navigator.onLine === false, path = KK.path ? KK.path() : location.pathname, keeps = KEPT[path] || (KK.path && KEPT[KK.path(true)]);
         if (!off && !count) { if (b) b.remove(); return; }
         if (!b) {
             b = document.createElement('button'); b.type = 'button'; b.id = 'kk-offline'; b.setAttribute('data-raw', '');
@@ -617,7 +617,7 @@
         b.className = off ? 'off' : bad ? 'bad' : '';
         var n = count === 1 ? t('1 entry is only on this phone.') : t('{n} entries are only on this phone.', { n: count });
         var off1 = navigator.onLine === false ? 'No internet.' : 'The server is not answering yet.';
-        b.innerHTML = KK.icon(off ? 'wifi' : 'note') + '<span>' + esc(off ? (!count && KEPT[path] ? t(off1) + ' ' + t(KEPT[path]) : count ? t(off1) + ' ' + n : navigator.onLine === false ? t(WORKS.test(path) ? 'No internet. Bills and udhar are kept on this phone.' : 'No internet. Changes here cannot be saved.') :
+        b.innerHTML = KK.icon(off ? 'wifi' : 'note') + '<span>' + esc(off ? (!count && keeps ? t(off1) + ' ' + t(keeps) : count ? t(off1) + ' ' + n : navigator.onLine === false ? t(WORKS.test(path) ? 'No internet. Bills and udhar are kept on this phone.' : 'No internet. Changes here cannot be saved.') :
                 t(WORKS.test(path) ? 'The server is not answering yet. Bills and udhar are kept on this phone.' : 'The server is not answering yet. Changes here cannot be saved.')) :
             busy === true ? t('Sending...') : bad ? n + ' ' + t('Please look at them.') : n) + '</span>' + (count ? '<b>' + esc(t('See')) + '</b>' : '');
     }
@@ -684,14 +684,15 @@
         return read('sent').then(function (r) { var s = ((r && r.data) || []).filter(function (x) { return 'new-' + x.key === id && x.customer; })[0]; return s ? s.customer : null; });
     }
 
-    // Another screen is open now (screens.js).
+    // Another screen is open now (screens.js), or another tab of it.
+    function again() { if (document.getElementById('kk-offline')) strip(); }
     function moved() {
-        if (document.getElementById('kk-offline')) strip();
+        again();
         if (Date.now() - sureAt < 60000 || document.hidden) return;
         sureAt = Date.now(); var mine = status();
         read('me').then(function (rec) { return mine.then(function (me) { sure = mine; if (me.authenticated) KK.me = mine; if (rec) compare(mine, rec); if (rec && JSON.stringify(rec.data) !== JSON.stringify(me)) KK.reset(); }); }).catch(goneOffline);
     }
-    KK.offline = { EVENT: EVENT, realCustomer: realCustomer, turn: function () { return turn; }, moved: moved, ahead: ahead, me: function () { return sure.catch(function () { return KK.me; }); }, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, look: one, online: backOnline, timed: timed,
+    KK.offline = { EVENT: EVENT, realCustomer: realCustomer, turn: function () { return turn; }, moved: moved, strip: again, ahead: ahead, me: function () { return sure.catch(function () { return KK.me; }); }, kept: kept, keep: keep, get: get, save: save, addCustomer: addCustomer, isNew: isNew, realId: realId, sync: sync, changed: changed, bill: bill, look: one, online: backOnline, timed: timed,
         waiting: function () { return KK.me.then(function (me) { return waiting(me.shop_id); }).catch(function () { return []; }); },
         // Account deleted: nothing of that shop stays. Another shop's waiting entries are not touched.
         forget: function (phone) {

@@ -92,7 +92,7 @@
                 <label for="ref">UPI number / note <span class="muted">(optional)</span></label><input id="ref" maxlength="50" autocomplete="off">
             </div>
             <div id="m-split" hidden>
-                <h2>Mixed payment</h2>
+                <h2>How much in which way?</h2>
                 <p class="hint" id="s-says" data-raw role="status"></p>
                 <div class="two"><div><label for="s-cash">Cash (₹)</label><input id="s-cash" inputmode="decimal" autocomplete="off"></div>
                 <div><label for="s-online">UPI (₹)</label><input id="s-online" inputmode="decimal" autocomplete="off"></div></div>
@@ -112,7 +112,7 @@
         <button type="button" data-m="cash" aria-pressed="true">Cash</button>
         <button type="button" data-m="online" aria-pressed="false">UPI</button>
         <button type="button" data-m="credit" aria-pressed="false">Udhar</button>
-        <button type="button" data-m="split" aria-pressed="false">Mixed</button>
+        <button type="button" data-m="split" aria-pressed="false">Cash + UPI</button>
     </div>
     <div class="two"><div class="sum"><span class="muted" id="total-for" data-raw></span><b data-raw id="total"></b></div>
         <button type="button" class="btn" id="make">{{ icon('check') }}Make bill</button></div>
@@ -199,7 +199,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         else if (m === 'online' || m === 'split') $('pay').scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
     const gstKind = KK.segment($('gst-kind'), 'g', g => { if (extra.fix) remember('gst', '', g); paint(); });
-    // Mixed payment: extra.rest is the one that nobody typed. It gets what is left of the
+    // Paid in more than one way: extra.rest is the one that nobody typed. It gets what is left of the
     // total, also when the bill changes later. Udhar only when the shopkeeper says so.
     const PARTS = { cash: 's-cash', online: 's-online', credit: 's-credit' }, amount = id => num($(id).value) || 0;
     function split() {
@@ -209,11 +209,13 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         for (const k in PARTS) p[k] = PARTS[k] !== extra.rest ? amount(PARTS[k]) : any ? left : 0;
         return Object.assign(p, { any, left });
     }
+    const waysOf = p => [['cash', 'Cash'], ['online', 'UPI'], ['credit', 'Udhar']].filter(x => p.any && p[x[0]] > 0.004).map(x => t(x[1])).join(' + ') || t('Cash + UPI');
     function paintSplit() {
         const p = split(), over = p.left < -0.004;
         $(extra.rest).value = p.any ? String(Math.max(p.left, 0)) : '';
         for (const k in PARTS) $(PARTS[k]).classList.toggle('rest', p.any && PARTS[k] === extra.rest);
         $('s-owe').setAttribute('aria-pressed', extra.rest === 's-credit'); $('s-owe').className = 'btn ' + (extra.rest === 's-credit' ? 'picked' : 'line-b');
+        if (customer) $('total-for').textContent = waysOf(p) + ' · ' + customer.name;
         $('s-says').className = over ? 'err' : 'hint'; $('s-says').textContent = over ? t('Too much by {amount}', { amount: inr(-p.left) }) : t('Write one amount. The rest goes into the other one by itself.');
     }
     // The amount typed last is the one that stays; the one next to it gives way.
@@ -282,7 +284,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     let qrFor = '';
     function paintPay() {
         const m = mode(), s = sums(), who = customer && (m === 'credit' || m === 'split') ? customer.name : '';
-        $('total-for').textContent = who ? t(m === 'credit' ? 'Udhar' : 'Mixed') + ' · ' + who : t('Total'); $('total-for').className = 'muted' + (who ? ' out' : '');
+        $('total-for').textContent = who ? (m === 'credit' ? t('Udhar') : waysOf(split())) + ' · ' + who : t('Total'); $('total-for').className = 'muted' + (who ? ' out' : '');
         $('pay').hidden = m !== 'online' && m !== 'split';
         $('m-online').hidden = m !== 'online'; $('m-split').hidden = m !== 'split';
         if (m === 'split') paintSplit();

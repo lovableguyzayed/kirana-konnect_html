@@ -14,7 +14,7 @@ tick karo. Pehle **sample data** ya ek test dukaan par karo.
 - [ ] Home: aaj ki bikri dikhe. 5 bade tab: Home, Stock, Scan, Bill, Udhar.
 - [ ] **Naya bill** -> saaman ka naam likho -> jodo -> Cash -> bill bane, stock kam ho.
 - [ ] Khula saaman: "₹20 ka" likho -> wazan apne aap nikle.
-- [ ] Aadha-aadha: 100 cash + 90 UPI + baaki udhar -> udhar me sirf baaki rakam jude.
+- [ ] Cash + UPI: 100 cash + 90 UPI + baaki udhar -> udhar me sirf baaki rakam jude.
 - [ ] **Udhar likho**: bina bill ke, sirf naam aur rakam se (mobile number zaroori nahi).
 - [ ] **Paisa mila** -> udhar kam ho; galat likha ho to entry daba kar hatao.
 - [ ] Bill cancel -> stock wapas, udhar aur aaj ki bikri kam.

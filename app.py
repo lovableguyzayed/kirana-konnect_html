@@ -454,7 +454,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-26-one-tap"
+APP_VERSION = "2026-12-26-five-small"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -2840,6 +2840,11 @@ def get_dashboard_stats():
     profit, unknown = _profit_between(start, end) if owner else (None, None)
     before, _ = _profit_between(start - timedelta(days=1), start) if owner else (None, None)
     spent = _expenses_between(start, end) if owner else None
+    # The rent of a month is no loss of one day: then Home also says how the month stands.
+    month = None
+    if owner and spent and profit < spent:
+        first = ist_day_start_utc(today.replace(day=1))
+        month = _profit_between(first, end)[0] - _expenses_between(first, end)
     balances = [v for v in udhar_balances().values() if v > 0.004]
     back = db.session.query(total(Payment.amount)).filter(
         Payment.created_at >= start, Payment.created_at < end, _live_udhar_payment()).scalar()
@@ -2848,6 +2853,7 @@ def get_dashboard_stats():
         'today_profit': profit,  # from goods
         'today_expenses': spent,
         'today_net': r(profit - spent) if owner else None,
+        'month_net': None if month is None else r(month),
         'sales_without_cost': unknown,
         'profit_growth': None if not owner else round((profit - before) / before * 100, 1) if before > 0 else 0,
         'actual_cost': None if not owner else r(r(sales) - profit - unknown),
@@ -3239,14 +3245,16 @@ def _staff_cut(items, products, subtotal, discount):
         normal += _sold_units(it, p) * rate * (100 - _shelf_offer(p)) / 100
     return round(normal + own - (subtotal - discount), 2), round((normal + own) * staff_discount_limit() / 100 + 1, 2)
 
-def tell_owner_about_staff():
-    """One alert a day: how much was given below the normal price in staff mode."""
-    start = ist_day_start_utc(ist_today())
+def tell_owner_about_staff(made):
+    """One alert a day: how much was given below the normal price in staff mode. made = when the
+    bill was made: one that waited on a phone over midnight belongs to the day before."""
+    start = ist_day_start_utc(to_ist(made).date())
+    end = start + timedelta(days=1)
     bills, rupees = db.session.query(db.func.count(Bill.id), db.func.sum(Bill.staff_cut)).filter(
-        Bill.created_at >= start, Bill.staff_cut.isnot(None), Bill.payment_status != 'cancelled').one()
-    note = Notification.query.filter(Notification.type == 'staff', Notification.created_at >= start).first()
+        Bill.created_at >= start, Bill.created_at < end, Bill.staff_cut.isnot(None), Bill.payment_status != 'cancelled').one()
+    note = Notification.query.filter(Notification.type == 'staff', Notification.created_at >= start, Notification.created_at < end).first()
     if note is None:
-        note = Notification(type='staff', priority='high', title='', message='')
+        note = Notification(type='staff', priority='high', title='', message='', created_at=made)
         db.session.add(note)
     note.title, note.message, note.is_read = f'{bills} bills, {rupees or 0:g} rupees', '', False
     db.session.commit()
@@ -3446,7 +3454,7 @@ def save_bill(data):
     # Selling stock may have pushed products under their reorder level.
     try:
         if cut and cut[0] >= 1:
-            tell_owner_about_staff()
+            tell_owner_about_staff(bill.created_at)
         check_low_stock([p.id for p in products if p is not None])
     except Exception as check_error:
         db.session.rollback()
@@ -4426,7 +4434,7 @@ BILL_WORDS = {
     'Walk-in Customer': ('Walk-in Customer', 'Aam grahak', 'आम ग्राहक'), 'Saaman': ('Items', 'Saaman', 'सामान'), 'Owner': ('Owner', 'Malik', 'मालिक'), 'Staff': ('Staff', 'Staff', 'स्टाफ़'),
     'Cashier': ('Cashier', 'Cashier', 'कैशियर'), 'Helper': ('Helper', 'Helper', 'हेल्पर'), 'Manager': ('Manager', 'Manager', 'मैनेजर'),
     'cash': ('Cash', 'Cash', 'नकद'), 'credit': ('Udhar', 'Udhar', 'उधार'), 'online': ('UPI / online', 'UPI / online', 'UPI / ऑनलाइन'), 'upi': ('UPI', 'UPI', 'UPI'),
-    'card': ('Card', 'Card', 'कार्ड'), 'split': ('Part payment', 'Aadha-aadha', 'आधा-आधा'),
+    'card': ('Card', 'Card', 'कार्ड'), 'split': ('Part payment', 'Cash + UPI', 'नकद + UPI'),
     'paid': ('PAID', 'PAISA MILA', 'पैसा मिला'), 'pending': ('UDHAR', 'UDHAR', 'उधार'), 'partial': ('PART PAID', 'KUCH BAAKI', 'कुछ बाकी'), 'cancelled': ('CANCELLED', 'CANCEL', 'रद्द')}
 
 @app.route('/api/bills/<bill_number>/pdf')
@@ -4489,11 +4497,14 @@ def bill_pdf(bill_number):
     customer_name = bill.customer.name if bill.customer else (bill.customer_name or 'Walk-in Customer')
     customer_name = w(customer_name, True) if customer_name == 'Walk-in Customer' else pdf_text(customer_name, True)
     customer_phone = f"+91 {bill.customer.phone}" if bill.customer and bill.customer.phone else ''
+    # Paid in more than one way: say which ones, "Cash + Udhar".
+    ways = [BILL_WORDS[k][column] for k, amount in (('cash', bill.cash_amount), ('upi', bill.online_amount), ('credit', bill.credit_amount)) if amount]
+    paid_by = pdf_text(' + '.join(ways)) if bill.payment_mode == 'split' and ways else w(bill.payment_mode)
     meta = Table([
         [Paragraph(w(k), label) for k in ('customer', 'date', 'payment')],
         [Paragraph(f"<b>{customer_name}</b><br/>{pdf_text(customer_phone)}", value),
          Paragraph(ist_str(bill.created_at, '%d/%m/%Y, %I:%M %p'), value),
-         Paragraph(f"{w(bill.payment_mode)} &bull; "
+         Paragraph(f"{paid_by} &bull; "
                    f"<font color='{'#2E7D32' if bill.payment_status == 'paid' else '#C62828'}'>"
                    f"<b>{w(bill.payment_status, True)}</b></font>", value)],
     ], colWidths=[3.0 * inch, 2.05 * inch, 2.05 * inch])

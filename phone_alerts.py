@@ -58,6 +58,7 @@ WORDS = {
     'month': ("Last month's sales: {rs}", 'Pichhle mahine ki bikri {rs}', 'पिछले महीने की बिक्री {rs}'), 'month_short': ("Last month's report is ready", 'Pichhle mahine ka hisaab taiyar hai', 'पिछले महीने का हिसाब तैयार है'),
     'bills1': ('1 bill', '1 bill', '1 बिल'), 'bills': ('{n} bills', '{n} bill', '{n} बिल'),
     'profit': ('Profit {rs}', 'Munafa {rs}', 'मुनाफ़ा {rs}'), 'loss': ('Loss {rs}', 'Nuksan {rs}', 'नुक़सान {rs}'),
+    'cost': ('Expenses {rs}', 'Kharcha {rs}', 'खर्चा {rs}'),
     'spent': ('(after expenses of {rs})', '(kharcha {rs} ghata kar)', '(खर्चा {rs} घटाकर)'),
     'given': ('Udhar given {rs}', 'Udhar diya {rs}', 'उधार दिया {rs}'), 'got': ('Udhar received {rs}', 'Udhar wapas aaya {rs}', 'उधार वापस आया {rs}'),
     'up': ('{n}% more than before', 'pehle se {n}% zyada', 'पहले से {n}% ज़्यादा'), 'down': ('{n}% less than before', 'pehle se {n}% kam', 'पहले से {n}% कम'),
@@ -153,7 +154,12 @@ def make_plan(facts, lang='hinglish'):
             change = round((d['sales'] - d['before']) / d['before'] * 100)
             if change:
                 parts.append(w('up' if change > 0 else 'down', n=abs(change)))
-        if d['profit'] or d.get('spent'):
+        # The rent of a month is no loss of one day: that day the two are told side by side.
+        apart = kind == 'day' and d.get('spent') and d['profit'] < 0
+        if apart:
+            goods = round(d['profit'] + d['spent'], 2)
+            parts += [w('loss' if goods < 0 else 'profit', rs=rupees(abs(goods))), w('cost', rs=rupees(d['spent']))]
+        elif d['profit'] or d.get('spent'):
             parts.append(w('loss' if d['profit'] < 0 else 'profit', rs=rupees(abs(d['profit']))) + (' ' + w('spent', rs=rupees(d['spent'])) if d.get('spent') else ''))
         parts += [w(k, rs=rupees(d[k])) for k in ('given', 'got') if d.get(k)]
         add(kind, day, at, 'report', w(kind, rs=rupees(d['sales'])) if d['bills'] else w('day_none'), ' · '.join(parts if d['bills'] else parts[1:]),

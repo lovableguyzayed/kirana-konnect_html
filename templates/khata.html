@@ -118,7 +118,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     const tabs = [...document.querySelectorAll('[role=tab]')], TABS = ['galla', 'kharcha', 'supplier']; let open;
     function show(name) {
         tabs.forEach(b => { b.setAttribute('aria-selected', String(b.dataset.tab === name)); if (b.dataset.tab === name) $('title').textContent = b.textContent; }); TABS.forEach(x => { $('tab-' + x).hidden = x !== name; });
-        open = name; history.replaceState(null, '', '/khata?tab=' + name); load[name]();
+        open = name; history.replaceState(null, '', '/khata?tab=' + name); KK.offline.strip(); load[name]();
     }
     tabs.forEach(b => { b.onclick = () => show(b.dataset.tab); });
     const start = new URLSearchParams(location.search).get('tab'); show(TABS.includes(start) ? start : 'galla');

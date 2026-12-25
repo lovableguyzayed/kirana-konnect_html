@@ -58,9 +58,9 @@ Pehle net chalu rakh kar app ek baar kholo (Home aur Stock), phir phone ka inter
 | 5 | App poori band karke kholo, phir internet chalu karo | "entry server par save ho gayi", patti gayab |
 | 6 | Saaman ka stock aur Kharcha dekho | Stock = pehle + aaya − bika. Kharcha ek hi baar |
 
-## A1e. Aadha-aadha paisa (Cash + UPI + udhar)
+## A1e. Paisa do tarah se (Cash + UPI + udhar)
 
-₹1,550 ka bill banao aur niche "Aadha-aadha" dabao.
+₹1,550 ka bill banao aur niche "Cash + UPI" dabao.
 
 | # | Kya karo | Kya dikhna chahiye |
 |---|---|---|
@@ -120,6 +120,16 @@ Do grahak banao: "Test Anil" (number ke saath, ₹100 udhar) aur "Test Anil B" (
 | 6 | Expired saaman dhundkar dabao | Khidki, laal me "expire" ki tareekh. Apne aap nahi judta |
 | 7 | Stock 0 wala saaman dabao | Judta hai, patti me laal "Stock: 0" |
 | 8 | Khali bill me ek saaman jaldi-jaldi 2 baar dabao | Sirf 1 juda, bill apne aap nahi bana |
+
+## A1j. Paanch chhote sudhar
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Kharcha me "Test" ₹8,000 likho, Home kholo | "Aaj saaman se munafa" aur "Aaj ka kharcha" alag, laal nuksaan nahi. Phir kharcha hata do |
+| 2 | Bill me "Cash + UPI" dabao, grahak chuno, "Baaki udhar me" dabao | Total ke upar "Cash + Udhar · naam" |
+| 3 | Airplane mode, phir Galla, Kharcha, Thok wale teeno tab dabao | Sirf Kharcha par "phone me save hoga" |
+| 4 | Madad page > "Galat bill ban gaya?" | "Bill sudharo" ka tareeka |
+| 5 | Staff mode me raat 12 se pehle bina internet chhoot wala bill, internet 12 ke baad | Malik ki Notification me kal ki tareekh ke saath |
 
 ## A2. Offer
 

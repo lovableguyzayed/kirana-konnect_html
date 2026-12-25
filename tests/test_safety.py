@@ -80,7 +80,9 @@ def test_staff_cannot_give_the_shop_away(shop):
     shop.post('/api/notifications/mark-all-read')
     assert shop.post('/api/staff-mode/unlock', json={'pin': '4321'}).status_code == 200
     alerts = [n for n in shop.get('/api/notifications').get_json()['notifications'] if n['type'] == 'staff']
-    assert [n['title'] for n in alerts] == ['2 bills, 360 rupees']
+    # Two alerts in the first minutes after midnight: the late bill belongs to the day before.
+    told = [n['title'].split() for n in alerts]
+    assert (sum(int(x[0]) for x in told), sum(float(x[2]) for x in told)) == (2, 360)
     assert shop.get('/api/bills/' + small.get_json()['bill_number']).get_json()['staff_cut'] == 60
 
 
