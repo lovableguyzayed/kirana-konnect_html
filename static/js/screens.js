@@ -22,8 +22,8 @@
     'use strict';
     // The same lists as in sw.js (tests/test_instant.py compares them).
     var SCREENS = ['/dashboard', '/inventory', '/cart', '/pending-credits', '/receipt', '/product-details', '/bills', '/refill-stock',
-        '/add-item', '/low-stock', '/expiry-alert', '/notifications', '/ready-items', '/profile', '/sales-report', '/khata', '/staff'];
-    var OWNER = ['/profile', '/sales-report', '/khata', '/staff'];
+        '/add-item', '/low-stock', '/expiry-alert', '/notifications', '/ready-items', '/profile', '/sales-report', '/khata', '/staff', '/offers'];
+    var OWNER = ['/profile', '/sales-report', '/khata', '/staff', '/offers'];
     var SAME = { '/customer-ledger': '/pending-credits', '/product-details-weight': '/product-details', '/refill-stock-weight': '/refill-stock' };
     var TABS = ['/dashboard', '/inventory', '/cart', '/pending-credits'], HOME = TABS[0];
     var FRESH = 10000;   // shown again sooner than this, and nothing changed: the server is not asked again
@@ -58,6 +58,7 @@
         // ready says so first (page.next); one that was left long ago is not asked.
         function lead(to, o) { if (page === current) go(to, o); else page.next = to; }
         page.document = {
+            createElement: function (name) { return document.createElement(name); },
             getElementById: function (id) { return root.querySelector('#' + CSS.escape(id)) || (/^kk-/.test(id) ? document.getElementById(id) : null); },
             querySelector: function (q) { return root.querySelector(q); }, querySelectorAll: function (q) { return root.querySelectorAll(q); },
             addEventListener: listen(document), get activeElement() { return document.activeElement || document.body; }

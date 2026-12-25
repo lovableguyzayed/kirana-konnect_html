@@ -48,7 +48,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     $('share').onclick = () => {
         const on = soon().filter(p => p.offer_percent);
         if (!on.length) { KK.toast('Set an offer on at least one item first.', 'error'); return; }
-        KK.whatsapp('', `🎉 ${shop.shop_name || 'Hamari dukaan'} - Aaj ke OFFER!\n\n${on.map(p => `• ${p.name}: ${inr(p.sell_price)} → *${inr(price(p))}*${KKItems.per(p)} (${p.offer_percent}% OFF)`).join('\n')}\n\nStock khatam hone se pehle le jaiye. 🙏`);
+        KK.go('/offers?to=all');
     };
     load();
     window.addEventListener(KK.offline.EVENT, load);

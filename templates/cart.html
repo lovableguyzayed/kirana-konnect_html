@@ -13,7 +13,7 @@
         .ln .mid { flex: 1; min-width: 0; } .ln .t { display: block; font-weight: 700; line-height: 1.3; } .ln .sum { font-weight: 800; white-space: nowrap; }
         .ln .do { display: flex; align-items: center; gap: 8px; } .ln .do .btn { flex: 1; min-width: 0; margin: 0; min-height: 48px; font-size: 15px; padding: 4px 2px; gap: 6px; white-space: nowrap; }
         .ln .do .ib { border: 1.5px solid var(--edge); border-radius: 12px; color: var(--red); font-size: 17px; flex: 0 0 auto; }
-        .ln .st button:disabled { opacity: .35; }
+        .ln .st button:disabled { opacity: .35; } .ln .sum { text-align: right; line-height: 1.25; } .ln .sum .was { display: block; } .ln .tagx { margin-top: 3px; }
         @media (max-width: 350px) { .ln { padding-left: 10px; padding-right: 10px; } .ln .do { gap: 6px; } .ln .do .btn .i { display: none; } .ln .st span { min-width: 54px; } .ln .st button, .ln .do .ib { width: 44px; min-width: 44px; } }
         .ln .st { display: flex; align-items: center; } .ln .st button { width: 48px; height: 48px; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; font-size: 22px; font-weight: 700; }
         .ln .st span { min-width: 64px; text-align: center; font-weight: 700; }
@@ -53,7 +53,10 @@
             <button type="button" class="btn line-b" id="gst-open" aria-expanded="false">{{ icon('note') }}<span id="gst-now">GST</span></button>
             <button type="button" class="btn line-b" id="dates" aria-pressed="false">{{ icon('calendar') }}<span>MFG / EXP date</span></button></div>
         <section class="card" id="disc" hidden style="margin:10px 0 0"><h2>Offer / Discount on this bill</h2>
-            <div class="two"><div><label for="d-rs" style="margin-top:0">In rupees (₹)</label><input id="d-rs" inputmode="decimal" autocomplete="off"></div>
+            <label for="d-code">Offer code of the customer</label><input id="d-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" placeholder="e.g. DAHI20" style="text-transform:uppercase">
+            <div class="chips wrap" id="codes" data-raw hidden style="margin-top:8px"></div>
+            <p class="note" id="code-says" data-raw role="status" hidden></p>
+            <span class="lbl">Or your own discount</span><div class="two"><div><label for="d-rs" style="margin-top:0">In rupees (₹)</label><input id="d-rs" inputmode="decimal" autocomplete="off"></div>
                 <div><label for="d-pct" style="margin-top:0">In percent (%)</label><input id="d-pct" inputmode="decimal" autocomplete="off"></div></div></section>
         <section class="card" id="gst-box" hidden style="margin:10px 0 0">
             <label class="tick"><input type="checkbox" id="gst"> <span>GST bill</span></label>
@@ -109,11 +112,11 @@
 <script>
 KK.screen(function ({ KK, document, window, location, finish }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty, num, round } = KK;
-    let items = KKCart.read(), stock = {}, all = [], shop = {}, customer = KKCart.part('customer'), saving = false, best = [];
+    let items = KKCart.read(), stock = {}, all = [], codes = null, shop = {}, customer = KKCart.part('customer'), saving = false, best = [];
     const kept = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
     // Offer, GST % and way of paying chosen for this bill: still there after another
     // screen, a phone call or the app being closed.
-    const typed = ['d-rs', 'd-pct', 'g-pct', 's-cash', 's-online'];
+    const typed = ['d-code', 'd-rs', 'd-pct', 'g-pct', 's-cash', 's-online'];
     let extra = KKCart.part('extra') || {};
     function keepTyped() { typed.forEach(id => { if (id !== 'g-pct' || shop.shop_id) extra[id] = $(id).value; }); extra.mode = mode(); KKCart.part('extra', extra); }
     function startOver() {
@@ -128,17 +131,38 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     // The GST % typed here counts for the whole bill; empty = the % saved with each item.
     const typedRate = () => { const r = num($('g-pct').value); return r >= 0 ? Math.min(round(r), 100) : null; };
     const rateOf = x => { const r = typedRate() ?? (stock[x.product_id] || {}).gst_rate; return r == null ? 0 : r; };
+    // What the typed offer code gives. offs = rupees off per line by the offers that
+    // everybody gets; a code for one item replaces them there when it gives more.
+    // Not used: why = the reason, shown under the box and before the bill is made.
+    function byCode(offs, sub) {
+        const code = $('d-code').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (!code) return null;
+        const o = codes && codes.find(x => x.code === code), no = why => ({ code, why });
+        if (!o) return no(codes ? t('This offer code does not exist or was stopped') : t('Loading...'));
+        if (o.ends_on && o.ends_on < new Date(Date.now() + 198e5).toISOString().slice(0, 10)) return no(t('This offer code is over'));
+        const mine = o.product_id ? items.map((x, i) => i).filter(i => !items[i].custom && !items[i].own_rate && String(items[i].product_id) === String(o.product_id)) : [];
+        if (o.product_id && !mine.length) return no(t('This code is for {name}. It is not in the bill.', { name: (stock[o.product_id] || {}).name || '?' }));
+        const base = round(o.product_id ? mine.reduce((s, i) => s + items[i].price, 0) : sub - offs.reduce((s, v) => s + v, 0));
+        if (o.min_total && base < o.min_total - 0.004) return no(o.product_id ? t('Buy {name} for {amount} more, then this code works.', { name: stock[o.product_id].name, amount: inr(o.min_total - base) }) : t('Buy for {amount} more, then this code works.', { amount: inr(o.min_total - base) }));
+        const give = o.percent ? round(base * o.percent / 100) : Math.min(o.rupees, base);
+        if (!o.product_id) return { code, whole: give, gain: give, off: give };
+        const had = mine.reduce((s, i) => s + offs[i], 0);
+        if (give <= had + 0.004) return no(t('The offer that is already on gives more.'));
+        let left = give;
+        mine.forEach((i, n) => { offs[i] = n === mine.length - 1 ? round(left) : round(give * items[i].price / base); left -= offs[i]; });
+        return { code, whole: 0, lines: mine, gain: give - had, off: give };
+    }
     function sums() {
         const sub = round(items.reduce((s, x) => s + x.price, 0));
-        const offer = round(items.reduce((s, x) => s + x.price * offerOf(x) / 100, 0));
+        const offs = items.map(x => round(x.price * offerOf(x) / 100)), code = byCode(offs, sub), whole = code && code.whole || 0;
+        const offer = round(offs.reduce((s, v) => s + v, 0));
         const rs = num($('d-rs').value) || 0, pct = Math.min(num($('d-pct').value) || 0, 100);
-        const own = rs > 0 ? rs : (sub - offer) * pct / 100;
-        const discount = round(Math.min(offer + own, sub)), keep = sub ? (sub - discount) / sub : 0;
+        const own = rs > 0 ? rs : (sub - offer - whole) * pct / 100;
+        const discount = round(Math.min(offer + whole + own, sub)), keep = sub - offer > 0.004 ? (sub - discount) / (sub - offer) : 0;
         const inside = gstKind() !== 'out', gstOn = $('gst').checked && !!shop.gst_number;
-        const gst = gstOn ? round(items.reduce((s, x) => s + x.price * keep * rateOf(x) / (inside ? 100 + rateOf(x) : 100), 0)) : 0;
-        const exact = round(sub - discount + (inside ? 0 : gst)), whole = Math.round(exact + 1e-7), paise = whole > 0 && whole !== exact;
-        const off = paise && $('ro').checked ? round(whole - exact) : 0;
-        return { sub, offer: Math.min(offer, discount), discount, gst, gstOn, inside, paise, off, total: round(exact + off) };
+        const gst = gstOn ? round(items.reduce((s, x, i) => s + (x.price - offs[i]) * keep * rateOf(x) / (inside ? 100 + rateOf(x) : 100), 0)) : 0;
+        const exact = round(sub - discount + (inside ? 0 : gst)), full = Math.round(exact + 1e-7), paise = full > 0 && full !== exact;
+        const off = paise && $('ro').checked ? round(full - exact) : 0;
+        return { sub, offs, offer, code, whole, own: round(Math.max(discount - offer - whole, 0)), discount, gst, gstOn, inside, paise, off, total: round(exact + off) };
     }
     const mode = KK.segment($('mode'), 'm', m => {
         keepTyped(); paintPay();
@@ -167,10 +191,12 @@ KK.screen(function ({ KK, document, window, location, finish }) {
             const loose = KKCart.loose(x), unit = x.unit === 'Ltr' ? 'L' : loose ? 'kg' : '', name = esc(x.custom && x.name === 'Saaman' ? t('Goods') : x.name);
             const d = datesOf(x), when = [d.mfg && 'MFG ' + dmy(d.mfg), d.exp && 'EXP ' + dmy(d.exp)].filter(Boolean).join(' · ');
             // Pieces: − and +. Weight: the same window as when it was added (kg, gram or rupees).
+            // An offer is seen at once: the old amount crossed out, the new one below it.
+            const less = s.offs[i], coded = s.code && s.code.lines && s.code.lines.includes(i);
             const word = !loose || x.custom ? t('Edit') : unit === 'L' ? t('Change litres') : t('Change weight');
             const change = `<button type="button" class="btn line-b" data-edit="${i}">${KK.icon('edit')}${esc(word)}</button>`;
             return `<div class="ln"><button type="button" class="open" data-edit="${i}" aria-label="${esc(t('Change'))} ${name}">${KK.pic(stock[x.product_id])}<span class="mid"><span class="t" data-raw>${name}</span>
-                ${x.custom ? '' : `<span class="muted" data-raw>${qty(x.quantity, unit)} × ${inr(x.unit_price)}${unit ? '/' + unit : ''}${offerOf(x) ? ' · <b class="in">' + esc(t('offer')) + ' ' + offerOf(x) + '%</b>' : ''}</span>`}</span><span class="sum" data-raw>${inr(x.price)}</span></button>
+                ${x.custom ? '' : `<span class="muted" data-raw>${qty(x.quantity, unit)} × ${inr(x.unit_price)}${unit ? '/' + unit : ''}</span>${less ? `<br><span class="tagx g" data-raw>${esc(coded ? t('Code {code} is on', { code: s.code.code }) : t('Offer is on: {n}% off', { n: offerOf(x) }))}</span>` : ''}`}</span><span class="sum" data-raw>${less ? `<s class="was">${inr(x.price)}</s><span class="in">${inr(x.price - less)}</span>` : inr(x.price)}</span></button>
                 ${!datesOn() || x.custom ? '' : `<div class="dates">${when ? `<span data-raw>${when}</span><button type="button" data-nodates="${i}" aria-label="${esc(t('Remove dates'))}">✕ ${esc(t('Remove'))}</button>` : `<button type="button" data-dates="${i}">${esc(t('Write MFG / EXP date'))}</button>`}</div>`}
                 <div class="do">${x.custom || loose ? '' : `<div class="st"><button type="button" data-less="${i}" aria-label="${esc(t('Less'))}"${x.quantity <= 1 ? ' disabled' : ''}>−</button><span data-raw>${qty(x.quantity, unit)}</span><button type="button" data-more="${i}" aria-label="${esc(t('More'))}">+</button></div>`}
                     ${change}<button type="button" class="ib" data-del="${i}" aria-label="${esc(t('Remove'))} ${name}">${KK.icon('trash')}</button></div></div>`;
@@ -183,12 +209,17 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         document.querySelectorAll('#g-chips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === '' ? rate == null : Number(b.dataset.p) === rate));
         $('g-keep-row').hidden = rate == null || !!shop.staff_mode; $('g-keep').checked = rate != null && shop.gst_default === rate;
         $('gst-miss').hidden = !miss; $('gst-miss').textContent = t('{n} items have no GST % set, so 0% is used.', { n: miss });
-        const own = round(s.discount - s.offer), mark = (id, on, text) => { $(id + '-now').textContent = text; $(id + '-open').className = 'btn ' + (on ? 'picked' : 'line-b'); };
-        mark('disc', own > 0.004, own > 0.004 ? t('Discount') + ' −\u2060' + inr(own) : t('Offer / Discount')); mark('gst', s.gstOn, s.gstOn ? 'GST ' + inr(s.gst) : 'GST');
+        const mark = (id, on, text) => { $(id + '-now').textContent = text; $(id + '-open').className = 'btn ' + (on ? 'picked' : 'line-b'); };
+        const extraOff = round(s.own + (s.code && s.code.off || 0)), says = $('code-says');
+        mark('disc', extraOff > 0.004, extraOff > 0.004 ? (s.own ? t('Discount') : s.code.code) + ' −\u2060' + inr(extraOff) : t('Offer / Discount'));
+        says.hidden = !s.code; says.className = 'note' + (s.code && s.code.why ? ' warn' : ''); says.textContent = !s.code ? '' : s.code.why || t('{code} is on: {amount} less', { code: s.code.code, amount: inr(s.code.off) });
+        // Staff type what the customer shows; the owner may tap.
+        $('codes').hidden = !codes || !codes.length || !!shop.staff_mode; $('codes').innerHTML = $('codes').hidden ? '' : codes.slice(0, 8).map(c => `<button type="button" data-code="${esc(c.code)}" aria-pressed="${!!s.code && s.code.code === c.code}">${esc(c.code)}</button>`).join('');
+        mark('gst', s.gstOn, s.gstOn ? 'GST ' + inr(s.gst) : 'GST');
         const pct = rate == null ? '' : ' ' + rate + '%';
         const row = (a, b, c) => `<p class="line"><span>${esc(t(a))}</span><span data-raw class="${c || ''}">${b}</span></p>`;
         $('sum-lines').innerHTML = row(items.length === 1 ? '1 item' : t('{n} items', { n: items.length }), inr(s.sub)) + (s.offer ? row('Offer', '− ' + inr(s.offer), 'in') : '') +
-            (s.discount - s.offer > 0.004 ? row('Discount', '− ' + inr(s.discount - s.offer), 'in') : '') + (s.gstOn ? `<p class="line"><span>${esc(t(s.inside ? 'GST (in the price)' : 'GST') + pct)}</span><span data-raw>${inr(s.gst)}</span></p>` : '');
+            (s.whole ? row(t('Offer') + ' ' + s.code.code, '− ' + inr(s.whole), 'in') : '') + (s.own ? row('Discount', '− ' + inr(s.own), 'in') : '') + (s.gstOn ? `<p class="line"><span>${esc(t(s.inside ? 'GST (in the price)' : 'GST') + pct)}</span><span data-raw>${inr(s.gst)}</span></p>` : '');
         $('ro-row').hidden = !s.paise; $('ro-now').textContent = s.off ? (s.off > 0 ? '+ ' : '− ') + inr(Math.abs(s.off)) : '';
         $('sum-total').textContent = $('total').textContent = inr(s.total);
         paintPay();
@@ -215,8 +246,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         const on = new Set(items.map(x => String(x.product_id))), any = items.length > 0, show = best.filter(p => !on.has(p.id)).slice(0, any ? 12 : 8), box = $('often');
         box.hidden = !show.length; $('often-h').hidden = any || !show.length; $('none').hidden = any || show.length > 0;
         box.className = any ? 'chips' : 'few';
-        box.innerHTML = show.map(p => { const u = p.is_weight_based ? (p.measure === 'ltr' ? 'L' : 'kg') : '';
-            return `<button type="button" data-id="${p.id}">` + (any ? KK.icon('plus') + '&nbsp;' + esc(p.name) : `${KK.pic(p)}<span class="mid"><span class="t">${esc(p.name)}</span><span class="muted">${inr(p.sell_price)}${u ? '/' + u : ''}</span></span>`) + '</button>'; }).join('');
+        box.innerHTML = show.map(p => { return `<button type="button" data-id="${p.id}">` + (any ? KK.icon('plus') + '&nbsp;' + esc(p.name) : `${KK.pic(p)}<span class="mid"><span class="t">${esc(p.name)}</span><span class="muted">${KK.price(p)}</span></span>`) + '</button>'; }).join('');
     }
 
     // ---------------------------------------------------------------- lines
@@ -277,7 +307,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         const q = $('q').value.trim(), box = $('found');
         box.hidden = !q; if (!q) return;
         box.innerHTML = KK.search(q, all, KK.search.item).slice(0, 12).map(p => { const u = p.is_weight_based ? (p.measure === 'ltr' ? 'L' : 'kg') : '';
-            return `<button type="button" class="it" data-id="${p.id}" data-raw>${KK.pic(p)}<span class="mid"><span class="t">${esc(p.name)}</span><span class="muted">${esc(t('Stock'))}: ${qty(p.stock_quantity, u)}</span></span><span class="end">${inr(p.sell_price)}${u ? '/' + u : ''}</span>${KK.icon('plus')}</button>`; }).join('') ||
+            return `<button type="button" class="it" data-id="${p.id}" data-raw>${KK.pic(p)}<span class="mid"><span class="t">${esc(p.name)}</span><span class="muted">${esc(t('Stock'))}: ${qty(p.stock_quantity, u)}</span></span><span class="end">${KK.price(p)}</span>${KK.icon('plus')}</button>`; }).join('') ||
             `<p class="empty" style="padding:18px"><span>${esc(t(all.length ? 'No item with this name' : 'Loading...'))}</span></p><a class="btn sec" style="margin:0 12px 12px;width:auto" href="/add-item?name=${encodeURIComponent($('q').value.trim())}">${KK.icon('plus')}${esc(t('Add new item'))}</a>`;
     }
     $('q').addEventListener('input', find); $('q').addEventListener('focus', find);
@@ -293,23 +323,25 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     function setCustomer(c) { customer = c; KKCart.part('customer', c); paint(); }
     async function chooseCustomer(title) {
         const c = await KKUdhar.pick(title || 'Which customer?', { typedName: mode() !== 'credit' && mode() !== 'split' });
-        if (c) setCustomer({ id: c.id, key: c.key, name: c.name, phone: c.phone, address: c.address, balance: c.balance || 0 });
+        if (c) setCustomer({ id: c.id, key: c.key, name: c.name, phone: c.phone, address: c.address, offers: c.offers, balance: c.balance || 0 });
         else if (!(customer && customer.id) && mode() === 'credit') { mode.set('cash'); keepTyped(); paint(); }
     }
     $('who').onclick = e => {
         if (customer && e.target.closest('#who-end')) { setCustomer(null); if (mode() === 'credit') { mode.set('cash'); keepTyped(); paint(); } } else chooseCustomer();
     };
-    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, key: customer.key, name: c.name, phone: c.phone, address: c.address, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
+    if (customer && customer.id) KK.api('/api/customer/' + customer.id).then(c => setCustomer({ id: c.id, key: customer.key, name: c.name, phone: c.phone, address: c.address, offers: c.offers, balance: c.balance })).catch(e => { if (e.status === 404) setCustomer(null); });
 
     // ---------------------------------------------------------------- discount, GST, staff
     const toggle = (box, button) => { const open = $(box).hidden; $(box).hidden = !open; $(button).setAttribute('aria-expanded', open); return open; };
-    $('disc-open').onclick = () => { if (toggle('disc', 'disc-open')) $('d-rs').focus(); };
+    $('disc-open').onclick = () => { if (toggle('disc', 'disc-open')) $(codes && codes.length ? 'd-code' : 'd-rs').focus(); };
     $('gst-open').onclick = async () => {
         if (shop.gst_number) { if (toggle('gst-box', 'gst-open') && !$('gst').checked) { $('gst').checked = true; $('gst').dispatchEvent(new Event('change')); } return; }
         if (await KK.ask('GST needs your GST number', 'Only a shop with a GST number may add GST to a bill. Save the number once in Shop settings.', 'Open Shop settings')) location.href = '/profile';
     };
+    $('d-code').addEventListener('input', () => { keepTyped(); paint(); });
+    $('codes').addEventListener('click', e => { const b = e.target.closest('[data-code]'); if (b) { $('d-code').value = b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.code; keepTyped(); paint(); } });
     $('d-rs').addEventListener('input', () => { $('d-pct').value = ''; keepTyped(); paint(); }); $('d-pct').addEventListener('input', () => { $('d-rs').value = ''; keepTyped(); paint(); });
-    ['d-rs', 'd-pct', 's-cash', 's-online'].forEach(id => { $(id).value = extra[id] || ''; });
+    ['d-code', 'd-rs', 'd-pct', 's-cash', 's-online'].forEach(id => { $(id).value = extra[id] || ''; });
     if (extra.mode && !(extra.mode === 'credit' && !(customer && customer.id))) mode.set(extra.mode);
     $('g-pct').addEventListener('input', () => { keepTyped(); paint(); });
     $('g-chips').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { $('g-pct').value = b.dataset.p; keepTyped(); paint(); } });
@@ -338,6 +370,8 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         KK.put($('by'), `<option value="Owner">${esc(t('Owner'))}</option>` + d.staff.map(s => `<option${s.name === last ? ' selected' : ''}>${esc(s.name)}</option>`).join(''));
         $('by').onchange = () => { try { localStorage.setItem('kk_bill_by', $('by').value); } catch (e) {} };
     });
+
+    KK.live('/api/offer-codes', d => { codes = d.codes; paint(); }, () => { codes = codes || []; });
 
     // Prices follow the stock list until the shopkeeper changes a line by hand.
     // kept = the list of this phone: enough to search and add, but only the server's
@@ -370,7 +404,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
     function staffOver(s) {
         if (!shop.staff_mode || shop.staff_discount == null) return false;
         const full = items.reduce((n, x) => { const p = x.custom ? null : stock[x.product_id]; return n + (p ? x.quantity * p.sell_price * (100 - (p.offer_percent || 0)) / 100 : x.price); }, 0);
-        return full - (s.sub - s.discount) > full * shop.staff_discount / 100 + 1;
+        return full - (s.sub - s.discount) - (s.code && s.code.gain || 0) > full * shop.staff_discount / 100 + 1;
     }
     function problemText(p) {
         const u = p.unit === 'Ltr' ? 'L' : p.unit === 'kg' ? 'kg' : '';
@@ -383,11 +417,13 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         if (parts && parts.credit < -0.004) { KK.toast('Cash + UPI is more than the total.', 'error'); $('s-cash').focus(); return; }
         if ((m === 'credit' || (parts && parts.credit > 0)) && !(customer && customer.id)) { chooseCustomer('Who is taking udhar?'); return; }
         if (staffOver(s)) { KK.toast(t('Staff can give at most {n}% off. Ask the owner to unlock.', { n: shop.staff_discount }), 'error'); return; }
+        if (s.code && s.code.why && !await KK.ask(t('The code {code} is not used', { code: s.code.code }), s.code.why, 'Make bill without it')) return;
         const body = {
+            offer_code: s.code && !s.code.why ? s.code.code : null, offer_off: s.whole || null,
             customer_id: customer ? customer.id : null, customer_name: customer ? customer.name : null, payment_mode: m,
             subtotal: s.sub, discount_amount: s.discount, tax_amount: s.gst, tax_inclusive: s.gstOn && s.inside, round_off: $('ro').checked ? s.off : null, total_amount: s.total, include_dates: datesOn(),
             split: parts, reference_number: m === 'online' ? $('ref').value.trim() || null : null, generated_by: $('by-box').hidden ? 'Owner' : $('by').value,
-            items: items.map(x => ({ product_id: x.product_id, name: x.name, quantity: x.quantity, unit: x.unit, unit_price: x.unit_price, total_price: x.price, custom: x.custom,
+            items: items.map((x, i) => ({ offer_off: s.offs[i] || null, offer_code: !!(s.code && s.code.lines && s.code.lines.includes(i)), product_id: x.product_id, name: x.name, quantity: x.quantity, unit: x.unit, unit_price: x.unit_price, total_price: x.price, custom: x.custom,
                 weight: KKCart.loose(x) ? x.quantity : null, price_per_kg: KKCart.loose(x) ? x.unit_price : null,
                 gst_rate: s.gstOn ? rateOf(x) : null, hsn_code: (stock[x.product_id] || {}).hsn_code || null, mfg_date: datesOf(x).mfg || null, exp_date: datesOf(x).exp || null }))
         };
@@ -404,7 +440,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
             own = true; KKCart.clear(); finish();
             try { localStorage.removeItem('kk_bill_key'); } catch (e) {}
             KK.go('/receipt?new=1&' + (d.waiting ? 'wait=' + d.waiting : 'bill=' + encodeURIComponent(d.bill_number)), { replace: true });
-        } catch (e) { KK.toast(e.message, 'error'); }
+        } catch (e) { KK.toast(e.message, 'error'); if (e.data && e.data.offer_code) load(); }
         finally { saving = false; $('make').disabled = false; $('make').lastChild.textContent = t('Make bill'); }
     };
     paint();

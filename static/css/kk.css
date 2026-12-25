@@ -93,6 +93,7 @@ button.ph { border: 0; padding: 0; }
 
 .tagx { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 10px; background: #E6EAED; color: #37474F; white-space: nowrap; }
 .tagx.g { background: var(--tint); color: var(--brand-dark); } .tagx.r { background: var(--red-tint); color: var(--red); } .tagx.b { background: var(--blue-tint); color: var(--blue); } .tagx.a { background: var(--amber-tint); color: var(--amber); }
+.was { color: var(--muted); font-weight: 500; font-size: 14px; }
 .void { opacity: .7; } .void .t, .void .end { text-decoration: line-through; }
 .empty { text-align: center; padding: 36px 16px; color: var(--muted); } .empty > .i { width: 44px; height: 44px; fill: #B6C2BC; display: block; margin: 0 auto 10px; }
 /* Something is on its way from the server. Usually it is on this phone and this never

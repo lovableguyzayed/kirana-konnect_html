@@ -136,9 +136,10 @@
     window.KKSell = function (p, options) {
         options = options || {};
         var loose = !!p.is_weight_based, unit = loose ? (p.measure === 'ltr' ? 'L' : 'kg') : '', left = p.stock_quantity || 0;
-        var w = KK.sheet('<form><div class="head">' + KK.pic(p, 'mid') + '<div><h3 data-raw>' + KK.esc(p.name) + '</h3><p class="muted" data-raw>' + KK.inr(p.sell_price) + (unit ? ' / ' + unit : '') + ' · ' +
+        var w = KK.sheet('<form><div class="head">' + KK.pic(p, 'mid') + '<div><h3 data-raw>' + KK.esc(p.name) + '</h3><p class="muted" data-raw>' + KK.price(p) + ' · ' +
             KK.t('Stock') + ': ' + KK.qty(left, unit) + '</p></div></div>' +
             (p.is_expired ? '<p class="note bad">' + KK.t('Expired on') + ' ' + KK.esc(p.expiry_date) + '</p>' : '') +
+            (p.offer_percent ? '<p class="note" style="margin-bottom:0">' + KK.icon('percent') + ' ' + KK.t('Offer is on: {n}% off', { n: p.offer_percent }) + '</p>' : '') +
             (left <= 0 ? '<p class="note warn">' + KK.t('Stock shows 0. You can still sell it.') + '</p>' : '') +
             '<div data-form style="margin-top:12px"></div><p class="err" role="alert"></p>' +
             (options.scanned ? '<button type="submit" class="btn" data-next>' + KK.icon('scan') + KK.t('Add and scan next') + '</button><button type="submit" class="btn line-b" data-add>' + KK.t('Add and see bill') + '</button>'

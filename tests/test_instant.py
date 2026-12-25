@@ -18,7 +18,7 @@ def _list(name):
 
 def test_kept_screens_hold_nothing_of_a_shop(shop):
     screens = _list('SCREENS')
-    assert len(screens) == 17
+    assert len(screens) == 18
     with kk.app.app_context():
         user = kk.db.session.query(kk.User).filter_by(phone=shop.phone).one()
         private = [user.phone, user.shop_name, user.owner_name]

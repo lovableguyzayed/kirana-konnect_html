@@ -26,7 +26,8 @@
     <div id="end" style="height:1px"></div>
     <a class="btn" href="/add-item">{{ icon('plus') }}Add new item</a>
     <a class="btn line-b" href="/ready-items">{{ icon('stock') }}Pick from the ready list</a>
-    <a class="btn line-b" href="/expiry-alert">{{ icon('calendar') }}Expiring items and offers</a>
+    <a class="btn line-b" href="/expiry-alert">{{ icon('calendar') }}Expiring items</a>
+    <a class="btn line-b" href="/offers" id="offers">{{ icon('percent') }}Offers for customers</a>
 </main>
 </div>
 {% include '_nav.html' %}
@@ -35,7 +36,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     const $ = id => document.getElementById(id), { t, esc, inr, qty } = KK, params = new URLSearchParams(location.search);
     let all = [], rows = [], shown = 0, filter = params.get('filter') || 'all', staff = false;
     $('q').value = params.get('search') || '';
-    KK.me.then(st => { staff = !!st.staff_mode; $('csv').hidden = staff; }).catch(() => {});
+    KK.me.then(st => { staff = !!st.staff_mode; $('csv').hidden = $('offers').hidden = staff; }).catch(() => {});
     const soon = p => { const d = KKItems.days(p); return d !== null && d >= 0 && d <= 30 && p.stock_quantity > 0; };
     const FILTERS = { all: ['All', () => true], low: ['Low stock', p => p.is_low_stock], exp: ['Expired', p => p.is_expired], soon: ['Expiring soon', soon], price: ['Check price', p => p.loss] };
 

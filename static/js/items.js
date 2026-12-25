@@ -37,7 +37,11 @@
         },
         setOffer: function (p, done) {
             this.offer(t('Offer on {name}', { name: p.name }), t('Price') + ' ' + KK.inr(p.sell_price) + this.per(p) + (p.expiry_date ? ' · ' + this.expiry(p) : '') + '. ' + t('The offer comes off by itself in the bill.'), p.offer_percent, !!p.offer_percent).then(function (r) {
-                if (r) KK.api('/api/products/' + p.id, 'PUT', { offer_percent: r.percent }).then(function () { KK.toast(r.percent ? 'Offer set.' : 'Offer removed.', 'ok'); done(); }).catch(function (e) { KK.toast(e.message, 'error'); });
+                if (r) KK.api('/api/products/' + p.id, 'PUT', { offer_percent: r.percent }).then(function () {
+                    done();
+                    if (!r.percent) return KK.toast('Offer removed.', 'ok');
+                    return KK.ask('Offer set.', 'Tell your customers on WhatsApp?', 'Yes, tell them').then(function (yes) { if (yes) KK.go('/offers?to=p' + p.id); });
+                }).catch(function (e) { KK.toast(e.message, 'error'); });
             });
         },
         remove: function (p, done) {

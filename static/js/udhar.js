@@ -5,6 +5,7 @@
  *   KKUdhar.take(customer, done)   money received
  *   KKUdhar.old(customer, done)    udhar from the paper copy
  *   KKUdhar.edit(customer, done)   correct name / number, or delete
+ *   KKUdhar.add(typed, true)       new customer who wants offers: the number is needed
  */
 (function () {
     'use strict';
@@ -22,18 +23,19 @@
     }
 
     // One form for a new and for an existing customer.
-    function form(c, typed) {
+    function form(c, typed, wants) {
         return new Promise(function (resolve) {
             var key = KK.key(), isPhone = /^\d{4,}$/.test(cleanPhone(typed)) && !/[a-z\u0900-\u097f]/i.test(typed || '');
             var w = KK.sheet('<form><h3>' + t(c ? 'Change customer' : 'New customer') + '</h3>' +
                 '<label for="cu-name">' + t('Name') + '</label><input id="cu-name" maxlength="100" autocomplete="off" value="' + esc(c ? c.name : isPhone ? '' : typed || '') + '" data-focus>' +
-                '<label for="cu-phone">' + t('Mobile number') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-phone" type="tel" inputmode="numeric" maxlength="16" autocomplete="off" value="' + esc(c ? c.phone : isPhone ? cleanPhone(typed) : '') + '">' +
+                '<label for="cu-phone">' + t('Mobile number') + (wants ? '' : ' <span class="muted">' + t('(optional)') + '</span>') + '</label><input id="cu-phone" type="tel" inputmode="numeric" maxlength="16" autocomplete="off" value="' + esc(c ? c.phone : isPhone ? cleanPhone(typed) : '') + '">' +
                 '<p class="hint">' + t('Needed for WhatsApp reminders and calls.') + '</p>' +
                 '<label for="cu-addr">' + t('Address or sign') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="cu-addr" maxlength="300" autocomplete="off" value="' + esc(c ? c.address : '') + '" placeholder="' + t('e.g. behind the temple') + '">' +
+                '<label class="tick"><input type="checkbox" id="cu-offers"' + (wants || (c && c.offers) ? ' checked' : '') + '> <span>' + t('Said yes to offers on WhatsApp') + '</span></label>' +
                 '<p class="err" role="alert"></p><button type="submit" class="btn">' + t('Save') + '</button>' +
                 (c ? '<button type="button" class="btn redtext" data-del>' + t('Delete customer') + '</button>' : '') + '</form>', { onClose: function (v) { resolve(v || null); } });
             function send(extra) {
-                var body = Object.assign({ name: w.q('#cu-name').value.trim(), phone: cleanPhone(w.q('#cu-phone').value), address: w.q('#cu-addr').value.trim() }, extra);
+                var body = Object.assign({ name: w.q('#cu-name').value.trim(), phone: cleanPhone(w.q('#cu-phone').value), address: w.q('#cu-addr').value.trim(), offers: w.q('#cu-offers').checked }, extra);
                 if (c) return KK.api('/api/customers/' + c.id, 'PUT', body);
                 body.client_key = key;
                 return KK.api('/api/customers', 'POST', body, 12000).catch(function (e) { if (e.offline) return KK.offline.addCustomer(body); throw e; });
@@ -42,6 +44,7 @@
                 KK.need(w.q('#cu-name').value.trim(), 'Enter the customer name');
                 var ph = cleanPhone(w.q('#cu-phone').value);
                 KK.need(!ph || /^[6-9]\d{9}$/.test(ph), 'Enter a valid 10-digit mobile number');
+                KK.need(ph || !w.q('#cu-offers').checked, 'Offers on WhatsApp need the mobile number.');
                 return send().catch(function (e) {
                     var d = e.data || {};
                     if (!d.existing_id || c) throw e;
@@ -154,5 +157,5 @@
     });
 
     window.KKUdhar = { pick: pick, give: give, take: take, old: old, row: rowHtml, balance: balanceText,
-        add: function (typed) { return form(null, typed); }, edit: function (c) { return form(c); } };
+        add: function (typed, wants) { return form(null, typed, wants); }, edit: function (c) { return form(c); } };
 })();

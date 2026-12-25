@@ -16,8 +16,8 @@ const CACHE = 'kk-static-__VERSION__';  // filled in by app.py: a new release st
 const OFFLINE_URL = '/offline';
 // Most used first: they are fetched in this order.
 const SCREENS = ['/dashboard', '/inventory', '/cart', '/pending-credits', '/receipt', '/product-details', '/bills', '/refill-stock',
-    '/add-item', '/low-stock', '/expiry-alert', '/notifications', '/ready-items', '/profile', '/sales-report', '/khata', '/staff'];
-const OWNER = ['/profile', '/sales-report', '/khata', '/staff'];  // the server sends staff away from these
+    '/add-item', '/low-stock', '/expiry-alert', '/notifications', '/ready-items', '/profile', '/sales-report', '/khata', '/staff', '/offers'];
+const OWNER = ['/profile', '/sales-report', '/khata', '/staff', '/offers'];  // the server sends staff away from these
 const SAME = { '/customer-ledger': '/pending-credits', '/product-details-weight': '/product-details', '/refill-stock-weight': '/refill-stock' };
 const CHECK_AFTER = 12 * 36e5;  // an older copy is still shown at once, and fetched again meanwhile
 const nameOf = path => SAME[path] || (SCREENS.includes(path) ? path : null);

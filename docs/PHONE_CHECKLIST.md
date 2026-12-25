@@ -18,6 +18,17 @@ Jo sahi na ho, uska screenshot le lo.
 | 9 | Internet band karo, ek bill banao, internet chalu karo | Bill phone me ruke, phir khud save ho |
 | 10 | Dukaan setting > Backup Drive / WhatsApp par bhejo | File bhejne ki list khule |
 
+## A2. Offer
+
+| # | Kya karo | Kya dikhna chahiye |
+|---|---|---|
+| 1 | Home > Grahakon ke liye offer > Naya offer banao: Dahi, 20%, code walon ko, kam se kam ₹100 | Code apne aap bane (jaise DAHI20), message aur grahakon ki list khule |
+| 2 | List me kisi "haan" wale grahak ko dabao | WhatsApp usi number par khule, message likha hua ho |
+| 3 | Bill me 1 dahi jodo > Chhoot / offer > DAHI20 likho | "₹50 ka aur lo" likha aaye |
+| 4 | Dahi 2 karo | Purana daam kata hua, naya daam aur "Code DAHI20 laga hai" dikhe |
+| 5 | Counter ka QR > dusre phone ke camera se scan karo | Us phone me WhatsApp khule, aapke number ke naam message likha ho |
+| 6 | Counter ka QR > Poster bhejo ya save karo | Bhejne ki list khule ya photo save ho |
+
 ## B. Do phone
 
 | # | Kya karo | Kya dikhna chahiye |

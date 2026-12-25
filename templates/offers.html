@@ -1,0 +1,235 @@
+{% set title = 'Offers' %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    {% include '_head.html' %}
+    <script src="{{ asset('js/udhar.js') }}"></script>
+    <script src="{{ asset('js/printer.js') }}"></script>
+</head>
+<body>
+<div class="screen">
+<!-- all offers -->
+<div id="v-list" hidden>
+    <header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Offers</h1></div></header>
+    <main>
+        <button type="button" class="btn" id="new" style="margin-top:0">{{ icon('plus') }}Make a new offer</button>
+        <h2 class="h"><span>Running offers</span></h2>
+        <div id="run"><div class="sk"></div><div class="sk"></div></div>
+        <h2 class="h"><span>Customers who want offers</span></h2>
+        <div class="list">
+            <button type="button" class="it" id="qr"><span class="pic">{{ icon('qr') }}</span><span class="mid"><span class="t">QR for the counter</span><span class="muted">The customer scans it and sends you a WhatsApp message</span></span>{{ icon('right') }}</button>
+            <button type="button" class="it" id="number"><span class="pic">{{ icon('plus') }}</span><span class="mid"><span class="t">Add a number</span><span class="muted" id="yes-n" data-raw></span></span>{{ icon('right') }}</button>
+            <button type="button" class="it" id="channel"><span class="pic">{{ icon('whatsapp') }}</span><span class="mid"><span class="t">WhatsApp channel of the shop</span><span class="muted" id="ch-now">For those who do not want to give their number</span></span>{{ icon('right') }}</button>
+        </div>
+        <p class="hint">You send every message yourself, one tap per customer. Only send to those who said yes: WhatsApp can block a number that disturbs people.</p>
+    </main>
+</div>
+
+<!-- one offer: to whom? -->
+<div id="v-send" hidden>
+    <header class="top"><div class="bar"><a class="ib" href="/offers" data-back aria-label="Back">{{ icon('back') }}</a><h1>Send the offer</h1></div></header>
+    <main>
+        <section class="card"><label for="msg" style="margin-top:0">Message</label><textarea id="msg" rows="9" maxlength="900" data-raw></textarea>
+            <p class="hint">The name of the customer is put on top by itself.</p>
+            <button type="button" class="btn wa" id="all">{{ icon('whatsapp') }}Status, group or channel</button></section>
+        <div id="people"><div class="sk"></div><div class="sk"></div></div>
+    </main>
+</div>
+</div>
+{% include '_nav.html' %}
+<script>
+KK.screen(function ({ KK, document, window, location, history }) {
+    const $ = id => document.getElementById(id), { t, esc, inr, round } = KK;
+    const to = new URLSearchParams(location.search).get('to') || '';  // c5 = code offer 5, p8 = offer on item 8, all = every item with an offer
+    let shop = {}, items = [], codes = null, people = [], byId = {};
+    const oops = e => `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`;
+    const off = p => round(p.sell_price * (100 - p.offer_percent) / 100), shelf = () => items.filter(p => p.offer_percent && !p.is_expired);
+    const less = o => o.percent ? o.percent + '%' : inr(o.rupees);
+    const day = d => KK.lang() === 'en' ? new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : d.split('-').reverse().slice(0, 2).join('/');
+    const nameOf = o => o.product_id ? (byId[o.product_id] || {}).name || '?' : t('Whole bill');
+    const saveTo = async (url, method, body, said) => { try { const d = await KK.api(url, method, body); if (said) KK.toast(said, 'ok'); return d; } catch (e) { KK.toast(e.message, 'error'); return null; } };
+    KK.me.then(s => { shop = s; if (s.channel_url) $('ch-now').textContent = t('Link is saved'); if (to) message(); }).catch(() => {});
+
+    // ---------------------------------------------------------------- the offers that run
+    function paint() {
+        const list = codes.map(o => ({ to: 'c' + o.id, pic: '', title: nameOf(o) + ': ' + t('{x} off', { x: less(o) }),
+                info: [t('Code') + ' ' + o.code, o.min_total && t('from {amount}', { amount: inr(o.min_total) }), o.ends_on && t('until {day}', { day: day(o.ends_on) })],
+                end: o.used === 1 ? t('1 bill') : o.used ? t('{n} bills', { n: o.used }) : '' }))
+            .concat(shelf().map(p => ({ to: 'p' + p.id, pic: ' a', title: p.name + ': ' + t('{x} off', { x: p.offer_percent + '%' }), info: [t('For everybody, by itself in the bill')], html: KK.price(p) })));
+        KK.put($('run'), list.length ? '<div class="list">' + list.map(x => `<button type="button" class="it" data-to="${x.to}" data-raw><span class="pic${x.pic}">${KK.icon('percent')}</span><span class="mid"><span class="t">${esc(x.title)}</span><span class="muted">${esc(x.info.filter(Boolean).join(' · '))}</span></span><span class="end">${x.html || esc(x.end)}</span></button>`).join('') + '</div>'
+            : `<div class="empty">${KK.icon('percent')}<p><b>${esc(t('No offer is running'))}</b></p></div>`);
+    }
+    $('run').addEventListener('click', e => {
+        const b = e.target.closest('[data-to]'); if (!b) return;
+        const id = b.dataset.to.slice(1), o = b.dataset.to[0] === 'c' && codes.find(x => String(x.id) === id), p = !o && byId[id];
+        const w = KK.sheet(`<h3 data-raw>${esc(b.querySelector('.t').textContent)}</h3>${o ? `<p style="font-size:26px;font-weight:800;letter-spacing:.06em;margin-top:8px" data-raw>${esc(o.code)}</p><p class="muted" data-raw>${esc(o.used ? t('Bills with it: {n}. Off in all: {amount}', { n: o.used, amount: inr(o.given) }) : t('Not used yet'))}</p>` : ''}
+            <button type="button" class="btn wa" data-send>${KK.icon('whatsapp')}${t('Send to customers')}</button><button type="button" class="btn redtext" data-stop>${t(o ? 'Stop this offer' : 'Change or remove offer')}</button>`);
+        w.q('[data-send]').onclick = () => { w.close(); KK.go('/offers?to=' + b.dataset.to); };
+        w.q('[data-stop]').onclick = async () => {
+            w.close();
+            if (!o) return KKItems.setOffer(p, load);
+            if (await KK.ask(t('Stop the code {code}?', { code: o.code }), 'It does not work on new bills any more. Old bills stay as they are.', 'Stop it', true) && await saveTo('/api/offer-codes/' + o.id, 'DELETE', undefined, 'Offer stopped.')) load();
+        };
+    });
+
+    // ---------------------------------------------------------------- a new offer
+    function pickItem() {
+        return new Promise(resolve => {
+            const w = KK.sheet(`<h3>${t('Offer on which item?')}</h3><div class="with" style="margin-top:12px">${KK.icon('search')}<input type="search" autocomplete="off" placeholder="${t('Type item name')}" aria-label="${t('Search item')}" data-focus></div><div class="list" data-list style="margin:10px 0 0;min-height:120px"></div>`, { onClose: v => resolve(v || null) });
+            const show = () => { const q = w.q('input').value.trim(), good = items.filter(p => !p.is_expired);
+                w.q('[data-list]').innerHTML = (q ? KK.search(q, good, KK.search.item) : good.slice().sort((a, b) => (b.sold || 0) - (a.sold || 0))).slice(0, 30).map(p => `<button type="button" class="it" data-id="${p.id}" data-raw>${KK.pic(p)}<span class="mid"><span class="t">${esc(p.name)}</span></span><span class="end">${KK.price(p)}</span></button>`).join('') || `<p class="empty">${esc(t('No item with this name'))}</p>`; };
+            w.q('input').addEventListener('input', show); show();
+            w.q('[data-list]').onclick = e => { const b = e.target.closest('[data-id]'); if (b) w.close(byId[b.dataset.id]); };
+        });
+    }
+    // DAHI20 for 20% on "Amul Dahi 400 g": the last plain word says best what it is.
+    function suggest(p, value) {
+        const words = p ? p.name.toUpperCase().split(/[^A-Z]+/).filter(x => x.length > 2 && !/^(PACK|PCS|GRAM|LTR|KG|SMALL|BIG|THE|AND)$/.test(x)) : ['BILL'];
+        let code = (words[Math.min(1, words.length - 1)] || 'OFFER').slice(0, 8) + (value ? Math.round(value) : ''), n = 2; const base = code.slice(0, 10);
+        while (codes.some(o => o.code === code)) code = base + 'ABCDEFGHJKLMNPQRSTUVWXYZ'[n++ % 24];
+        return code.length < 3 ? 'OFFER' + code : code;
+    }
+    $('new').onclick = () => {
+        if (!codes) return;
+        const inDays = n => new Date(Date.now() + 198e5 + n * 864e5).toISOString().slice(0, 10);
+        const w = KK.sheet(`<form><h3>${t('Make a new offer')}</h3><span class="lbl">${t('Offer on what?')}</span>
+            <div class="seg" data-on><button type="button" data-o="item" aria-pressed="true">${t('One item')}</button><button type="button" data-o="bill" aria-pressed="false">${t('Whole bill')}</button></div>
+            <button type="button" class="list it" data-item style="margin:10px 0 0;border:1.5px solid var(--edge)"><span class="mid"><span class="t" data-name>${t('Choose the item')}</span></span>${KK.icon('right')}</button>
+            <span class="lbl">${t('How much off?')}</span><div class="two"><div class="seg" data-kind><button type="button" data-k="pct" aria-pressed="true" data-raw>%</button><button type="button" data-k="rs" aria-pressed="false" data-raw>₹</button></div><input id="of-v" inputmode="decimal" autocomplete="off" aria-label="${t('How much off?')}" placeholder="20"></div>
+            <div data-who-box><span class="lbl">${t('Who gets it?')}</span><div class="seg" data-who><button type="button" data-w="code" aria-pressed="true">${t('Who has the code')}</button><button type="button" data-w="all" aria-pressed="false">${t('Everybody')}</button></div></div>
+            <p class="hint" data-says></p>
+            <div data-code><label for="of-min">${t('Only from how many rupees? (₹)')} <span class="muted">${t('(optional)')}</span></label><input id="of-min" inputmode="decimal" autocomplete="off" placeholder="${t('e.g. 500')}">
+                <div class="two"><div><label for="of-end">${t('Last day')}</label><input id="of-end" type="date" value="${inDays(7)}" min="${inDays(0)}"></div><div><label for="of-code">${t('Code')}</label><input id="of-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" style="text-transform:uppercase"></div></div></div>
+            <p class="err" role="alert"></p><button type="submit" class="btn">${t('Start the offer')}</button></form>`);
+        let p = null, own = false;
+        const on = KK.segment(w.q('[data-on]'), 'o', draw), kind = KK.segment(w.q('[data-kind]'), 'k', draw), who = KK.segment(w.q('[data-who]'), 'w', draw);
+        const all = () => on() === 'item' && kind() === 'pct' && who() === 'all';
+        function draw() {
+            w.q('[data-item]').hidden = on() !== 'item'; w.q('[data-who-box]').hidden = on() !== 'item' || kind() !== 'pct'; w.q('[data-code]').hidden = all();
+            w.q('[data-says]').textContent = t(all() ? 'The bill takes it off by itself for every customer.' : on() === 'item' ? 'The customer says the code. You type it in the bill under Offer / Discount.' : 'On the whole bill, for customers who say the code.');
+            w.q('[data-name]').textContent = p ? p.name + ' · ' + inr(p.sell_price) : t('Choose the item');
+            if (!own) w.q('#of-code').value = suggest(on() === 'item' ? p : null, KK.num(w.q('#of-v').value));
+        }
+        w.q('[data-item]').onclick = async () => { const x = await pickItem(); if (x) { p = x; draw(); w.q('#of-v').focus(); } };
+        w.q('#of-v').addEventListener('input', draw); w.q('#of-code').addEventListener('input', () => { own = !!w.q('#of-code').value; }); draw();
+        KK.submit(w.q('form'), async () => {
+            const v = KK.num(w.q('#of-v').value), least = w.q('#of-min').value.trim() ? KK.num(w.q('#of-min').value) : null, pct = kind() === 'pct';
+            KK.need(on() === 'bill' || p, 'Choose the item'); KK.need(pct ? v >= 1 && v <= 90 : v > 0, pct ? 'Enter a number from 1 to 90.' : 'Enter the discount.'); KK.need(least === null || least > 0, 'Enter the amount.');
+            KK.need(pct || on() === 'bill' || v < p.sell_price || least, 'The discount is as big as the price. Write from how many rupees it counts.');
+            if (all()) { await KK.api('/api/products/' + p.id, 'PUT', { offer_percent: v }); w.close(); KK.toast('Offer set.', 'ok'); return KK.go('/offers?to=p' + p.id); }
+            const d = await KK.api('/api/offer-codes', 'POST', { product_id: on() === 'item' ? p.id : null, percent: pct ? v : null, rupees: pct ? null : v, min_total: least, ends_on: w.q('#of-end').value || null, code: w.q('#of-code').value.trim().toUpperCase() });
+            w.close(); KK.toast('Offer set.', 'ok'); KK.go('/offers?to=c' + d.offer.id);
+        });
+    };
+
+    // ---------------------------------------------------------------- new customers: QR, number, channel
+    const joinLink = () => 'https://wa.me/91' + shop.phone + '?text=' + encodeURIComponent(`Namaste! Mujhe ${shop.shop_name || 'aapki dukaan'} ke offer WhatsApp par bhejo.\nMera naam: `);
+    // The poster as a picture: to print anywhere, or to stick on the counter. For customers, so always Hinglish.
+    function poster() {
+        return new Promise((ok, no) => {
+            const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 1080; c.height = 1440;
+            const font = (size, bold) => { g.font = (bold ? '800 ' : '600 ') + size + 'px system-ui, Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif'; };
+            const write = (text, y, size, color, bold) => { font(size, bold); while (g.measureText(text).width > 980 && size > 26) font(--size, bold); g.fillStyle = color; g.textAlign = 'center'; g.fillText(text, 540, y); };
+            g.fillStyle = '#fff'; g.fillRect(0, 0, 1080, 1440); g.fillStyle = '#1B5E20'; g.fillRect(0, 0, 1080, 300);
+            write(shop.shop_name || '', 125, 78, '#fff', true); write('Offer ab aapke WhatsApp par!', 225, 54, '#fff', true);
+            write('1. Phone ke camera se scan karo', 1215, 44, '#1F2933'); write('2. WhatsApp khulega, message bhej do', 1280, 44, '#1F2933'); write('Band karna ho to kabhi bhi BAND likh dein', 1380, 34, '#52606D');
+            const q = qrcode(0, 'M'); q.addData(joinLink()); q.make();
+            const n = q.getModuleCount(), side = Math.floor(780 / n), x0 = Math.round((1080 - side * n) / 2), y0 = 350; g.fillStyle = '#000';
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x0 + x * side, y0 + y * side, side, side);
+            c.toBlob(blob => blob ? ok(blob) : no(new Error('')), 'image/png');
+        });
+    }
+    $('qr').onclick = () => {
+        const w = KK.sheet(`<h3>${t('QR for the counter')}</h3><div data-qr style="display:flex;justify-content:center;margin:10px 0;min-height:240px"></div><p>${t('Put it on the counter. The customer scans it, and a WhatsApp message to you is already typed. When it comes, add the number here: Add a number.')}</p>
+            <button type="button" class="btn" data-send>${KK.icon('share')}${t('Send or save the poster')}</button>${KKPrinter.available() ? `<button type="button" class="btn line-b" data-print>${KK.icon('print')}${t('Small Bluetooth printer')}</button>` : ''}`), box = w.q('[data-qr]');
+        KK.qr(box, joinLink(), 240, t('QR for the counter'));
+        w.q('[data-send]').onclick = async () => {
+            try {
+                const blob = await poster(), name = 'Offer_QR.png';
+                if (await KK.sendFile(blob, name, '')) return;
+                const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); KK.toast('Poster saved in Downloads.', 'ok');
+            } catch (e) { KK.toast('Could not make the poster. Please try again.', 'error'); }
+        };
+        if (w.q('[data-print]')) w.q('[data-print]').onclick = () => KKPrinter.print([{ c: shop.shop_name || '', big: 1 }, { c: 'Offer ab aapke WhatsApp par!', bold: 1 }, { qr: joinLink() }, { c: 'Scan karo, message bhej do', small: 1 }]);
+    };
+    $('number').onclick = async () => {
+        const c = await KKUdhar.add('', true); if (!c) return;
+        // The number was already in the list: that customer said yes now.
+        if (!c.offers && !KK.offline.isNew(c.id) && !await saveTo(`/api/customers/${c.id}/offers`, 'POST', { yes: true })) return;
+        KK.toast(t('{name} gets offers now.', { name: c.name }), 'ok'); load();
+    };
+    $('channel').onclick = () => {
+        const url = shop.channel_url || '';
+        const w = KK.sheet(`<form><h3>${t('WhatsApp channel of the shop')}</h3><p style="margin-top:6px">${t('One message there reaches everybody who follows it, and nobody sees their number. You make it once in WhatsApp: Updates, plus sign, New channel.')}</p>
+            <label for="ch-url">${t('Link of the channel')}</label><input id="ch-url" type="url" inputmode="url" autocomplete="off" value="${esc(url)}" placeholder="https://whatsapp.com/channel/…"><p class="err" role="alert"></p>
+            <button type="submit" class="btn">${t('Save')}</button>${url ? `<button type="button" class="btn wa" data-tell>${KK.icon('whatsapp')}${t('Send this link to customers')}</button>` : ''}</form>`);
+        KK.submit(w.q('form'), async () => {
+            const d = await KK.api('/api/auth/channel', 'POST', { url: w.q('#ch-url').value.trim() });
+            shop.channel_url = d.channel_url; $('ch-now').textContent = t(d.channel_url ? 'Link is saved' : 'For those who do not want to give their number'); w.close(); KK.toast('Saved.', 'ok');
+        });
+        if (url) w.q('[data-tell]').onclick = () => KK.whatsapp('', `🎉 *${shop.shop_name || 'Hamari dukaan'}* ke offer ab WhatsApp channel par!\nFollow karein, aapka number kisi ko nahi dikhta:\n${url}`);
+    };
+
+    // ---------------------------------------------------------------- one offer: the message and the people
+    // To customers, so always simple Hinglish.
+    const until = d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long' }) + ' tak.';
+    function text() {
+        const o = to[0] === 'c' && (codes || []).find(x => 'c' + x.id === to), top = `🎉 *${shop.shop_name || 'Hamari dukaan'}* ka offer\n\n`, end = (keep) => (keep ? '\n\nRakhwana ho to *HAAN* likh dein.' : '\n') + '\nOffer nahi chahiye to BAND likh dein. 🙏';
+        if (o) {
+            const p = o.product_id && byId[o.product_id], from = o.min_total ? `${inr(o.min_total)} ka ${p ? '' : 'saaman '}lene par ` : '';
+            return top + (p ? `*${p.name}*\n` + (o.percent ? `${inr(p.sell_price)} → *${inr(round(p.sell_price * (100 - o.percent) / 100))}*${KKItems.per(p)} (${from}${o.percent}% kam)` : `${from}*${inr(o.rupees)} kam*`) : `${from || 'Poore bill par '}*${less(o)} kam*`) +
+                `\nCode: *${o.code}* (bill banwate waqt bata dein)` + (o.ends_on ? '\n' + until(o.ends_on) : '') + end(p);
+        }
+        const list = to === 'all' ? shelf() : shelf().filter(p => 'p' + p.id === to);
+        return list.length ? top + list.map(p => `• ${p.name}: ${inr(p.sell_price)} → *${inr(off(p))}*${KKItems.per(p)} (${p.offer_percent}% kam)`).join('\n') + '\nStock khatam hone tak.' + end(true) : '';
+    }
+    let typed = false;
+    $('msg').addEventListener('input', () => { typed = true; });
+    function message() {
+        if (typed || !codes || !items.length || !shop.shop_id) return;
+        const m = text();
+        if (!m) { KK.notFound('This offer is not running any more', 'It was stopped, or its last day is over.', '/offers', 'See all offers'); return; }
+        $('msg').value = m;
+    }
+    const send = (c) => KK.whatsapp(c ? c.phone : '', (c ? `Namaste ${c.name} ji 🙏\n` : '') + $('msg').value.trim());
+    $('all').onclick = () => send(null);
+    function paintPeople(d) {
+        const names = ids => ids.map(b => (byId[b.id] || {}).name).filter(Boolean).slice(0, 2).join(', ');
+        const info = c => [c.bought.length && (n => n === 1 ? t('Bought once') : t('Bought {n} times', { n }))(c.bought.reduce((s, b) => Math.max(s, b.times), 0)) + (to === 'all' ? ': ' + names(c.bought) : ''), c.offer_sent_at && t('Offer sent {when}', { when: KK.ago(c.offer_sent_at) })].filter(Boolean).join(' · ') || c.phone;
+        const row = (c, end) => `<button type="button" class="it" data-id="${c.id}" data-raw><span class="pic">${esc(c.name.trim().charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(c.name)}</span><span class="muted">${esc(info(c))}</span></span><span class="end">${end}</span></button>`;
+        const group = (title, list, end) => list.length ? `<h2 class="h"><span>${esc(t(title))} <small data-raw>${list.length}</small></span></h2><div class="list">${list.map(c => row(c, end)).join('')}</div>` : '';
+        const yes = people.filter(c => c.offers), wa = `<span class="tagx g">${KK.icon('whatsapp')} ${esc(t('Send'))}</span>`, bought = yes.filter(c => c.bought.length), rest = yes.filter(c => !c.bought.length), ask = people.filter(c => !c.offers);
+        KK.put($('people'), (group('Bought it before', bought, wa) + group(bought.length ? 'Others who want offers' : 'Want offers', rest, wa) + (ask.length ? group('Bought it, but not asked yet', ask, `<span class="tagx">${esc(t('Said yes?'))}</span>`) + `<p class="hint">${esc(t('Ask them first. Tap the name when they say yes.'))}</p>` : '') ||
+            `<div class="empty">${KK.icon('user')}<p><b>${esc(t('Nobody to send to yet'))}</b></p><p>${esc(t('Put the QR on the counter, or add a number. Only bills with a customer name can tell who bought what.'))}</p><a class="btn line-b" href="/offers">${esc(t('Add customers'))}</a></div>`) +
+            (d.no_phone ? `<p class="hint">${esc(t('{n} more customers have no mobile number.', { n: d.no_phone }))}</p>` : ''));
+    }
+    let last = { no_phone: 0 };
+    $('people').addEventListener('click', async e => {
+        const b = e.target.closest('[data-id]'), c = b && people.find(x => String(x.id) === b.dataset.id); if (!c) return;
+        if (!c.offers) {
+            if (!await KK.ask(t('Did {name} say yes to offers?', { name: c.name }), 'Send only to those who want it.', 'Yes, said yes') || !await saveTo(`/api/customers/${c.id}/offers`, 'POST', { yes: true })) return;
+            c.offers = true; paintPeople(last); return;
+        }
+        // Remembered without waiting: WhatsApp must open right from the tap.
+        KK.api(`/api/customers/${c.id}/offers`, 'POST', { sent: true }).catch(() => {});
+        c.offer_sent_at = new Date().toISOString(); paintPeople(last); send(c);
+    });
+
+    // ---------------------------------------------------------------- load
+    let asked = '';
+    function whom() {  // the server knows who bought what
+        const o = to[0] === 'c' && codes.find(x => 'c' + x.id === to), ids = (o ? [o.product_id] : to === 'all' ? shelf().map(p => p.id) : [to.slice(1)]).filter(Boolean).join(',');
+        if (asked === ids + '.') return; asked = ids + '.';
+        KK.live('/api/offers/people?items=' + ids, d => { last = d; people = d.people; paintPeople(d); }, e => { asked = ''; KK.put($('people'), oops(e)); });
+    }
+    function ready() { if (!codes || !items.length) return; if (to) { message(); whom(); } else paint(); }
+    function load() {
+        KK.live('/api/products', d => { items = d.products; byId = {}; items.forEach(p => { byId[p.id] = p; }); if (!items.length && !to) KK.put($('run'), `<div class="empty">${KK.icon('box')}<p>${esc(t('Add your items first.'))}</p><a class="btn line-b" href="/add-item">${esc(t('Add new item'))}</a></div>`); ready(); }, e => KK.put($(to ? 'people' : 'run'), oops(e)));
+        KK.live('/api/offer-codes', d => { codes = d.codes; ready(); }, e => KK.put($(to ? 'people' : 'run'), oops(e)));
+        if (!to) KK.live('/api/customers/with-balance?all=1', d => { const n = d.customers.filter(c => c.offers).length; $('yes-n').textContent = n ? t('{n} customers want offers', { n }) : t('Somebody said yes at the counter'); });
+    }
+    $(to ? 'v-send' : 'v-list').hidden = false;
+    load(); window.addEventListener(KK.offline.EVENT, load);
+});
+</script>
+</body>
+</html>

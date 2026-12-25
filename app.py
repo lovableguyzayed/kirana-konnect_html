@@ -289,6 +289,7 @@ class User(UserMixin, db.Model):
     recovery_hash = db.Column(db.String(256))    # this shop's own "forgot password" code
     login_round = db.Column(db.Integer)  # goes up with every new password, see get_id
     staff_discount = db.Column(db.Float)  # % off that staff may give in staff mode; None = STAFF_DISCOUNT
+    channel_url = db.Column(db.String(120))  # the shop's own WhatsApp channel, for offers
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def set_password(self, password):
@@ -363,7 +364,7 @@ def require_login():
 # owner-only screens and actions: profit and reports, profile/password,
 # account deletion, data export, team changes, deleting products and editing
 # prices. Billing, stock refill and collecting udhar keep working.
-STAFF_BLOCKED_PAGES = {'profile', 'sales_report', 'staff', 'settings', 'export_business_data', 'khata_page',
+STAFF_BLOCKED_PAGES = {'profile', 'sales_report', 'staff', 'offers_page', 'settings', 'export_business_data', 'khata_page',
                        'expenses_api', 'expense_delete', 'suppliers_api', 'supplier_detail', 'supplier_entry',
                        'daybook_api', 'daybook_close',
                        'account_deletion'}
@@ -376,6 +377,8 @@ STAFF_BLOCKED_API = {
     ('admin_recovery', 'POST'), ('update_notification_settings_api', 'POST'),
     ('cancel_bill', 'POST'), ('export_csv', 'GET'), ('offers_expiring', 'POST'), ('offers_expiring', 'DELETE'), ('export_gst', 'GET'), ('return_bill_items', 'POST'), ('export_backup', 'GET'),
     ('save_gst_default', 'POST'), ('save_staff_discount', 'POST'), ('server_copies', 'GET'),
+    ('offer_people', 'GET'), ('customer_offers', 'POST'), ('save_channel', 'POST'),
+    ('offer_codes', 'POST'), ('stop_offer_code', 'DELETE'),
 }
 
 STAFF_DISCOUNT = 10.0  # % off a bill in staff mode, until the owner chooses another limit
@@ -400,12 +403,12 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-alerts"
+APP_VERSION = "2026-12-25-offers"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
     'inventory': 'stock', 'add_item': 'stock', 'ready_items': 'stock', 'product_details': 'stock', 'product_details_weight': 'stock',
-    'refill_stock': 'stock', 'refill_stock_weight': 'stock', 'low_stock': 'stock', 'expiry_alert': 'stock',
+    'refill_stock': 'stock', 'refill_stock_weight': 'stock', 'low_stock': 'stock', 'expiry_alert': 'stock', 'offers_page': 'stock',
     'cart': 'bill', 'receipt': 'bill', 'bills_page': 'bill',
     'pending_credits': 'udhar', 'customer_ledger': 'udhar', 'khata_page': 'home', 'bills_page': 'bill',
 }
@@ -518,6 +521,7 @@ def auth_status():
         payload['udyam_number'] = current_user.udyam_number
         payload['shop_address'] = current_user.shop_address
         payload['upi_id'] = current_user.upi_id
+        payload['channel_url'] = current_user.channel_url or ''
         payload['gst_inclusive'] = current_user.gst_inclusive is not False
         payload['gst_default'] = current_user.gst_default
         payload['staff_discount'] = staff_discount_limit()
@@ -1046,7 +1050,7 @@ def contact():
 def _erase_shop_rows(uid):
     """Remove every row of ONE shop (children before parents: PostgreSQL checks
     foreign keys). The account itself stays. The caller commits."""
-    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, StockIn, Product,
+    for model in (Notification, Payment, UdharEntry, BillReturn, BillItem, Bill, Customer, ProductPhoto, StockIn, Offer, Product,
                   Staff, NotificationSettings, Expense, SupplierEntry, Supplier, DayClose):
         model.query.filter(model.shop_id == uid).delete(synchronize_session=False)
 
@@ -1165,6 +1169,8 @@ class Customer(ShopScoped, db.Model):
     email = db.Column(db.String(120))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     client_key = db.Column(db.String(40))  # customer added without internet: sent twice, still one customer
+    offers_at = db.Column(db.DateTime)      # said yes to offers on WhatsApp on this day; None = did not
+    offer_sent_at = db.Column(db.DateTime)  # WhatsApp was last opened with an offer for this customer
     
     # Relationships
     bills = db.relationship('Bill', backref='customer', lazy=True)
@@ -1211,6 +1217,8 @@ class Bill(ShopScoped, db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     include_dates = db.Column(db.Boolean, default=True)  # Whether to show dates on the receipt
     staff_cut = db.Column(db.Float)  # rupees below the normal price, given in staff mode
+    offer_code = db.Column(db.String(12))  # the offer code this customer used (see Offer)
+    offer_off = db.Column(db.Float)  # rupees off by a code for the whole bill; a code for one item is in its line
 
     # Relationships
     items = db.relationship('BillItem', backref='bill', lazy=True, cascade='all, delete-orphan')
@@ -1235,6 +1243,8 @@ class BillItem(ShopScoped, db.Model):
     stock_taken = db.Column(db.Float)    # what really left the stock (less than sold when stock was short)
     mfg_date = db.Column(db.Date)        # printed under the item when the shopkeeper wants dates on the bill
     exp_date = db.Column(db.Date)
+    offer_off = db.Column(db.Float)        # rupees off on this line by an offer (part of the bill's discount)
+    offer_code = db.Column(db.String(12))  # by this code; None = the offer that everybody gets
 
 class Payment(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1286,6 +1296,19 @@ class Product(ShopScoped, db.Model):
     
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+class Offer(ShopScoped, db.Model):
+    """An offer only for those who have the code (sent on WhatsApp). An offer for
+    everybody is Product.offer_percent and needs no code."""
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(12), nullable=False)
+    product_id = db.Column(db.Integer, index=True)  # on this item; None = on the whole bill
+    percent = db.Column(db.Float)      # either % off ...
+    rupees = db.Column(db.Float)       # ... or rupees off, once per bill
+    min_total = db.Column(db.Float)    # only when the item (or the bill) comes to this much; None = always
+    ends_on = db.Column(db.Date)       # last day; None = until it is stopped
+    stopped_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 class StockIn(ShopScoped, db.Model):
     """Goods that came in one day ("Stock came"): how many, at which buying
@@ -1835,7 +1858,7 @@ def check_expiring_products():
         return
     db.session.commit()
 
-SHOP_MODELS = (Customer, Bill, BillItem, Payment, UdharEntry, Product, StockIn, Staff, Notification, NotificationSettings,
+SHOP_MODELS = (Customer, Bill, BillItem, Payment, UdharEntry, Product, StockIn, Offer, Staff, Notification, NotificationSettings,
                BillReturn, Expense, Supplier, SupplierEntry, DayClose)
 
 def _ensure_schema_columns():
@@ -2106,6 +2129,11 @@ def low_stock():
 def expiry_alert():
     """Serve the expiry alert page"""
     return render_template('expiry_alert.html')
+
+@app.route('/offers')
+def offers_page():
+    """Offers: what, and to whom on WhatsApp"""
+    return render_template('offers.html')
 
 @app.route('/pending-credits')
 def pending_credits():
@@ -2467,6 +2495,7 @@ def delete_product(product_id):
         Notification.query.filter_by(product_id=product_id).delete()
         ProductPhoto.query.filter_by(product_id=product_id).delete()
         StockIn.query.filter_by(product_id=product_id).delete()
+        Offer.query.filter_by(product_id=product_id).delete()
         db.session.delete(product)
         db.session.commit()
         return jsonify({'success': True, 'message': f'{name} deleted'})
@@ -2624,6 +2653,7 @@ def _remove_demo(shop):
     Notification.query.delete(synchronize_session=False)
     ProductPhoto.query.filter(ProductPhoto.product_id.in_(gone)).delete(synchronize_session=False)
     StockIn.query.filter(StockIn.product_id.in_(gone)).delete(synchronize_session=False)
+    Offer.query.filter(Offer.product_id.in_(gone)).delete(synchronize_session=False)
     removed['products'] = Product.query.filter(Product.id.in_(gone)).delete(synchronize_session=False) if gone else 0
     busy = {i for m in (Bill, Payment, UdharEntry) for (i,) in db.session.query(m.customer_id) if i}
     gone = [i for (i,) in db.session.query(Customer.id).filter(old(Customer)) if i not in busy]
@@ -2725,7 +2755,15 @@ def _customer_input(data, customer=None):
 def _customer_dict(c, balance=None):
     balance = c.balance if balance is None else balance
     return {'id': c.id, 'name': c.name, 'phone': c.phone or '', 'address': c.address or '',
-            'balance': balance, 'outstanding_balance': max(balance, 0), 'advance': max(-balance, 0)}
+            'balance': balance, 'outstanding_balance': max(balance, 0), 'advance': max(-balance, 0),
+            'offers': bool(c.offers_at), 'offer_sent_at': utc_iso(c.offer_sent_at)}
+
+def _say_offers(customer, yes):
+    """Offers on WhatsApp only go to customers who said yes; the day they did is kept."""
+    if not yes:
+        customer.offers_at = None
+    elif not customer.offers_at:
+        customer.offers_at = datetime.utcnow()
 
 @app.route('/api/customers', methods=['POST'])
 def create_customer():
@@ -2740,6 +2778,7 @@ def create_customer():
         return error
     try:
         customer = Customer(client_key=key, **values)
+        _say_offers(customer, data.get('offers') is True)
         db.session.add(customer)
         db.session.commit()
         return jsonify(dict(_customer_dict(customer, 0.0), message='Customer created successfully'))
@@ -2762,11 +2801,14 @@ def edit_customer(customer_id):
         db.session.delete(customer)
         db.session.commit()
         return jsonify({'success': True})
-    values, error = _customer_input(request.get_json(silent=True) or {}, customer)
+    data = request.get_json(silent=True) or {}
+    values, error = _customer_input(data, customer)
     if error:
         return error
     for field, value in values.items():
         setattr(customer, field, value)
+    if 'offers' in data:
+        _say_offers(customer, data['offers'] is True)
     db.session.commit()
     return jsonify(dict(_customer_dict(customer), success=True))
 
@@ -2880,6 +2922,37 @@ def _sold_units(item, product):
         return qty / 1000
     return qty
 
+def _shelf_offer(product):
+    """% off that everybody gets on this item today."""
+    return 0 if product.expiry_date and product.expiry_date < ist_today() else product.offer_percent or 0
+
+def _check_code(code, day, items, products, offs, whole):
+    """The rupees a code takes off this bill, worked out again from the lines.
+    offs = rupees off per line, whole = rupees off the whole bill, as the phone says.
+    Returns (rupees below the offers that everybody gets, problem)."""
+    offer = Offer.query.filter(Offer.code == code, Offer.stopped_at.is_(None)).order_by(Offer.id.desc()).first()
+    if offer is None:
+        return 0.0, 'This offer code does not exist or was stopped'
+    if offer.ends_on and offer.ends_on < day:
+        return 0.0, 'This offer code is over'
+    mine = [i for i, p in enumerate(products) if p is not None and p.id == offer.product_id]
+    if offer.product_id:
+        base = sum(float(items[i]['total_price']) for i in mine)
+        given = sum(offs[i] for i in mine)
+        if whole > 0.004 or any(it.get('offer_code') and i not in mine for i, it in enumerate(items)):
+            return 0.0, 'This offer code does not fit this bill'
+    else:
+        base, given = sum(float(it['total_price']) for it in items) - sum(offs), whole
+    if not base > 0:
+        return 0.0, 'The item of this offer code is not in the bill'
+    if offer.min_total and base < offer.min_total - 0.01:
+        return 0.0, 'The bill is too small for this offer code'
+    if given > (base * offer.percent / 100 if offer.percent else min(offer.rupees or 0, base)) + 1 \
+            and not (offer.product_id and given <= base * _shelf_offer(products[mine[0]]) / 100 + 1):
+        return 0.0, 'This offer code does not fit this bill'
+    shelf = base * _shelf_offer(products[mine[0]]) / 100 if offer.product_id else 0
+    return max(given - shelf, 0.0), None
+
 def _staff_cut(items, products, subtotal, discount):
     """(rupees below the shop's own prices, rupees that staff may give). The
     owner's offers count as the normal price; lines without an item cannot be compared."""
@@ -2889,8 +2962,7 @@ def _staff_cut(items, products, subtotal, discount):
             own += float(it['total_price'])
             continue
         rate = ((p.price_per_kg or p.price) if p.is_weight_based else p.price) or 0
-        offer = 0 if p.expiry_date and p.expiry_date < ist_today() else p.offer_percent or 0
-        normal += _sold_units(it, p) * rate * (100 - offer) / 100
+        normal += _sold_units(it, p) * rate * (100 - _shelf_offer(p)) / 100
     return round(normal + own - (subtotal - discount), 2), round((normal + own) * staff_discount_limit() / 100 + 1, 2)
 
 def tell_owner_about_staff():
@@ -2942,7 +3014,7 @@ def save_bill(data):
             items = data.get('items') or []
             if not isinstance(items, list):
                 raise ValueError
-            items_sum = 0.0
+            items_sum, offs = 0.0, []
             for it in items:
                 if not (it.get('name') or '').strip() or not float(it['quantity']) > 0 or float(it['quantity']) > 1e6:
                     raise ValueError
@@ -2950,6 +3022,10 @@ def save_bill(data):
                     raise ValueError
                 _money(it['unit_price'])
                 items_sum += _money(it['total_price'])
+                offs.append(min(_money(it.get('offer_off') or 0), float(it['total_price'])))
+            whole_off = _money(data.get('offer_off') or 0)
+            if sum(offs) + whole_off > discount + 1:
+                raise ValueError
         except (TypeError, ValueError, KeyError, AttributeError):
             return {'error': 'Bill amounts or items are not valid'}, 400
         if not items:
@@ -2961,9 +3037,10 @@ def save_bill(data):
         if round_off is not None:
             round_off = round(total - before, 2)
         if inclusive:  # GST hidden in the prices: worked out here, not taken from the phone
-            keep = (subtotal - discount) / subtotal if subtotal else 0
+            by_offer = sum(offs)  # belongs to its own item; the rest of the discount to all of them
+            keep = (subtotal - discount) / (subtotal - by_offer) if subtotal - by_offer > 0.004 else 0
             rates = [_bill_gst_rate(it.get('gst_rate')) or 0 for it in items]
-            tax = round(sum(float(it['total_price']) * keep * r / (100 + r) for it, r in zip(items, rates)), 2)
+            tax = round(sum((float(it['total_price']) - off) * keep * r / (100 + r) for it, off, r in zip(items, offs, rates)), 2)
         if mode not in ('cash', 'online', 'upi', 'card', 'split', 'credit'):
             return {'error': 'Unknown payment mode'}, 400
         parts, problem = _split_parts(data, mode, total)
@@ -2998,14 +3075,21 @@ def save_bill(data):
                 db.session.rollback()
                 return {'error': 'Please check these items first', 'needs_confirm': True, 'problems': problems}, 409
 
-        cut = _staff_cut(items, products, subtotal, discount) if staff_mode_on() else None
+        made_at = _made_at(data)
+        code, by_code = _re.sub(r'[^A-Z0-9]', '', str(data.get('offer_code') or '').upper())[:12] or None, 0.0
+        if code:
+            by_code, problem = _check_code(code, to_ist(made_at).date() if made_at else ist_today(), items, products, offs, whole_off)
+            # A sale made without internet has already happened: it is saved as it is.
+            if problem and not data.get('age_seconds'):
+                db.session.rollback()
+                return {'error': problem, 'offer_code': code}, 400
+        cut = _staff_cut(items, products, subtotal, discount - by_code) if staff_mode_on() else None
         # A sale made without internet has already happened: it is saved, and the owner sees it.
         if cut and cut[0] > cut[1] and not data.get('age_seconds'):
             db.session.rollback()
             return {'error': f'Staff can give at most {staff_discount_limit():g}% off. Ask the owner to unlock.', 'staff_mode': True}, 403
 
         import uuid
-        made_at = _made_at(data)
         bill = Bill(
             bill_number='TMP-' + uuid.uuid4().hex[:12],  # replaced below
             customer_id=customer.id if customer else None,
@@ -3015,7 +3099,8 @@ def save_bill(data):
             payment_mode=mode, payment_status='paid' if credit <= 0 else ('partial' if cash + online > 0 else 'pending'),
             cash_amount=cash, online_amount=online, credit_amount=credit, credit_paid=0,
             generated_by=(data.get('generated_by') or 'Owner')[:100], include_dates=bool(data.get('include_dates', True)),
-            client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None)
+            client_key=client_key, created_at=made_at, staff_cut=cut[0] if cut and cut[0] >= 1 else None,
+            offer_code=code, offer_off=whole_off if code and whole_off else None)
         db.session.add(bill)
         db.session.flush()
         # Each shop gets its own running number (KK<shop>-<year>-00001, 00002 ...).
@@ -3030,7 +3115,7 @@ def save_bill(data):
             bill.bill_number = f"KK-{ist_now().year}-{bill.id:06d}"
 
         goods = goods_here({p.id for p in products if p is not None})
-        for it, p in zip(items, products):
+        for it, p, off in zip(items, products, offs):
             taken, cost = 0.0, None
             if p is not None:
                 taken, cost = min(_sold_units(it, p), max(p.stock_quantity or 0, 0)), p.cost_price or None
@@ -3048,7 +3133,8 @@ def save_bill(data):
                 unit=_unit_code(it), cost_price=cost, stock_taken=round(taken, 3),
                 gst_rate=_bill_gst_rate(it.get('gst_rate')) if tax else None,
                 mfg_date=_parse_date(it.get('mfg_date')), exp_date=_parse_date(it.get('exp_date')),
-                hsn_code=(str(it.get('hsn_code') or '').strip()[:12] or None)))
+                hsn_code=(str(it.get('hsn_code') or '').strip()[:12] or None),
+                offer_off=off or None, offer_code=code if off and it.get('offer_code') else None))
 
         if customer is not None:
             if cash + online > 0:
@@ -3246,6 +3332,7 @@ def api_get_bill(bill_number):
         _bill_dict(bill), success=True, subtotal=bill.subtotal, tax_amount=bill.tax_amount,
         discount_amount=bill.discount_amount, tax_inclusive=bool(bill.tax_inclusive), round_off=bill.round_off,
         generated_by=bill.generated_by, include_dates=bill.include_dates,
+        offer_code=bill.offer_code, offer_off=bill.offer_off,
         returns=[{'amount': r.amount, 'mode': r.refund_mode, 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
         items=[{
             'id': item.id,
@@ -3260,7 +3347,8 @@ def api_get_bill(bill_number):
             'gst_rate': item.gst_rate,
             'hsn_code': item.hsn_code,
             'mfg_date': item.mfg_date.strftime('%d/%m/%Y') if item.mfg_date else None,
-            'exp_date': item.exp_date.strftime('%d/%m/%Y') if item.exp_date else None
+            'exp_date': item.exp_date.strftime('%d/%m/%Y') if item.exp_date else None,
+            'offer_off': item.offer_off, 'offer_code': item.offer_code
         } for item in bill.items]))
 
 @app.route('/api/bills', methods=['GET'])
@@ -3360,6 +3448,8 @@ def return_bill_items(bill_number):
     if not plan or len({it.id for it, _ in plan}) != len(plan):
         return jsonify({'success': False, 'error': 'Choose at least one item to return'}), 400
     old_total, old_sub, due = bill.total_amount, bill.subtotal or 0, bill_due(bill)
+    # What an offer took off one item goes back with that item; the rest of the discount in proportion.
+    old_off, old_net = sum(i.offer_off or 0 for i in bill.items), old_sub - (bill.discount_amount or 0)
     try:
         for item, qty in plan:
             share = qty / item.quantity
@@ -3369,17 +3459,22 @@ def return_bill_items(bill_number):
                 item.stock_taken = round(item.stock_taken - back, 3)
             lines.append(f"{item.item_name} x {qty:g}")
             item.total_price = round(item.total_price * (1 - share), 2)
+            if item.offer_off:
+                item.offer_off = round(item.offer_off * (1 - share), 2)
             if item.weight:
                 item.weight = round(item.weight * (1 - share), 3)
             item.quantity = round(item.quantity - qty, 3)
             if item.quantity <= 1e-9:
                 db.session.delete(item)
         db.session.flush()
-        new_sub = round(sum(i.total_price for i in BillItem.query.filter_by(bill_id=bill.id).all()), 2)
-        ratio = (new_sub / old_sub) if old_sub > 0 else 0
+        rest_of_it = BillItem.query.filter_by(bill_id=bill.id).all()
+        new_sub, new_off = round(sum(i.total_price for i in rest_of_it), 2), sum(i.offer_off or 0 for i in rest_of_it)
+        ratio = (new_sub - new_off) / (old_sub - old_off) if old_sub - old_off > 0.004 else 0
         bill.subtotal = new_sub
-        bill.tax_amount = round((bill.tax_amount or 0) * ratio, 2)
-        bill.discount_amount = round((bill.discount_amount or 0) * ratio, 2)
+        bill.discount_amount = round(new_off + max((bill.discount_amount or 0) - old_off, 0) * ratio, 2)
+        if bill.offer_off:
+            bill.offer_off = round(bill.offer_off * ratio, 2)
+        bill.tax_amount = round((bill.tax_amount or 0) * ((new_sub - bill.discount_amount) / old_net if old_net > 0.004 else 0), 2)
         bill.total_amount = round(new_sub + (0 if bill.tax_inclusive else bill.tax_amount) - bill.discount_amount, 2)
         if bill.round_off is not None:  # a bill in whole rupees stays one, so no paise are given back
             whole = float(int(bill.total_amount + 0.5)) or bill.total_amount
@@ -3445,6 +3540,120 @@ def offers_expiring():
     db.session.commit()
     return jsonify({'success': True, 'count': len(rows), 'percent': pct})
 
+@app.route('/api/offer-codes', methods=['GET', 'POST'])
+def offer_codes():
+    """Offers that need a code. GET: those that run now. The bill screen keeps
+    them on the phone, so a code works without internet too."""
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        code = str(data.get('code') or '').strip().upper()
+        percent, rupees = _offer_pct(data.get('percent')), _amount(data.get('rupees'))
+        least = _amount(data.get('min_total'))
+        ends = _parse_date(data.get('ends_on'))
+        item = str(data.get('product_id') or '')
+        product = db.session.get(Product, int(item)) if item.isdigit() and len(item) < 10 else None
+        problem = None
+        if not _re.fullmatch(r'[A-Z0-9]{3,12}', code):
+            problem = 'The code needs 3 to 12 letters or numbers, without spaces'
+        elif bool(percent) == bool(rupees):
+            problem = 'Enter the discount: from 1% to 90%, or in rupees'
+        elif data.get('product_id') and product is None:
+            problem = 'Product not found'
+        elif ends and ends < ist_today():
+            problem = 'The last day of the offer is already over'
+        elif rupees and least and rupees >= least:
+            problem = 'The discount must be less than what the customer has to buy for'
+        elif Offer.query.filter(Offer.code == code, Offer.stopped_at.is_(None),
+                                db.or_(Offer.ends_on.is_(None), Offer.ends_on >= ist_today())).first():
+            problem = 'An offer with this code is already running'
+        if problem:
+            return jsonify({'success': False, 'error': problem}), 400
+        # An old offer with the same code is over: only the new one counts from now on.
+        Offer.query.filter(Offer.code == code, Offer.stopped_at.is_(None)).update({'stopped_at': datetime.utcnow()})
+        offer = Offer(code=code, product_id=product.id if product else None, percent=percent, rupees=rupees, min_total=least, ends_on=ends)
+        db.session.add(offer)
+        db.session.commit()
+        return jsonify({'success': True, 'offer': _offer_dict(offer, {})}), 201
+    running = Offer.query.filter(Offer.stopped_at.is_(None), db.or_(Offer.ends_on.is_(None), Offer.ends_on >= ist_today())).order_by(Offer.id.desc()).all()
+    used = {}
+    if running and not staff_mode_on():
+        first, codes = min(o.created_at for o in running), [o.code for o in running]
+        for code, at, whole, lines in db.session.query(
+                Bill.offer_code, Bill.created_at, Bill.offer_off,
+                db.select(db.func.sum(BillItem.offer_off)).where(BillItem.bill_id == Bill.id, BillItem.offer_code == Bill.offer_code).correlate(Bill).scalar_subquery()).filter(
+                Bill.offer_code.in_(codes), Bill.created_at >= first, Bill.payment_status != 'cancelled'):
+            used.setdefault(code, []).append((at, (whole or 0) + (lines or 0)))
+    return jsonify({'success': True, 'codes': [_offer_dict(o, used) for o in running]})
+
+def _offer_dict(o, used):
+    mine = [off for at, off in used.get(o.code, ()) if at >= o.created_at]
+    return {'id': o.id, 'code': o.code, 'product_id': o.product_id, 'percent': o.percent, 'rupees': o.rupees, 'min_total': o.min_total,
+            'ends_on': o.ends_on.isoformat() if o.ends_on else None, 'used': len(mine), 'given': round(sum(mine), 2)}
+
+@app.route('/api/offer-codes/<int:offer_id>', methods=['DELETE'])
+def stop_offer_code(offer_id):
+    """Stop an offer: the code does not work from now on. Old bills stay as they are."""
+    offer = db.session.get(Offer, offer_id)
+    if not offer:
+        return jsonify({'success': False, 'error': 'Not found'}), 404
+    offer.stopped_at = offer.stopped_at or datetime.utcnow()
+    db.session.commit()
+    return jsonify({'success': True})
+
+OFFER_DAYS = 90  # "bought it before" looks back this far
+
+@app.route('/api/offers/people')
+def offer_people():
+    """To whom an offer can go on WhatsApp: customers with a mobile number who said
+    yes, and those who bought one of the items (?items=1,2) in the last months -
+    these can be asked. Only bills with the customer's name on them count."""
+    ids = [int(x) for x in request.args.get('items', '').split(',') if x.isdigit() and len(x) < 10][:200]
+    bought = {}
+    if ids:
+        since = datetime.utcnow() - timedelta(days=OFFER_DAYS)
+        for who, item, times, last in db.session.query(
+                Bill.customer_id, BillItem.product_id, db.func.count(db.distinct(Bill.id)), db.func.max(Bill.created_at)).join(
+                BillItem, BillItem.bill_id == Bill.id).filter(
+                Bill.customer_id.isnot(None), Bill.payment_status != 'cancelled', Bill.created_at >= since,
+                BillItem.product_id.in_(ids)).group_by(Bill.customer_id, BillItem.product_id):
+            bought.setdefault(who, []).append({'id': item, 'times': times, 'last': utc_iso(last)})
+    out, no_phone = [], 0
+    for c in Customer.query.filter(db.or_(Customer.offers_at.isnot(None), Customer.id.in_(list(bought)))):
+        if not _clean_mobile(c.phone):
+            no_phone += 1
+            continue
+        out.append({'id': c.id, 'name': c.name, 'phone': c.phone, 'address': c.address or '', 'offers': bool(c.offers_at),
+                    'offer_sent_at': utc_iso(c.offer_sent_at), 'bought': sorted(bought.get(c.id, []), key=lambda x: -x['times'])})
+    out.sort(key=lambda x: (not x['offers'], -sum(b['times'] for b in x['bought']), x['name'].lower()))
+    return jsonify({'success': True, 'people': out, 'no_phone': no_phone, 'days': OFFER_DAYS})
+
+@app.route('/api/customers/<int:customer_id>/offers', methods=['POST'])
+def customer_offers(customer_id):
+    """{yes: true/false} what the customer said about offers; {sent: true} WhatsApp was opened."""
+    customer = db.session.get(Customer, customer_id)
+    if not customer:
+        return jsonify({'error': 'Customer not found'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'yes' in data:
+        _say_offers(customer, data['yes'] is True)
+    if data.get('sent') is True:
+        if not customer.offers_at:
+            return jsonify({'error': 'Ask the customer first'}), 409
+        customer.offer_sent_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(dict(_customer_dict(customer), success=True))
+
+@app.route('/api/auth/channel', methods=['POST'])
+def save_channel():
+    """The shop's WhatsApp channel (the link WhatsApp itself gives); empty removes it."""
+    url = str((request.get_json(silent=True) or {}).get('url') or '').strip()
+    found = _re.search(r'https://(?:www\.)?whatsapp\.com/channel/([A-Za-z0-9]{10,40})(?![A-Za-z0-9])', url)
+    if url and not found:
+        return jsonify({'success': False, 'error': 'This is not the link of a WhatsApp channel'}), 400
+    current_user.channel_url = f'https://whatsapp.com/channel/{found.group(1)}' if found else None
+    db.session.commit()
+    return jsonify({'success': True, 'channel_url': current_user.channel_url or ''})
+
 @app.route('/export/gst.csv')
 def export_gst():
     """GST summary for a month, grouped by HSN and rate (for the accountant)."""
@@ -3461,12 +3670,13 @@ def export_gst():
     bills = Bill.query.options(selectinload(Bill.items)).filter(
         Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
     for b in bills:
-        keep = ((b.subtotal - (b.discount_amount or 0)) / b.subtotal) if b.subtotal else 0
+        by_offer = sum(it.offer_off or 0 for it in b.items)
+        keep = (b.subtotal - (b.discount_amount or 0)) / (b.subtotal - by_offer) if b.subtotal - by_offer > 0.004 else 0
         for it in b.items:
             rate = it.gst_rate if (b.tax_amount and it.gst_rate is not None) else 0
             key = (it.hsn_code or '', rate)
             g = groups.setdefault(key, [0.0, 0.0])
-            taxable = it.total_price * keep
+            taxable = (it.total_price - (it.offer_off or 0)) * keep
             if b.tax_inclusive:  # the price already contains the GST
                 taxable /= 1 + rate / 100
             g[0] += taxable
@@ -3483,6 +3693,7 @@ def export_gst():
 # Parents first: a restored row gets a new id and its children follow it.
 BACKUP_TABLES = (
     ('products', Product, {}), ('product_photos', ProductPhoto, {'product_id': 'products'}), ('stock_in', StockIn, {'product_id': 'products'}),
+    ('offers', Offer, {'product_id': 'products'}),
     ('customers', Customer, {}), ('suppliers', Supplier, {}), ('staff', Staff, {}),
     ('bills', Bill, {'customer_id': 'customers'}),
     ('bill_items', BillItem, {'bill_id': 'bills', 'product_id': 'products'}),
@@ -3591,7 +3802,7 @@ def put_back(dump, user):
     user.bill_seq = max([user.bill_seq or 0] + used)
     user.demo_at = None
     old_shop = (dump.get('shop') or [{}])[0]
-    for field in ('shop_address', 'gst_number', 'upi_id', 'gst_default'):  # only fill what is still empty here
+    for field in ('shop_address', 'gst_number', 'upi_id', 'gst_default', 'channel_url'):  # only fill what is still empty here
         if not getattr(user, field) and old_shop.get(field):
             setattr(user, field, _from_backup(User.__table__.columns[field], old_shop[field]))
     return counts
@@ -3872,7 +4083,7 @@ BILL_WORDS = {
     'BILL': ('BILL', 'BILL', 'बिल'), 'TAX INVOICE': ('TAX INVOICE', 'TAX INVOICE', 'टैक्स इनवॉइस'), 'phone': ('Ph', 'Phone', 'फ़ोन'),
     'customer': ('CUSTOMER', 'GRAHAK', 'ग्राहक'), 'date': ('DATE', 'TAREEKH', 'तारीख'), 'payment': ('PAYMENT', 'PAISA', 'भुगतान'),
     'item': ('ITEM', 'SAAMAN', 'सामान'), 'qty': ('QTY', 'KITNA', 'कितना'), 'rate': ('RATE', 'DAAM', 'दाम'), 'amount': ('AMOUNT', 'RUPAYE', 'रुपये'),
-    'subtotal': ('Items total', 'Saaman ka total', 'सामान का कुल'), 'discount': ('Discount', 'Chhoot', 'छूट'), 'inside': ('(in the price)', '(daam me shamil)', '(दाम में शामिल)'),
+    'subtotal': ('Items total', 'Saaman ka total', 'सामान का कुल'), 'discount': ('Discount', 'Chhoot', 'छूट'), 'offer': ('Offer', 'Offer', 'ऑफ़र'), 'inside': ('(in the price)', '(daam me shamil)', '(दाम में शामिल)'),
     'round': ('Round off', 'Round off (paise)', 'राउंड ऑफ़ (पैसे)'), 'total': ('TOTAL', 'TOTAL', 'कुल'),
     'got_cash': ('Paid in cash', 'Cash mila', 'नकद मिला'), 'got_online': ('Paid by UPI / online', 'UPI se mila', 'UPI से मिला'),
     'got_later': ('Udhar paid back', 'Udhar wapas mila', 'उधार वापस मिला'), 'due': ('Still to pay', 'Abhi baaki', 'अभी बाकी'),
@@ -3973,6 +4184,8 @@ def bill_pdf(bill_number):
             extra.append(f"HSN {pdf_text(item.hsn_code)}")
         if bill.tax_amount and item.gst_rate is not None:
             extra.append(f"GST {item.gst_rate:g}%")
+        if item.offer_off:
+            extra.append(w('offer') + (f' {pdf_text(item.offer_code)}' if item.offer_code else '') + f' - {inr(item.offer_off)}')
         extra += [f"{word} {day.strftime('%d/%m/%Y')}" for word, day in (('MFG', item.mfg_date), ('EXP', item.exp_date)) if day]
         name_html = (w('Saaman') if item.item_name == 'Saaman' else pdf_text(item.item_name)) + (f"<br/><font size='7.5' color='#777777'>{' · '.join(extra)}</font>" if extra else '')
         rows.append([Paragraph(str(i), cell), Paragraph(name_html, cell),
@@ -3997,8 +4210,11 @@ def bill_pdf(bill_number):
     grand_l = ParagraphStyle('GrL', parent=styles['Normal'], fontSize=13, alignment=2,
                              textColor=colors.white, fontName='DejaVu-Bold')
     totals_rows = [[Paragraph(w('subtotal'), tot_lbl), Paragraph(inr(bill.subtotal), tot_val)]]
-    if bill.discount_amount:
-        totals_rows.append([Paragraph(w('discount'), tot_lbl), Paragraph(f"- {inr(bill.discount_amount)}", tot_val)])
+    by_offer = sum(i.offer_off or 0 for i in bill.items)
+    for word, off in ((w('offer'), by_offer), (f"{w('offer')} {pdf_text(bill.offer_code or '')}", bill.offer_off or 0),
+                      (w('discount'), (bill.discount_amount or 0) - by_offer - (bill.offer_off or 0))):
+        if off > 0.004:
+            totals_rows.append([Paragraph(word, tot_lbl), Paragraph(f"- {inr(off)}", tot_val)])
     if bill.tax_amount:
         inside = ' ' + w('inside') if bill.tax_inclusive else ''
         for part in ('CGST', 'SGST'):

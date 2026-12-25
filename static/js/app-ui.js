@@ -314,17 +314,22 @@
         return 'upi://pay?' + p.join('&');
     }
     // Draws a QR code (lazy-loads the small qrcode.js library).
-    function qr(target, text, size) {
+    function qr(target, text, size, label) {
         function draw() {
             var q = window.qrcode(0, 'M'); q.addData(text); q.make();
             target.innerHTML = q.createSvgTag({ cellSize: Math.max(3, Math.floor((size || 200) / (q.getModuleCount() + 8))), margin: 4, scalable: true });
-            var svg = target.querySelector('svg'); if (svg) { svg.style.width = (size || 200) + 'px'; svg.style.height = (size || 200) + 'px'; svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'UPI QR code'); }
+            var svg = target.querySelector('svg'); if (svg) { svg.style.width = (size || 200) + 'px'; svg.style.height = (size || 200) + 'px'; svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label || 'UPI QR code'); }
         }
         if (window.qrcode) return draw();
         var sc = document.createElement('script'); sc.src = '/static/vendor/js/qrcode.js'; sc.onload = draw;
         document.head.appendChild(sc);
     }
     function inrText(n) { var v = Math.round(Number(n || 0) * 100) / 100; return (v < 0 ? '− ' : '') + '₹' + Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+    // Price of an item for the screen; with an offer the old one is crossed out.
+    function price(p) {
+        var u = p.is_weight_based ? (p.measure === 'ltr' ? '/L' : '/kg') : '';
+        return p.offer_percent ? '<s class="was">' + inrText(p.sell_price) + '</s> <b class="in">' + inrText(round(p.sell_price * (100 - p.offer_percent) / 100)) + '</b>' + u : inrText(p.sell_price) + u;
+    }
     function udharReminder(shop, name, amount, upiId) {
         return 'Namaste ' + name + ' ji 🙏\n' + (shop || 'Hamari dukaan') + ' par aapka ' + inrText(amount) + ' baaki hai.\n' +
                'Kripya jaldi bhugtan karein.' + (upiId ? '\nUPI: ' + upiId : '') + '\nDhanyavaad!';
@@ -467,7 +472,7 @@
 
     window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
-                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle, watch: watch,
+                  whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, price: price, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle, watch: watch,
                   within: function (page, fn) { return fn(); }, isOpen: function () { return true; } };
 
 
