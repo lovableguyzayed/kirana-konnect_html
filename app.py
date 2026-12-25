@@ -451,7 +451,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-25-once"
+APP_VERSION = "2026-12-25-profit"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1609,19 +1609,29 @@ def bill_due(bill):
     return round(max((bill.credit_amount or 0) - (bill.credit_paid or 0), 0), 2)
 
 # --- Profit: buying price of the day of sale, after discount ---------------------
+def left_after_offers(subtotal, discount, by_offer):
+    """An offer on one item is off that item alone. The rest of the discount (a code for the whole
+    bill, the shopkeeper's own) is shared by all lines: this part of each line stays."""
+    base = (subtotal or 0) - by_offer
+    return (subtotal - (discount or 0)) / base if base > 0.004 else 0
+
 def sale_lines(start, end):
-    """Every sold line between two UTC instants with what profit needs (one query)."""
-    return db.session.query(
+    """Every sold line between two UTC instants with what profit needs (one query),
+    each with the part of it that stays after the bill's discount."""
+    rows = db.session.query(
         Bill.id, Bill.created_at, Bill.subtotal, Bill.discount_amount, Bill.tax_inclusive,
         BillItem.item_name, BillItem.product_id, BillItem.quantity, BillItem.weight,
-        BillItem.total_price, BillItem.cost_price, BillItem.gst_rate, BillItem.unit
+        BillItem.total_price, BillItem.cost_price, BillItem.gst_rate, BillItem.unit, BillItem.offer_off
     ).join(BillItem, BillItem.bill_id == Bill.id).filter(
         Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
+    by_offer = {}
+    for r in rows:
+        by_offer[r.id] = by_offer.get(r.id, 0) + (r.offer_off or 0)
+    return [(r, left_after_offers(r.subtotal, r.discount_amount, by_offer[r.id])) for r in rows]
 
-def line_money(row):
-    """(sale after discount, profit or None when the buying price is not known)."""
-    keep = 1 - (row.discount_amount or 0) / row.subtotal if row.subtotal else 1
-    sale = row.total_price * keep
+def line_money(row, keep):
+    """(sale after offer and discount, profit or None when the buying price is not known)."""
+    sale = (row.total_price - (row.offer_off or 0)) * keep
     if not row.cost_price or row.cost_price <= 0:
         return sale, None
     profit = sale - row.cost_price * (row.weight or row.quantity or 0)
@@ -2738,8 +2748,8 @@ def search_customers_wrapped():
 def _profit_between(start, end):
     """(profit, sales of lines whose buying price is not known)."""
     profit = unknown = 0.0
-    for row in sale_lines(start, end):
-        sale, gain = line_money(row)
+    for row, keep in sale_lines(start, end):
+        sale, gain = line_money(row, keep)
         if gain is None:
             unknown += sale
         else:
@@ -3726,8 +3736,7 @@ def export_gst():
     bills = Bill.query.options(selectinload(Bill.items)).filter(
         Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
     for b in bills:
-        by_offer = sum(it.offer_off or 0 for it in b.items)
-        keep = (b.subtotal - (b.discount_amount or 0)) / (b.subtotal - by_offer) if b.subtotal - by_offer > 0.004 else 0
+        keep = left_after_offers(b.subtotal, b.discount_amount, sum(it.offer_off or 0 for it in b.items))
         for it in b.items:
             rate = it.gst_rate if (b.tax_amount and it.gst_rate is not None) else 0
             key = (it.hsn_code or '', rate)
@@ -4565,8 +4574,8 @@ def api_sales_data():
     categories = {p.id: (p.category or 'general') for p in db.session.query(Product.id, Product.category)}
     cats, items = {}, {}
     profit = cost = unknown = 0.0
-    for row in sale_lines(start, end):
-        sale, gain = line_money(row)
+    for row, keep in sale_lines(start, end):
+        sale, gain = line_money(row, keep)
         qty = row.weight or row.quantity or 0
         name = categories.get(row.product_id, 'general')
         cats[name] = cats.get(name, 0) + sale

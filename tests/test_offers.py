@@ -215,3 +215,81 @@ def test_backup_brings_offers_back(shop, flask_app):
             row.pop(k, None)
     assert new.post('/api/restore', json={'password': 'secret123', 'backup': dump}).status_code == 200
     assert new.get('/api/offer-codes').get_json()['codes'] == []
+
+
+# ---------------------------------------------------------------- profit
+def report(c):
+    d = c.get('/api/sales-data?period=daily').get_json()['data']
+    return d, {x['name']: x for x in d['topItems']}
+
+
+def goods(c, name, price, cost, **kw):
+    return c.post('/api/products', json=dict(name=name, price=price, cost_price=cost, stock_quantity=50, **kw)).get_json()['product']['id']
+
+
+def sell(c, lines, extra=0, **kw):
+    """lines = (item, name, quantity, price, rupees off by an offer); extra = the shopkeeper's own discount."""
+    items = [{'product_id': i, 'name': n, 'quantity': q, 'unit_price': p, 'total_price': q * p, 'offer_off': off} for i, n, q, p, off in lines]
+    sub, off = sum(x['total_price'] for x in items), sum(x['offer_off'] for x in items) + extra
+    r = c.post('/api/bills', json=dict({'payment_mode': 'cash', 'subtotal': sub, 'discount_amount': off, 'total_amount': sub - off, 'items': items}, **kw))
+    assert r.status_code == 201, r.get_json()
+    return r.get_json()['bill_number']
+
+
+def test_an_offer_lowers_the_profit_of_its_own_item_only(shop):
+    dahi, rice = goods(shop, 'Dahi', 50, 40), goods(shop, 'Chawal', 500, 450)
+    sell(shop, [(dahi, 'Dahi', 1, 50, 25), (rice, 'Chawal', 1, 500, 0)])
+    d, by = report(shop)
+    assert (by['Dahi']['profit'], by['Dahi']['amount']) == (-15, 25)
+    assert (by['Chawal']['profit'], by['Chawal']['amount']) == (50, 500)
+    assert d['totalProfit'] == shop.get('/api/dashboard/stats').get_json()['today_profit'] == 35
+
+
+def test_home_shows_the_loss_when_the_other_item_has_no_buying_price(shop):
+    dahi, rice = goods(shop, 'Dahi', 50, 40), goods(shop, 'Chawal', 500, 0)
+    sell(shop, [(dahi, 'Dahi', 1, 50, 25), (rice, 'Chawal', 1, 500, 0)])
+    home = shop.get('/api/dashboard/stats').get_json()
+    assert (home['today_profit'], home['sales_without_cost']) == (-15, 500)
+
+
+def test_the_shopkeepers_own_discount_is_shared_after_the_offer(shop):
+    dahi, rice = goods(shop, 'Dahi', 50, 20), goods(shop, 'Chawal', 475, 400)
+    sell(shop, [(dahi, 'Dahi', 1, 50, 25), (rice, 'Chawal', 1, 475, 0)], extra=50)  # 50 of the 500 that are left: a tenth
+    d, by = report(shop)
+    assert (by['Dahi']['amount'], by['Dahi']['profit']) == (22.5, 2.5) and (by['Chawal']['amount'], by['Chawal']['profit']) == (427.5, 27.5)
+    assert d['totalProfit'] == 30 and d['totalRevenue'] == 450
+
+
+def test_profit_of_an_offer_after_a_return_and_a_cancelled_bill(shop):
+    dahi, rice = goods(shop, 'Dahi', 50, 40), goods(shop, 'Chawal', 500, 450)
+    no = sell(shop, [(dahi, 'Dahi', 2, 50, 50), (rice, 'Chawal', 1, 500, 0)])
+    assert report(shop)[0]['totalProfit'] == -30 + 50
+    line = next(i['id'] for i in shop.get('/api/bills/' + no).get_json()['items'] if i['item_name'] == 'Dahi')
+    shop.post(f'/api/bills/{no}/return', json={'items': [{'id': line, 'quantity': 1}]})
+    d, by = report(shop)
+    assert by['Dahi']['profit'] == -15 and by['Chawal']['profit'] == 50 and d['totalProfit'] == 35
+    shop.post(f'/api/bills/{no}/cancel')
+    assert report(shop)[0]['totalProfit'] == 0
+
+
+def test_given_away_free_and_bills_without_an_offer(shop):
+    dahi, rice = goods(shop, 'Dahi', 50, 40), goods(shop, 'Chawal', 500, 450)
+    sell(shop, [(dahi, 'Dahi', 1, 50, 50)])  # all of it is off
+    assert report(shop)[0]['totalProfit'] == -40
+    sell(shop, [(dahi, 'Dahi', 1, 50, 0), (rice, 'Chawal', 1, 500, 0)], extra=55)  # no offer: shared as always
+    by = report(shop)[1]
+    assert by['Dahi']['profit'] == -40 + 5 and by['Chawal']['profit'] == 0
+
+
+def test_every_rupee_of_every_bill_is_in_the_report(shop):
+    import random
+    rnd = random.Random(7)
+    ids = [(goods(shop, f'Item {i}', 10 + 13 * i, 8 + 11 * i), f'Item {i}', 10 + 13 * i) for i in range(6)]
+    real = 0
+    for _ in range(25):
+        lines = [(i, n, q, p, rnd.choice([0, 0, round(q * p * 0.3, 2)])) for i, n, p in rnd.sample(ids, 3) for q in [rnd.randint(1, 3)]]
+        extra = rnd.choice([0, 0, 7])
+        sell(shop, lines, extra)
+        real += sum(q * p - off - q * (8 + 11 * int(n[5:])) for i, n, q, p, off in lines) - extra
+    d, by = report(shop)
+    assert abs(d['totalProfit'] - real) < 0.03 and abs(sum(x['amount'] for x in by.values()) - d['totalRevenue']) < 0.05

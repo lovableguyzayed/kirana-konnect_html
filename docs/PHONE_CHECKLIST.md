@@ -36,6 +36,7 @@ Jo sahi na ho, uska screenshot le lo.
 | 4 | Dahi 2 karo | Purana daam kata hua, naya daam aur "Code DAHI20 laga hai" dikhe |
 | 5 | Counter ka QR > dusre phone ke camera se scan karo | Us phone me WhatsApp khule, aapke number ke naam message likha ho |
 | 6 | Counter ka QR > Poster bhejo ya save karo | Bhejne ki list khule ya photo save ho |
+| 7 | Offer wala ek saaman aur bina offer wala ek saaman bill karo, phir Home > Aur bhi > Hisab > Sabse zyada bika dekho | Offer ki chhoot sirf offer wale saaman ke munafe me kam ho |
 
 ## B. Do phone
 
