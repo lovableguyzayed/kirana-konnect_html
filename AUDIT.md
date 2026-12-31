@@ -105,4 +105,5 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 - [x] STEP 2 report
 - [x] STEP 3 backend/logic fix
 - [x] STEP 4 UI sample bana. **RUKA HUA: "IMPLEMENT KARO" ka intezaar. Tab tak app ki UI na badlein.**
+  Tulna: `docs/audit/ui-sample/tulna.html` (abhi wali, A, B, C ek hi data ke saath). Meri salah ab **Design C** (purana concept + sudhaar), kyunki A aur B me kuch purani cheezein chhoot rahi thi. User ne abhi chuna nahi.
 - [ ] STEP 5 aakhri jaanch: backend ki ho chuki (Critical/High baaki nahi); UI lagne ke baad phir karni hai
