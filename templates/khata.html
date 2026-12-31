@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
     {% include '_head.html' %}
+    <script src="{{ asset('js/items.js') }}"></script>
 </head>
 <body>
 <div class="screen">
     <style>
         .tabs { display: flex; max-width: 680px; margin: 0 auto; } .tabs button { flex: 1; min-height: 48px; border: 0; background: none; font-weight: 700; color: var(--muted); border-bottom: 4px solid transparent; }
         .tabs button[aria-selected=true] { color: var(--brand-dark); border-bottom-color: var(--brand); }
+        #tab-galla .line { padding: 6px 0; } #exp { padding: 12px 14px; } #exp > :first-child { margin-top: 0; } #e-cat { margin-top: 10px; gap: 6px; } #e-cat button { padding: 0 11px; font-size: 14px; } #exp .err, #close .err { min-height: 0; margin: 0; } #exp .two { margin-top: 10px; } #exp .two .btn { margin: 0; }
         .day { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; } .day .ib:disabled { opacity: .3; }
     </style>
 <header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1 id="title">Galla</h1></div>
@@ -15,19 +17,18 @@
 <main>
     <section id="tab-galla">
         <div class="day"><button type="button" class="ib" id="prev" aria-label="Previous day">{{ icon('left') }}</button><b id="day" data-raw></b><button type="button" class="ib" id="next" aria-label="Next day">{{ icon('right') }}</button></div>
+        <section class="card"><span class="muted">Should be in the galla</span><p id="should" data-raw style="font-size:34px;font-weight:800;line-height:1.2"><span class="skt"></span></p>
+            <form id="close"><label for="counted">Count the cash and type it (₹)</label><input id="counted" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹"><p class="note" id="result" hidden data-raw></p><p class="err" role="alert"></p><button type="submit" class="btn">Save the count</button></form></section>
         <section class="card" id="book"><div class="sk" style="height:180px"></div></section>
-        <section class="card"><h2>Close the day</h2><p class="muted">Count the cash in your galla and type it here.</p>
-            <form id="close"><label for="counted">Cash counted (₹)</label><input id="counted" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹"><p class="note" id="result" hidden data-raw></p><p class="err" role="alert"></p><button type="submit" class="btn">Save the count</button></form></section>
         <section class="card" id="other"></section>
     </section>
 
     <section id="tab-kharcha" hidden>
-        <form class="card" id="exp" autocomplete="off"><h2>Add expense</h2>
+        <form class="card" id="exp" autocomplete="off">
             <label for="e-amt">How much? (₹)</label><input id="e-amt" class="amt" inputmode="decimal" placeholder="₹">
-            <span class="lbl">What for?</span><div class="chips wrap" id="e-cat">{% for c in expense_categories %}<button type="button" data-c="{{ c }}" aria-pressed="false">{{ c }}</button>{% endfor %}</div><p class="err" role="alert" style="scroll-margin-top:380px"></p>
-            <label for="e-note">Note <span class="muted">(optional)</span></label><input id="e-note" maxlength="200">
-            <span class="lbl">How was it paid?</span><div class="seg" id="e-mode"><button type="button" data-m="cash" aria-pressed="true">Cash</button><button type="button" data-m="upi" aria-pressed="false">UPI</button></div>
-            <button type="submit" class="btn">Save expense</button></form>
+            <div class="chips wrap" id="e-cat" role="group" aria-label="What for?">{% for c in expense_categories %}<button type="button" data-c="{{ c }}" aria-pressed="false">{{ c }}</button>{% endfor %}</div><p class="err" role="alert" style="scroll-margin-top:380px"></p>
+            <input id="e-note" maxlength="200" placeholder="Note (optional)" aria-label="Note (optional)" style="margin-top:4px">
+            <div class="two"><div class="seg" id="e-mode" role="group" aria-label="How was it paid?"><button type="button" data-m="cash" aria-pressed="true">Cash</button><button type="button" data-m="upi" aria-pressed="false">UPI</button></div><button type="submit" class="btn">Save</button></div></form>
         <div class="chips" id="e-range"><button type="button" data-r="day" aria-pressed="true">Today</button><button type="button" data-r="month" aria-pressed="false">This month</button></div>
         <p class="line" style="padding:10px 4px;border:0"><span>Total</span><span id="e-total" class="out" data-raw></span></p><div id="e-list"></div>
     </section>
@@ -48,17 +49,23 @@ KK.screen(function ({ KK, document, window, location, history }) {
     // ---------------------------------------------------------------- galla
     function paint(d) {
         book = d; $('day').textContent = (d.day === today ? t('Today') + ' · ' : '') + d.day_label; $('next').disabled = d.day >= today;
-        $('book').innerHTML = `<h2>${esc(t('Cash in the galla'))}</h2><p class="line"><span>${esc(t('Cash in the morning'))} <button type="button" id="open" class="btn sm line-b" style="display:inline-flex;margin-left:6px">${esc(t('Change'))}</button></span><span data-raw>${inr(d.opening_cash)}</span></p>` +
+        $('book').innerHTML = `<h2>${esc(t('How is it made up?'))}</h2><p class="line"><span>${esc(t('Cash in the morning'))} <button type="button" id="open" class="btn sm line-b" style="display:inline-flex;margin-left:6px">${esc(t('Change'))}</button></span><span data-raw>${inr(d.opening_cash)}</span></p>` +
             line('Cash sale', '+ ' + inr(d.cash_sales), 'in') + line('Udhar received in cash', '+ ' + inr(d.udhar_collected_cash), 'in') + line('Expenses in cash', '− ' + inr(d.expenses_cash), 'out') + line('Paid to wholesalers in cash', '− ' + inr(d.supplier_paid_cash), 'out') +
-            (d.old_bill_refunds_cash ? line('Given back for old bills', '− ' + inr(d.old_bill_refunds_cash), 'out') : '') + `<p class="big"><span>${esc(t('Should be in the galla'))}</span><span data-raw>${inr(d.expected_cash)}</span></p>` +
+            (d.old_bill_refunds_cash ? line('Given back for old bills', '− ' + inr(d.old_bill_refunds_cash), 'out') : '') +
             (d.expected_cash < 0 ? `<p class="note warn">${esc(t('More cash went out than came in. Check the morning cash, or whether something was paid by UPI.'))}</p>` : '');
-        $('open').onclick = opening;
+        $('open').onclick = opening; $('should').textContent = inr(d.expected_cash);
         $('other').innerHTML = line('Received by UPI', inr(d.online_received)) + line('Udhar given', inr(d.udhar_given)) + `<p class="big"><span>${esc(t('Total sale'))} <span class="muted" data-raw>(${esc(d.bill_count === 1 ? t('1 bill') : t('{n} bills', { n: d.bill_count }))})</span></span><span data-raw>${inr(d.total_sales)}</span></p>`;
-        const has = d.counted_cash !== null, diff = d.difference; if (document.activeElement !== $('counted')) $('counted').value = has ? d.counted_cash : ''; $('result').hidden = !has;
-        $('result').className = 'note ' + (Math.abs(diff) < 1 ? '' : 'warn'); $('result').textContent = !has ? '' : Math.abs(diff) < 1 ? t('The galla matches.') : t(diff > 0 ? '{amount} more than it should be.' : '{amount} less than it should be.', { amount: inr(Math.abs(diff)) });
+        if (document.activeElement !== $('counted')) $('counted').value = d.counted_cash !== null ? d.counted_cash : '';
+        compare();
     }
+    // Said while the number is typed, before it is saved.
+    function compare() {
+        const v = num($('counted').value), has = !!book && $('counted').value.trim() !== '' && v >= 0, diff = has ? KK.round(v - book.expected_cash) : 0; $('result').hidden = !has; if (!has) return;
+        $('result').className = 'note ' + (Math.abs(diff) < 1 ? '' : 'warn'); $('result').textContent = Math.abs(diff) < 1 ? t('The galla matches.') : t(diff > 0 ? '{amount} more than it should be.' : '{amount} less than it should be.', { amount: inr(Math.abs(diff)) });
+    }
+    $('counted').addEventListener('input', compare);
     const load = { galla: () => { const asked = iso(day); return KK.live('/api/daybook?day=' + asked, d => { if (asked === iso(day)) paint(d); }, e => KK.toast(e.message, 'error')); } };
-    $('prev').onclick = () => { day -= DAY; load.galla(); }; $('next').onclick = () => { if (iso(day) < today) { day += DAY; load.galla(); } };
+    $('prev').onclick = () => { day -= DAY; $('counted').value = ''; load.galla(); }; $('next').onclick = () => { if (iso(day) < today) { day += DAY; $('counted').value = ''; load.galla(); } };
     KK.submit($('close'), () => { const v = num($('counted').value); KK.need(v >= 0, 'Type the cash you counted.'); return KK.api('/api/daybook/close', 'POST', { day: iso(day), counted_cash: v }).then(d => { paint(d); KK.toast('Saved.', 'ok'); }); });
     function opening() {
         const w = KK.sheet(`<form><h3>${t('Cash in the morning')}</h3><p class="muted">${t('Cash in the galla when you opened the shop.')}</p><label for="oc">${t('How much? (₹)')}</label><input id="oc" class="amt" inputmode="decimal" autocomplete="off" value="${book.opening_cash}" data-focus><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
@@ -96,10 +103,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
             KK.put($('s-list'), d.suppliers.length ? '<div class="list">' + d.suppliers.map(s => `<button type="button" class="it" data-id="${s.id}" data-raw><span class="mid"><span class="t">${esc(s.name)}</span><span class="muted">${esc(s.phone || t('No mobile number'))}</span></span><span class="end">${owe(s.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' : `<p class="empty">${esc(t('Add your wholesalers to see how much you have to pay them.'))}</p>`);
         }, e => KK.put($('s-list'), sad(e)));
     };
-    $('s-add').onclick = () => {
-        const w = KK.sheet(`<form><h3>${t('Add wholesaler')}</h3><label for="sn">${t('Name')}</label><input id="sn" maxlength="100" autocomplete="off" data-focus><label for="sp">${t('Mobile number')} <span class="muted">${t('(optional)')}</span></label><input id="sp" type="tel" inputmode="numeric" maxlength="15" autocomplete="off"><p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form>`);
-        KK.submit(w.q('form'), () => { KK.need(w.q('#sn').value.trim(), 'Enter the name.'); return KK.api('/api/suppliers', 'POST', { name: w.q('#sn').value.trim(), phone: w.q('#sp').value.trim() }).then(() => { w.close(); load.supplier(); }); });
-    };
+    $('s-add').onclick = () => KKItems.addSupplier(load.supplier);
     $('s-list').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) supplier(b.dataset.id); });
     async function supplier(id) {
         let s; try { s = await KK.api('/api/suppliers/' + id); } catch (e) { KK.toast(e.message, 'error'); return; }
@@ -107,10 +111,15 @@ KK.screen(function ({ KK, document, window, location, history }) {
             <form><div class="seg" data-kind><button type="button" data-k="purchase" aria-pressed="true">${t('Goods taken')}</button><button type="button" data-k="payment" aria-pressed="false">${t('Money paid')}</button></div><label for="sa">${t('How much? (₹)')}</label><input id="sa" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹">
             <label for="sb">${t('Bill number or note')} <span class="muted">${t('(optional)')}</span></label><input id="sb" maxlength="200" autocomplete="off"><div data-how hidden><span class="lbl">${t('How was it paid?')}</span><div class="seg" data-mode><button type="button" data-m="cash" aria-pressed="true">${t('Cash')}</button><button type="button" data-m="upi" aria-pressed="false">UPI</button></div></div>
             <p class="err" role="alert"></p><button type="submit" class="btn">${t('Save')}</button></form><h2 class="h"><span>${t('All entries')}</span></h2>
-            ${s.entries.length ? '<div class="list">' + s.entries.map(x => `<div class="it" data-raw><span class="mid"><span class="t">${esc(t(x.kind === 'purchase' ? 'Goods taken' : 'Money paid'))}</span><span class="muted">${esc([x.kind === 'payment' && (x.payment_mode === 'upi' ? 'UPI' : t('Cash')), x.note, KK.when(x.created_at)].filter(Boolean).join(' · '))}</span></span><span class="end ${x.kind === 'purchase' ? 'out' : 'in'}">${x.kind === 'purchase' ? '+' : '−'} ${inr(x.amount)}</span></div>`).join('') + '</div>' : `<p class="empty">${t('No entries yet.')}</p>`}
+            ${s.entries.length ? '<div class="list">' + s.entries.map(x => `<div class="it" data-raw><span class="mid"><span class="t">${esc(t(x.kind === 'purchase' ? 'Goods taken' : 'Money paid'))}</span><span class="muted">${esc([x.kind === 'payment' && (x.payment_mode === 'upi' ? 'UPI' : t('Cash')), x.note, KK.when(x.created_at)].filter(Boolean).join(' · '))}</span></span><span class="end ${x.kind === 'purchase' ? 'out' : 'in'}">${x.kind === 'purchase' ? '+' : '−'} ${inr(x.amount)}</span><button type="button" class="ib" data-entry="${x.id}" aria-label="${esc(t('Delete'))}" style="color:var(--red);margin-right:-8px">${KK.icon('trash')}</button></div>`).join('') + '</div>' : `<p class="empty">${t('No entries yet.')}</p>`}
             <button type="button" class="btn redtext" data-del>${t('Remove this wholesaler')}</button>`);
         const kind = KK.segment(w.q('[data-kind]'), 'k', k => { w.q('[data-how]').hidden = k !== 'payment'; }), how = KK.segment(w.q('[data-mode]'), 'm');
         KK.submit(w.q('form'), () => { const v = num(w.q('#sa').value); KK.need(v > 0, 'Enter the amount'); return KK.api(`/api/suppliers/${id}/entries`, 'POST', { kind: kind(), amount: v, note: w.q('#sb').value.trim(), payment_mode: how() }).then(() => { w.close(); KK.toast('Saved.', 'ok'); load.supplier(); supplier(id); }); });
+        w.addEventListener('click', async e => {
+            const b = e.target.closest('[data-entry]'), x = b && s.entries.find(x => String(x.id) === b.dataset.entry); if (!x) return;
+            if (!await KK.ask('Delete this entry?', t(x.kind === 'purchase' ? 'Goods taken' : 'Money paid') + ': ' + inr(x.amount) + (x.note ? ' · ' + x.note : ''), 'Delete', true)) return;
+            KK.api(`/api/suppliers/${id}/entries/${x.id}`, 'DELETE').then(() => { w.close(); KK.toast('Entry deleted.', 'ok'); load.supplier(); supplier(id); }).catch(x => KK.toast(x.message, 'error'));
+        });
         w.q('[data-del]').onclick = async () => { if (await KK.ask(t('Remove {name}?', { name: s.name }), '', 'Remove', true)) KK.api('/api/suppliers/' + id, 'DELETE').then(() => { w.close(); load.supplier(); }).catch(e => KK.toast(e.message, 'error')); };
     }
 

@@ -3,6 +3,7 @@
  * on the phone (10 to 20 KB, so it costs hardly any mobile data).
  *
  *   KKPhoto.field(box, type, now) -> {save(id)}: the photo row of a form (type = function giving the type of item)
+ *   KKPhoto.button(btn, type)      -> the same, as one button: camera sign, or the photo itself once taken
  *   KKPhoto.change(item, done)   take or replace the photo of a saved item
  */
 (function () {
@@ -73,6 +74,25 @@
                 clear: function () { now = null; changed = false; paint(); },
                 // The item itself is already saved: a photo that fails must not look like a lost item.
                 save: function (id) { return changed ? store(id, now).catch(function () { KK.toast('The item is saved, but not its photo. Add the photo again.', 'error'); }) : Promise.resolve(); }
+            };
+        },
+        button: function (btn, type) {
+            var now = null;
+            function paint() { btn.innerHTML = now ? KK.pic({ category: type(), photo: now }) : KK.icon('camera'); }
+            btn.onclick = function () {
+                var w = KK.sheet('<h3>' + t('Photo') + '</h3><button type="button" class="btn" data-cam>' + KK.icon('camera') + t('Camera') + '</button><button type="button" class="btn line-b" data-gal>' + KK.icon('upload') + t('Gallery') + '</button>' +
+                    (now ? '<button type="button" class="btn redtext" data-off>' + t('Remove photo') + '</button>' : ''));
+                w.addEventListener('click', function (e) {
+                    var b = e.target.closest('button'); if (!b || 'close' in b.dataset) return;
+                    w.close();
+                    if ('off' in b.dataset) { now = null; return paint(); }
+                    ('cam' in b.dataset ? camera() : gallery()).then(function (d) { if (d) { now = d; paint(); } });
+                });
+            };
+            paint();
+            return {
+                clear: function () { now = null; paint(); },
+                save: function (id) { return now ? store(id, now).catch(function () { KK.toast('The item is saved, but not its photo. Add the photo again.', 'error'); }) : Promise.resolve(); }
             };
         },
         change: function (item, done) {

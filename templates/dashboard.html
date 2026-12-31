@@ -9,7 +9,11 @@
     <style>
         .sale b.n { display: block; font-size: 38px; line-height: 1.15; font-weight: 800; }
         .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; text-align: center; } .three > div { background: var(--bg); border-radius: 10px; padding: 8px 2px; font-size: 14px; color: var(--muted); } .three b { display: block; font-size: 17px; color: var(--ink); white-space: nowrap; }
-        .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .grid a { min-height: 84px; background: #fff; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 14px; text-align: center; padding: 6px 4px; line-height: 1.2; } .grid .i { font-size: 22px; color: var(--brand); }
+        .sale { padding: 12px 14px; } .sale b.n { font-size: 34px; }
+        #gain { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; margin-top: 8px; font-size: 15px; } #gain[hidden] { display: none; } #gain > p > :last-child { font-weight: 700; white-space: nowrap; } #gain > .muted { width: 100%; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .grid a { min-height: 62px; background: #fff; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 14px; text-align: center; padding: 5px 1px; line-height: 1.15; } .grid .i { font-size: 19px; color: var(--brand); }
+        /* what waits today, in one row */
+        .wait { display: grid; grid-template-columns: 1.25fr 1fr 1fr; background: #fff; border: 1px solid var(--line); border-radius: 14px; margin-bottom: 10px; overflow: hidden; } .wait a { min-height: 56px; padding: 9px 4px; text-align: center; font-size: 14px; line-height: 1.25; color: var(--muted); text-decoration: none; border-left: 1px solid var(--line); } .wait a:first-child { border-left: 0; } .wait b { display: block; font-size: 16px; white-space: nowrap; color: var(--ink); } .wait b.out { color: var(--red); } .wait b.soon { color: var(--amber); }
         .dot { position: absolute; top: 4px; right: 2px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; line-height: 20px; padding: 0 5px; text-align: center; }
         .ban { display: flex; gap: 10px; align-items: center; } .ban p { flex: 1; } .ban .btn { flex: 0 0 auto; }
     </style>
@@ -21,25 +25,25 @@
     <div id="normal">
         <section class="card sale"><span class="muted">Today's sale</span> <span class="muted" id="bills" data-raw></span><b class="n" id="sale" data-raw><span class="skt"></span></b>
             <div class="three"><div><b id="cash" data-raw><span class="skt" style="width:3em"></span></b>Cash</div><div><b id="online" data-raw><span class="skt" style="width:3em"></span></b>UPI</div><div><b id="credit" data-raw><span class="skt" style="width:3em"></span></b>Udhar</div></div>
-            <div id="gain" hidden style="margin-top:8px"><p class="line" style="border:0"><span id="gain-t">Profit left today</span><span class="in" id="gain-n" data-raw></span></p><p class="line" style="border:0;padding-top:0" id="gain-out" hidden><span>Expenses today</span><span id="gain-spent" data-raw></span></p><p class="muted" id="gain-of" data-raw hidden></p></div>
+            <div id="gain" hidden><p><span id="gain-t">Profit left today</span> <span class="in" id="gain-n" data-raw></span></p><p id="gain-out" hidden><span>Expenses</span> <span class="out" id="gain-spent" data-raw></span></p><p class="muted" id="gain-of" data-raw hidden></p></div>
             <p class="muted" id="got" hidden style="margin-top:8px" data-raw></p></section>
-        <a class="btn" href="/cart" style="min-height:64px;font-size:20px;margin-top:0">{{ icon('plus') }}New bill</a>
-        <div class="two" style="margin-bottom:12px"><button type="button" class="btn red" id="give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="take">{{ icon('cash') }}Money received</button></div>
-        <div class="list" id="todo">
-            <a class="it" href="/pending-credits"><span class="pic r">{{ icon('udhar') }}</span><span class="mid"><span class="t">Total udhar to collect</span><span class="muted" id="owe-n" data-raw></span></span><span class="end out" id="owe" data-raw><span class="skt"></span></span>{{ icon('right') }}</a>
-            <a class="it" href="/low-stock" id="low-row" hidden><span class="pic a">{{ icon('stock') }}</span><span class="mid"><span class="t">Items running low</span></span><span class="end" id="low" data-raw></span>{{ icon('right') }}</a>
-            <a class="it" href="/expiry-alert" id="exp-row" hidden><span class="pic r">{{ icon('calendar') }}</span><span class="mid"><span class="t">Expired items in stock</span></span><span class="end out" id="exp" data-raw></span>{{ icon('right') }}</a>
+        <a class="btn" href="/cart" style="min-height:56px;font-size:20px;margin-top:0">{{ icon('plus') }}New bill</a>
+        <div class="two" style="margin-bottom:10px"><button type="button" class="btn red" id="give">{{ icon('note') }}Write udhar</button><button type="button" class="btn" id="take">{{ icon('cash') }}Money received</button></div>
+        <div class="wait" id="todo">
+            <a href="/pending-credits"><b class="out" id="owe" data-raw><span class="skt"></span></b>Udhar to collect</a>
+            <a href="/low-stock" id="low-row"><b id="low" data-raw><span class="skt"></span></b>Running low</a>
+            <a href="/expiry-alert" id="exp-row"><b id="exp" data-raw><span class="skt"></span></b><span id="exp-t">Near expiry</span></a>
         </div>
+    </div>
+    <nav class="grid" aria-label="Work of the shop">
+        <a href="/inventory?for=came">{{ icon('box') }}Stock came</a><a href="/bills">{{ icon('bill') }}Old bills</a><a href="/khata?tab=galla" data-owner>{{ icon('galla') }}Galla</a><a href="/khata?tab=kharcha" data-owner>{{ icon('expense') }}Expenses</a>
+        <a href="/sales-report" data-owner>{{ icon('report') }}Report</a><a href="/khata?tab=supplier" data-owner>{{ icon('supplier') }}Wholesalers</a><a href="/offers" data-owner>{{ icon('percent') }}Offers</a><a href="/add-item">{{ icon('plus') }}New item</a>
+    </nav>
+    <div id="past">
         <h2 class="h"><span>Last bills</span><a href="/bills">See all</a></h2>
         <div id="last"><div class="sk"></div></div>
     </div>
     <div id="later"></div>
-    <h2 class="h"><span>More</span></h2>
-    <a class="btn line-b" href="/offers" data-owner style="margin:0 0 10px">{{ icon('percent') }}Offers for customers</a>
-    <nav class="grid" aria-label="More">
-        <a href="/add-item">{{ icon('box') }}Add item</a><a href="/sales-report" data-owner>{{ icon('report') }}Report</a><a href="/khata?tab=galla" data-owner>{{ icon('galla') }}Galla</a>
-        <a href="/khata?tab=kharcha" data-owner>{{ icon('expense') }}Expenses</a><a href="/khata?tab=supplier" data-owner>{{ icon('supplier') }}Wholesalers</a><a href="/profile" data-owner>{{ icon('shop') }}Shop settings</a>
-    </nav>
 </main>
 </div>
 {% include '_nav.html' %}
@@ -49,7 +53,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     let me = {}, stats = null;
     function billRow(b) {
         const due = b.payment_status === 'pending' || b.payment_status === 'partial', off = b.payment_status === 'cancelled';
-        return `<a class="it ${off ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))}</span></span>
+        return `<a class="it ${off ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="mid">${KK.billName(b)}<span class="muted">${esc(KK.when(b.created_at))}</span></span>
             <span class="end">${inr(b.total_amount)}${due ? `<br><span class="tagx r">${esc(t('Udhar'))}</span>` : ''}</span></a>`;
     }
     // Twice: with what this phone knows (kept), then with the server's answer.
@@ -63,14 +67,17 @@ KK.screen(function ({ KK, document, window, location, history }) {
         else {  // the same sum, with the same names, as in the report
             // The day the rent is paid is no day of loss: goods and expenses stand apart then, and below them the month.
             const left = d.today_net, spent = d.today_expenses, apart = spent > 0 && left < 0, n = apart ? d.today_profit : left;
-            $('gain').hidden = !left && !spent; $('gain-t').textContent = t(apart ? (n < 0 ? 'Loss on goods today' : 'Profit from goods today') : n < 0 ? 'Loss today' : 'Profit left today');
+            $('gain').hidden = !left && !spent; $('gain-t').textContent = t(apart ? (n < 0 ? 'Loss' : 'Profit') : n < 0 ? 'Loss today' : 'Profit left today');
             $('gain-n').textContent = inr(Math.abs(n)); $('gain-n').className = n < 0 ? 'out' : 'in';
             $('gain-out').hidden = !apart; $('gain-spent').textContent = inr(spent);
             $('gain-of').hidden = !spent; $('gain-of').textContent = !apart ? t('Profit from goods {a} − expenses {b}', { a: inr(d.today_profit), b: inr(spent) }) :
                 t(d.month_net < 0 ? 'This month {a} more profit is needed to cover all expenses.' : 'This month {a} profit is left after all expenses.', { a: inr(Math.abs(d.month_net)) });
         }
-        $('owe').textContent = inr(d.outstanding_amount); $('owe-n').textContent = t('from {n} customers', { n: d.customers_with_credit });
-        $('low-row').hidden = !d.low_stock_products; $('low').textContent = d.low_stock_products; $('exp-row').hidden = !d.expired_products; $('exp').textContent = d.expired_products;
+        $('owe').textContent = inr(d.outstanding_amount); 
+        // Goods whose date is over come before those whose date is near.
+        const count = n => n === 1 ? t('1 item') : t('{n} items', { n }), over = d.expired_products, near = d.expiring_products || 0;
+        $('low').textContent = count(d.low_stock_products); $('low').className = d.low_stock_products ? 'soon' : '';
+        $('exp').textContent = count(over || near); $('exp').className = over ? 'out' : near ? 'soon' : ''; $('exp-t').textContent = t(over ? 'Expired' : 'Near expiry');
         notes(kept);
     }
     function load() {
@@ -99,11 +106,11 @@ KK.screen(function ({ KK, document, window, location, history }) {
         if (!kept && !me.staff_mode) KK.newApp().then(link => { if (link && !$('later').querySelector('[data-new]')) $('later').insertAdjacentHTML('afterbegin', `<div class="note ban" data-new><p>${esc(t('A newer app is ready. Your data stays as it is.'))}</p><a class="btn sm" href="${link}">${esc(t('Update'))}</a></div>`); });
         if (empty && !me.staff_mode) {
             const old = copies[0];
-            $('normal').hidden = true; $('start').hidden = false;
+            $('normal').hidden = $('past').hidden = true; $('start').hidden = false;
             KK.put($('start'), `<section class="card"><h2 style="font-size:21px">${esc(t('Welcome!'))}</h2>${old ? `<p class="note">${esc(t('This phone has a copy of your shop from {date}.', { date: KK.when(old.at) }))}</p><a class="btn" href="/profile#backup">${KK.icon('undo')}${esc(t('Bring my data back'))}</a>` : ''}
                 <p style="margin-top:8px">${esc(t('Start in any of these ways:'))}</p><a class="btn ${old ? 'line-b' : ''}" href="/ready-items">${KK.icon('stock')}${esc(t('Pick items from the ready list'))}</a><a class="btn line-b" href="/add-item">${KK.icon('box')}${esc(t('Add my first item'))}</a><button type="button" class="btn line-b" data-a="old">${KK.icon('udhar')}${esc(t('Write old udhar from my copy'))}</button>
                 <button type="button" class="btn line-b" data-a="bill">${KK.icon('bill')}${esc(t('Make a bill right away'))}</button><button type="button" class="btn redtext" data-a="demo" style="color:var(--blue)">${esc(t('Just look around with sample data'))}</button></section>`);
-        } else { $('normal').hidden = false; $('start').hidden = true; }
+        } else { $('normal').hidden = $('past').hidden = false; $('start').hidden = true; }
         if (kept) return;
         KK.offline.warm(); if (!empty) KK.copies.auto();
     }

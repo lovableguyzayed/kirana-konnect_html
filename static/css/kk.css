@@ -116,6 +116,9 @@ button.ph { border: 0; padding: 0; }
 .dockbar > div { max-width: 680px; margin: 0 auto; padding: 10px 12px; } .dockbar .btn { margin-top: 0; }
 
 body.typing .kk-nav, body.typing .dockbar, body.typing #kk-staff-banner { display: none; }
+/* A form: Save stays in sight, above the keyboard too. */
+body.typing .dockbar.stay { display: block; bottom: 0; } .dockbar.stay .two > .btn { white-space: nowrap; }
+details.card > summary { min-height: 32px; font-weight: 700; }
 
 /* sheet that slides up */
 .sheet-wrap { position: fixed; inset: 0; z-index: 2147482000; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }

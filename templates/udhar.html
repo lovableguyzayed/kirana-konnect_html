@@ -8,6 +8,9 @@
 <div class="screen">
     <style>
         .sumbox { text-align: center; } .sumbox b { display: block; font-size: 34px; line-height: 1.2; font-weight: 800; }
+        #v-list .sumbox { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; text-align: left; padding: 12px 14px; } #v-list .sumbox b { font-size: 31px; } #v-list .sumbox .old { text-align: right; } #v-list .sumbox .old b { font-size: 19px; line-height: 1.5; } #v-list .sumbox .old[hidden] { display: none; }
+        /* the name opens the account, the green sign sends the reminder */
+        .cu { display: flex; align-items: center; border-top: 1px solid #EEF1EE; } .cu:first-child { border-top: 0; } .cu .it { flex: 1; min-width: 0; border-top: 0; gap: 9px; padding-right: 4px; } .cu .ib { color: var(--brand-dark); font-size: 23px; margin-right: 4px; } .cu .late { color: var(--red); font-weight: 700; }
         .calls { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; } .calls > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 60px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; } .calls .i { font-size: 20px; color: var(--brand); }
         .en { align-items: flex-start; } .en .bal { font-size: 14px; font-weight: 500; color: var(--muted); display: block; }
     </style>
@@ -17,7 +20,7 @@
         <a class="ib" href="/export/udhar.csv" id="csv" aria-label="Download udhar list (Excel)">{{ icon('download') }}</a>
         <button type="button" class="ib" id="add" aria-label="New customer">{{ icon('plus') }}</button></div></header>
     <main>
-        <section class="card sumbox"><span class="muted">Total udhar to collect</span><b data-raw class="out" id="total"><span class="skt"></span></b><span class="muted" id="howmany" data-raw></span></section>
+        <section class="card sumbox"><div><span class="muted">Total udhar to collect</span><b data-raw class="out" id="total"><span class="skt"></span></b><span class="muted" id="howmany" data-raw></span></div><div class="old" id="old" hidden><span class="muted">Older than 30 days</span><b data-raw class="out" id="old-n"></b></div></section>
         <div class="with">{{ icon('search') }}<input id="q" type="search" autocomplete="off" placeholder="Name or mobile number" aria-label="Search customer"></div>
         <div class="chips" id="sort" style="margin:10px 0"><button type="button" data-s="big" aria-pressed="true">Most udhar</button><button type="button" data-s="old" aria-pressed="false">Oldest first</button><button type="button" data-s="all" aria-pressed="false">All customers</button></div>
         <div id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>
@@ -57,8 +60,8 @@ KK.screen(function ({ KK, document, window, location, history }) {
         const q = $('q').value.trim(), s = sort();
         let rows = q ? KK.search(q, all, KK.search.person) : all.filter(c => s === 'all' || c.balance > 0.004);
         if (!q) rows.sort(s === 'old' ? (a, b) => String(a.due_since || '9').localeCompare(String(b.due_since || '9')) : s === 'all' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.balance - a.balance);
-        KK.put($('list'), rows.length ? '<div class="list">' + rows.slice(0, 200).map(c => `<button type="button" class="it" data-id="${c.id}" data-raw><span class="pic">${esc(c.name.trim().charAt(0).toUpperCase())}</span>
-            <span class="mid"><span class="t">${esc(c.name)}</span><span class="muted">${esc(c.balance > 0.004 ? since(c) : c.phone || t('No mobile number'))}</span></span><span class="end">${KKUdhar.balance(c.balance)}</span>${KK.icon('right')}</button>`).join('') + '</div>' +
+        KK.put($('list'), rows.length ? '<div class="list">' + rows.slice(0, 200).map(c => `<div class="cu"><button type="button" class="it" data-id="${c.id}" data-raw><span class="pic">${esc(c.name.trim().charAt(0).toUpperCase())}</span>
+            <span class="mid"><span class="t">${esc(c.name)}</span><span class="muted${c.balance > 0.004 && Date.now() - new Date(c.due_since || Date.now()) > 30 * 864e5 ? ' late' : ''}">${esc(c.balance > 0.004 ? since(c) : c.phone || t('No mobile number'))}</span></span><span class="end">${KKUdhar.balance(c.balance)}</span>${c.balance > 0.004 ? '' : KK.icon('right')}</button>${c.balance > 0.004 ? `<button type="button" class="ib" data-wa="${c.id}" aria-label="${esc(t('Reminder'))}: ${esc(c.name)}">${KK.icon('whatsapp')}</button>` : ''}</div>`).join('') + '</div>' +
             (rows.length > 200 ? `<p class="muted" style="text-align:center">${esc(t('Type a name to see more.'))}</p>` : '')
             : `<div class="empty">${KK.icon('udhar')}<p><b>${esc(t(q ? 'Nobody with this name' : all.length ? 'Nobody owes you money' : 'No customers yet'))}</b></p><p>${esc(t('Tap "Write udhar" below to start.'))}</p></div>`);
     }
@@ -67,12 +70,16 @@ KK.screen(function ({ KK, document, window, location, history }) {
             if (d.customers.length && !kept) KK.copies.auto();
             all = d.customers; const owe = all.filter(c => c.balance > 0.004);
             $('total').textContent = inr(d.total_due); $('howmany').textContent = t('from {n} customers', { n: owe.length });
+            const old = owe.reduce((s, c) => s + Math.min(c.old_due || 0, c.balance), 0); $('old').hidden = !(old > 0.004); $('old-n').textContent = inr(old);
             paintList();
             if (!kept) KK.offline.ahead(owe.slice(0, 5).map(c => `/api/customers/${c.id}/ledger`));
         }, e => { $('total').textContent = '–'; KK.put($('list'), failed(e)); });
     }
     $('q').addEventListener('input', paintList);
-    $('list').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (b) go(b.dataset.id); });
+    $('list').addEventListener('click', e => {
+        const w = e.target.closest('[data-wa]'), b = e.target.closest('[data-id]');
+        if (w) remind(all.find(c => String(c.id) === w.dataset.wa), loadList); else if (b) go(b.dataset.id);
+    });
     $('add').onclick = async () => { const c = await KKUdhar.add(); if (c) go(c.id); };
     $('give').onclick = () => KKUdhar.give(null, loadList); $('take').onclick = () => KKUdhar.take(null, loadList);
 
@@ -132,13 +139,14 @@ KK.screen(function ({ KK, document, window, location, history }) {
     });
     $('c-give').onclick = () => me && KKUdhar.give(me, loadOne); $('c-take').onclick = () => me && KKUdhar.take(me, loadOne); $('c-old').onclick = () => me && KKUdhar.old(me, loadOne);
     $('c-edit').onclick = async () => { if (!me) return; const c = await KKUdhar.edit(me); if (c && c.deleted) go(0); else if (c) loadOne(); };
-    async function number() { if (me.phone) return true; KK.toast('Save the mobile number first.', 'error'); const c = await KKUdhar.edit(me); if (c && !c.deleted) loadOne(); return false; }
-    $('c-call').onclick = e => { if (me && !me.phone) { e.preventDefault(); number(); } };
-    $('c-wa').onclick = async () => {
-        if (!me) return;
-        if (!(me.balance > 0.004)) { KK.toast('No udhar to remind about.', 'ok'); return; }
-        if (await number()) KK.whatsapp(me.phone, KK.udharReminder(shop.shop_name, me.name, me.balance, shop.upi_id));
-    };
+    async function number(c, after) { if (c.phone) return true; KK.toast('Save the mobile number first.', 'error'); const x = await KKUdhar.edit(c); if (x && !x.deleted) after(); return false; }
+    async function remind(c, after) {
+        if (!c) return;
+        if (!(c.balance > 0.004)) { KK.toast('No udhar to remind about.', 'ok'); return; }
+        if (await number(c, after)) KK.whatsapp(c.phone, KK.udharReminder(shop.shop_name, c.name, c.balance, shop.upi_id));
+    }
+    $('c-call').onclick = e => { if (me && !me.phone) { e.preventDefault(); number(me, loadOne); } };
+    $('c-wa').onclick = () => remind(me, loadOne);
     $('c-qr').onclick = () => {
         if (!me) return;
         if (!shop.upi_id) { KK.toast('Save your UPI ID in Shop settings to show a payment QR here.', 'error'); return; }

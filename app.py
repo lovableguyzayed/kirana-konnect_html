@@ -490,7 +490,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-31-returns"
+APP_VERSION = "2026-12-31-design"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -1633,6 +1633,17 @@ def udhar_balances(customer_ids=None):
         _live_udhar_payment()), Payment.customer_id).group_by(Payment.customer_id), -1)
     return {cid: round(v, 2) + 0.0 for cid, v in out.items()}
 
+def old_udhar(days=30):
+    """{customer_id: what is still owed from more than `days` days ago}. Money that comes
+    back always clears the oldest udhar first, so it is taken off the old part."""
+    before, total, out = datetime.utcnow() - timedelta(days=days), db.func.sum, {}
+    for col, amount, live in ((Bill.customer_id, Bill.credit_amount, (Bill.payment_status != 'cancelled', Bill.created_at < before)),
+                              (UdharEntry.customer_id, UdharEntry.amount, (UdharEntry.voided_at.is_(None), UdharEntry.created_at < before)),
+                              (Payment.customer_id, -Payment.amount, (_live_udhar_payment(),))):
+        for cid, v in db.session.query(col, total(amount)).filter(col.isnot(None), *live).group_by(col):
+            out[cid] = out.get(cid, 0.0) + float(v or 0)
+    return {cid: round(v, 2) for cid, v in out.items() if v > 0.004}
+
 def hold_udhar(*customer_ids):
     """The udhar of one customer is worked out by one counter at a time: the second one waits
     here and then sees what the first one saved. Always taken before bills and goods, and in
@@ -2376,7 +2387,8 @@ def get_products():
     first = db.select(db.func.sum(StockIn.remaining)).where(
         StockIn.product_id == Product.id, StockIn.remaining > 0,
         db.or_(StockIn.expiry_date == Product.expiry_date, StockIn.expiry_date < ist_today())).correlate(Product).scalar_subquery()
-    return jsonify({'products': [dict(_product_to_dict(p, n), sold=sold.get(p.id, 0)) for p, n in query.add_columns(first).all()]})
+    return jsonify({'products': [dict(_product_to_dict(p, n), sold=sold.get(p.id, 0)) for p, n in query.add_columns(first).all()],
+                    'worth': None if q or staff_mode_on() else goods_worth()})
 
 def _parse_date(value):
     """Parse a date string in ISO (YYYY-MM-DD) or DD/MM/YYYY format."""
@@ -2718,13 +2730,36 @@ def product_photo(product_id):
     db.session.commit()
     return jsonify({'success': True, 'product': _product_to_dict(product)})
 
+def _goods_from(data, product, quantity, amount, late, made):
+    """Goods that came, in the account of the wholesaler they came from."""
+    try:
+        s = db.session.get(Supplier, int(data.get('supplier_id')))
+    except (TypeError, ValueError, OverflowError):
+        s = None
+    if s is None or not (s.is_active or late):
+        raise BadInput('Supplier not found')
+    amount = _amount(amount)
+    if amount is None:
+        raise BadInput('Type how much this stock cost: it goes into the account of the wholesaler')
+    paid = data.get('paid') or 'udhar'
+    if paid not in ('cash', 'upi', 'udhar'):
+        raise BadInput('Choose purchase or payment')
+    s.is_active = True  # removed on another phone meanwhile: what is owed must not get lost
+    unit = product_unit(product)
+    note = f"{product.name} · {quantity:g}{'' if unit == 'Piece' else ' ' + unit}"[:200]
+    db.session.add(SupplierEntry(supplier_id=s.id, kind='purchase', amount=amount, note=note, created_at=made))
+    if paid != 'udhar':
+        db.session.add(SupplierEntry(supplier_id=s.id, kind='payment', amount=amount, payment_mode=paid, note=note, created_at=made))
+
 @app.route('/api/products/<int:product_id>/refill', methods=['POST'])
 @once
 def refill_product(product_id):
     """New goods arrived. The bill amount can be given as total_cost (what the
     shopkeeper reads on the wholesaler's bill) or per unit as cost_price.
     With age_seconds: typed without internet some time ago. The goods did come, so they
-    are counted in; but what was changed on another phone since then stays."""
+    are counted in; but what was changed on another phone since then stays.
+    With supplier_id: the same money also goes into the account of this wholesaler, together
+    with the goods or not at all. paid = cash | upi (paid at once) | udhar (still to pay)."""
     data = request.get_json(silent=True) or {}
     late, made = data.get('age_seconds') is not None, _made_at(data)
     product = Product.query.filter(Product.id == product_id).with_for_update().first()
@@ -2738,8 +2773,9 @@ def refill_product(product_id):
         cost = round(total_cost / quantity, 4) if total_cost else _number(data, 'cost_price', 'Buying price')
         price = _number(data, 'price', 'Selling price')
         reorder = _number(data, 'reorder_level', 'Low-stock number')
-        if staff_mode_on():  # staff may count goods in; prices are the owner's
-            if late and (cost or price or reorder is not None):  # typed by the owner: waits on the phone for the owner
+        owner = not staff_mode_on()
+        if not owner:  # staff may count goods in; prices are the owner's
+            if late and (cost or price or reorder is not None or data.get('supplier_id')):  # typed by the owner: waits on the phone for the owner
                 db.session.rollback()
                 return jsonify({'success': False, 'staff_mode': True, 'error': 'Owner PIN needed. Ask the shop owner to unlock.'}), 403
             cost = price = reorder = None
@@ -2772,6 +2808,8 @@ def refill_product(product_id):
                             cost_price=cost or product.cost_price or None, cost_assumed=not cost, expiry_date=date, created_at=made))
         db.session.add_all(lots)
         product.stock_quantity = round(here + quantity, 3)
+        if owner and data.get('supplier_id'):
+            _goods_from(data, product, quantity, total_cost or (cost or 0) * quantity, late, made)
         if cost and not newer:
             product.cost_price = cost
         if price:
@@ -2930,6 +2968,7 @@ def get_dashboard_stats():
         'total_customers': Customer.query.count(),
         'expired_products': Product.query.filter(Product.expiry_date < today, Product.stock_quantity > 0).count(),
         'low_stock_products': Product.query.filter(Product.stock_quantity <= Product.reorder_level).count(),
+        'expiring_products': Product.query.filter(Product.expiry_date.between(today, today + timedelta(days=30)), Product.stock_quantity > 0).count(),
         'demo': bool(current_user.demo_at)
     })
 
@@ -3735,7 +3774,8 @@ def api_get_bill(bill_number):
 @app.route('/api/bills', methods=['GET'])
 def list_bills():
     """Bills, newest first. Filters: status (paid | pending | cancelled |
-    udhar), q (bill number, customer name or phone), day=today|YYYY-MM-DD,
+    udhar), mode (cash | online: bills on which money came this way), q (bill number,
+    customer name or phone, name of an item), day=today|yesterday|YYYY-MM-DD,
     page/per_page (or limit for the old callers)."""
     query = Bill.query.outerjoin(Customer, Bill.customer_id == Customer.id).options(
         selectinload(Bill.items), selectinload(Bill.customer))
@@ -3744,14 +3784,18 @@ def list_bills():
         query = query.filter(Bill.payment_status.in_(('pending', 'partial')))
     elif status:
         query = query.filter(Bill.payment_status == status)
+    way = {'cash': Bill.cash_amount, 'online': Bill.online_amount}.get(request.args.get('mode', ''))
+    if way is not None:
+        query = query.filter(way > 0, Bill.payment_status != 'cancelled')
     q = request.args.get('q', '').strip()
     if q:
         like = f'%{q}%'
         query = query.filter(db.or_(Bill.bill_number.ilike(like), Bill.customer_name.ilike(like),
-                                    Customer.name.ilike(like), Customer.phone.ilike(like)))
+                                    Customer.name.ilike(like), Customer.phone.ilike(like),
+                                    Bill.items.any(BillItem.item_name.ilike(like))))
     day = request.args.get('day', '').strip()
     if day:
-        d = ist_today() if day == 'today' else _parse_date(day)
+        d = ist_today() if day == 'today' else ist_today() - timedelta(days=1) if day == 'yesterday' else _parse_date(day)
         if d:
             start = ist_day_start_utc(d)
             query = query.filter(Bill.created_at >= start, Bill.created_at < start + timedelta(days=1))
@@ -3761,9 +3805,12 @@ def list_bills():
         per_page = min(max(request.args.get('per_page', 30, type=int), 1), 100)
         pg = query.paginate(page=page, per_page=per_page, error_out=False)
         rows, extra = pg.items, {'page': pg.page, 'pages': pg.pages, 'total': pg.total}
+        if not staff_mode_on():  # of all pages; a cancelled bill is no sale
+            extra['sum'] = round(float(query.filter(Bill.payment_status != 'cancelled').order_by(None).with_entities(
+                db.func.sum(Bill.total_amount)).scalar() or 0), 2)
     else:
         rows, extra = query.limit(min(max(request.args.get('limit', 20, type=int), 1), 100)).all(), {}
-    return jsonify(dict(extra, bills=[dict(_bill_dict(b), item_count=len(b.items)) for b in rows]))
+    return jsonify(dict(extra, bills=[dict(_bill_dict(b), item_count=len(b.items), goods=[i.item_name for i in b.items[:2]]) for b in rows]))
 
 def _undo_bill(bill, note):
     """Stock goes back, the bill leaves sales and udhar, and the money received for it
@@ -4491,7 +4538,7 @@ def customers_with_balance():
     """Udhar list: who owes money, most first (?all=1 also lists customers who
     are clear or have paid in advance)."""
     everyone = request.args.get('all') == '1'
-    balances = udhar_balances()
+    balances, old = udhar_balances(), old_udhar()
     last_udhar = dict(db.session.query(Bill.customer_id, db.func.max(Bill.created_at)).filter(
         Bill.credit_amount > 0, Bill.payment_status != 'cancelled').group_by(Bill.customer_id).all())
     oldest_due = dict(db.session.query(Bill.customer_id, db.func.min(Bill.created_at)).filter(
@@ -4504,6 +4551,7 @@ def customers_with_balance():
         if everyone or balance > 0.004:
             result.append(dict(_customer_dict(c, balance), last_credit_at=utc_iso(last_udhar.get(c.id)),
                                due_since=utc_iso(oldest_due.get(c.id)) if balance > 0 else None,
+                               old_due=round(max(min(old.get(c.id, 0.0), balance), 0), 2),
                                last_payment_at=utc_iso(last_paid.get(c.id))))
     result.sort(key=lambda x: (-x['balance'], x['name'].lower()))
     return jsonify({'customers': result, 'total_due': round(sum(x['outstanding_balance'] for x in result), 2)})
@@ -4912,18 +4960,40 @@ def get_time_ago(datetime_obj):
         return "Just now"
 
 def _report_period(period):
-    """(first IST day, last IST day) of a report choice."""
+    """(first IST day, last IST day) of a report choice. custom: the days from= and to= of the request."""
     today = ist_today()
+    if period == 'custom':
+        a = _parse_date(request.args.get('from')) or today
+        b = _parse_date(request.args.get('to')) or a
+        a, b = min(a, b, today), min(max(a, b), today)
+        return max(a, b - timedelta(days=365)), b
     return {'daily': (today, today), 'yesterday': (today - timedelta(days=1),) * 2,
             'monthly': (today - timedelta(days=29), today),
             'lastweek': (today - timedelta(days=today.weekday() + 7), today - timedelta(days=today.weekday() + 1)),
             'lastmonth': ((today.replace(day=1) - timedelta(days=1)).replace(day=1), today.replace(day=1) - timedelta(days=1)),
             'month': (today.replace(day=1), today)}.get(period, (today - timedelta(days=6), today))
 
+def _sale_before(period, first, last):
+    """The sale of the days just before, to compare with. A day (or month) that still runs is
+    compared with the same hours: in the morning every day would look bad next to a whole one."""
+    now, running = datetime.utcnow(), last == ist_today()
+    if period in ('month', 'lastmonth'):
+        end = first - timedelta(days=1)
+        a = end.replace(day=1)
+        b = min(a + (last - first), end) if running else end
+    else:
+        a, b = first - timedelta(days=(last - first).days + 1), first - timedelta(days=1)
+    till = ist_day_start_utc(b) + timedelta(days=1)
+    if running:
+        till = ist_day_start_utc(b) + (now - ist_day_start_utc(last))
+    amount = db.session.query(db.func.sum(Bill.total_amount)).filter(
+        Bill.created_at >= ist_day_start_utc(a), Bill.created_at < till, Bill.payment_status != 'cancelled').scalar()
+    return {'amount': round(float(amount or 0), 2), 'from': a.strftime('%d/%m/%Y'), 'to': b.strftime('%d/%m/%Y'), 'same_hours': running}
+
 @app.route('/api/sales-data')
 def api_sales_data():
     """Sales report: daily | yesterday | weekly (7 days) | monthly (30 days) |
-    month (this calendar month) | lastweek (Monday to Sunday) | lastmonth, in India time. Every sale counts, udhar too;
+    month (this calendar month) | lastweek (Monday to Sunday) | lastmonth | custom (from, to), in India time. Every sale counts, udhar too;
     money really received is reported separately."""
     period = request.args.get('period', 'weekly')
     first, last = _report_period(period)
@@ -4976,7 +5046,7 @@ def api_sales_data():
     stock_value = goods_worth()
     return jsonify({'success': True, 'data': {
         'period': period, 'from': first.strftime('%d/%m/%Y'), 'to': last.strftime('%d/%m/%Y'),
-        'totalRevenue': r(revenue), 'totalBills': len(bills),
+        'totalRevenue': r(revenue), 'totalBills': len(bills), 'before': _sale_before(period, first, last),
         'avgBillValue': r(revenue / len(bills)) if bills else 0,
         'totalProfit': r(profit), 'costOfGoods': r(cost), 'salesWithoutCost': r(unknown),
         'expenses': r(expenses), 'netProfit': r(profit - expenses),

@@ -7,8 +7,8 @@
 <div class="screen">
 <header class="top"><div class="bar"><a class="ib" href="/dashboard" data-back aria-label="Back">{{ icon('back') }}</a><h1>Bills</h1>
         <a class="ib" href="/export/bills.csv" id="csv" aria-label="Download bills (Excel)">{{ icon('download') }}</a><a class="ib" href="/cart" aria-label="New bill">{{ icon('plus') }}</a></div>
-    <div style="max-width:680px;margin:0 auto;padding:0 12px 10px"><div class="with">{{ icon('search') }}<input id="q" type="search" placeholder="Name, mobile or bill number" aria-label="Search bills" autocomplete="off"></div>
-        <div class="chips" id="f" role="group" aria-label="Filter" style="margin-top:10px"><button type="button" data-f="today" aria-pressed="true">Today</button><button type="button" data-f="all" aria-pressed="false">All</button><button type="button" data-f="udhar" aria-pressed="false">Udhar</button><button type="button" data-f="cancelled" aria-pressed="false">Cancelled</button></div></div></header>
+    <div style="max-width:680px;margin:0 auto;padding:0 12px 10px"><div class="with">{{ icon('search') }}<input id="q" type="search" placeholder="Item, name or bill number" aria-label="Search bills" autocomplete="off"></div>
+        <div class="chips" id="f" role="group" aria-label="Filter" style="margin-top:10px"><button type="button" id="day" aria-pressed="true" aria-haspopup="dialog" style="gap:6px">{{ icon('calendar') }}<span id="day-now" data-raw></span></button><button type="button" data-f="cash" aria-pressed="false">Cash</button><button type="button" data-f="online" aria-pressed="false">UPI</button><button type="button" data-f="udhar" aria-pressed="false">Udhar</button><button type="button" data-f="cancelled" aria-pressed="false">Cancelled</button></div></div></header>
 <main>
     <p class="muted" style="display:flex;justify-content:space-between;margin:0 4px 8px"><span id="count" data-raw></span><b id="sum" data-raw></b></p>
     <div id="list"></div>
@@ -18,23 +18,45 @@
 {% include '_nav.html' %}
 <script>
 KK.screen(function ({ KK, document, window, location, history }) {
-    const $ = id => document.getElementById(id), { t, esc, inr } = KK, st = { q: '', page: 1, sum: 0 }; let turn = 0, saved = 'today';
-    try { saved = sessionStorage.getItem('kk_bills_filter') || saved; } catch (e) {}
-    const filter = KK.segment($('f'), 'f', f => { try { sessionStorage.setItem('kk_bills_filter', f); } catch (e) {} load(true); });
-    if (['today', 'all', 'udhar', 'cancelled'].includes(saved)) filter.set(saved);
+    const $ = id => document.getElementById(id), { t, esc, inr } = KK, st = { q: '', page: 1, sum: 0, day: 'today', f: '' }; let turn = 0;
+    // Which day (today, yesterday, 2026-12-28, '' = all days) and which kind of bill ('' = every kind).
+    try { const x = JSON.parse(sessionStorage.getItem('kk_bills_show')); if (x) { st.day = x.day; st.f = x.f; } } catch (e) {}
+    const DAYS = { today: 'Today', yesterday: 'Yesterday', '': 'All days' };
+    function choose(day, f) {
+        st.day = day; st.f = f; paintChoice();
+        try { sessionStorage.setItem('kk_bills_show', JSON.stringify({ day, f })); } catch (e) {}
+        load(true);
+    }
+    function paintChoice() {
+        $('day-now').textContent = st.day in DAYS ? t(DAYS[st.day]) : st.day.split('-').reverse().join('/');
+        document.querySelectorAll('#f [data-f]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === st.f)));
+    }
+    $('f').addEventListener('click', e => {
+        const b = e.target.closest('[data-f]'); if (!b) return;
+        const f = b.dataset.f === st.f ? '' : b.dataset.f;
+        // Udhar and cancelled bills are looked for in all days, unless a day was chosen.
+        choose((f === 'udhar' || f === 'cancelled') && st.day === 'today' ? '' : st.day, f);
+    });
+    $('day').onclick = () => {
+        const w = KK.sheet(`<form><h3>${t('Bills of which day?')}</h3><div class="seg" style="margin-top:12px">${Object.keys(DAYS).map(d => `<button type="button" data-day="${d}" aria-pressed="${d === st.day}">${t(DAYS[d])}</button>`).join('')}</div>
+            <label for="bd">${t('Or choose a date')}</label><input id="bd" type="date" max="${new Date(Date.now() + 198e5).toISOString().slice(0, 10)}" value="${st.day in DAYS ? '' : st.day}"><p class="err" role="alert"></p><button type="submit" class="btn">${t('Show')}</button></form>`);
+        w.addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { w.close(); choose(b.dataset.day, st.f); } });
+        KK.submit(w.q('form'), () => { const v = w.q('#bd').value; KK.need(v, 'Choose the date.'); w.close(); choose(v === w.q('#bd').max ? 'today' : v, st.f); });
+    };
+    paintChoice();
     KK.me.then(me => { $('csv').hidden = !!me.staff_mode; }).catch(() => {});
     const TAG = { pending: ['Udhar', 'r'], partial: ['Part udhar', 'r'], cancelled: ['Cancelled', ''] };
     function row(b) {
         const tag = TAG[b.payment_status], pic = b.payment_status === 'pending' || b.payment_status === 'partial' ? ['r', 'udhar'] : b.payment_mode === 'cash' ? ['', 'cash'] : ['b', 'online'];
         return `<a class="it ${b.payment_status === 'cancelled' ? 'void' : ''}" href="/receipt?bill=${encodeURIComponent(b.bill_number)}" data-raw><span class="pic ${pic[0]}">${KK.icon(pic[1])}</span>
-            <span class="mid"><span class="t">${esc(b.customer_id ? b.customer_name : t(b.customer_name))}</span><span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}${st.team && b.generated_by ? ' · ' + esc(b.generated_by === 'Owner' || b.generated_by === 'Staff' ? t(b.generated_by) : b.generated_by) : ''}</span></span>
+            <span class="mid">${KK.billName(b)}<span class="muted">${esc(KK.when(b.created_at))} · ${esc(b.bill_number.split('-').pop())}${st.team && b.generated_by ? ' · ' + esc(b.generated_by === 'Owner' || b.generated_by === 'Staff' ? t(b.generated_by) : b.generated_by) : ''}</span></span>
             <span class="end">${inr(b.total_amount)}${tag ? `<br><span class="tagx ${tag[1]}">${esc(t(tag[0]))}</span>` : ''}${b.staff_cut ? `<br><span class="tagx a">${esc(t('Staff'))} −${inr(b.staff_cut)}</span>` : ''}</span></a>`;
     }
     function load(reset) {
-        const mine = ++turn, f = filter();
+        const mine = ++turn;
         if (reset) { st.page = 1; $('more').hidden = true; if (reset !== 'again') KK.put($('list'), '<div class="sk"></div>'); }
         const p = new URLSearchParams({ page: st.page, per_page: 30 });
-        if (st.q) p.set('q', st.q); if (f === 'today') p.set('day', 'today'); else if (f !== 'all') p.set('status', f);
+        if (st.q) p.set('q', st.q); if (st.day) p.set('day', st.day); if (st.f === 'cash' || st.f === 'online') p.set('mode', st.f); else if (st.f) p.set('status', st.f);
         const failed = e => { if (mine !== turn) return; if (reset) KK.put($('list'), `<div class="empty">${KK.icon('wifi')}<p>${esc(e.message)}</p><button type="button" class="btn" onclick="KK.again()">${esc(t('Try again'))}</button></div>`); else { st.page--; KK.toast(e.message, 'error'); } };
         if (reset) KK.live('/api/bills?' + p, show, failed); else KK.api('/api/bills?' + p).then(show, failed);
         function show(d, kept) {
@@ -42,14 +64,14 @@ KK.screen(function ({ KK, document, window, location, history }) {
         if (reset) st.sum = 0;
         st.team = st.team || d.bills.some(b => b.generated_by && b.generated_by !== 'Owner');  // only the owner bills: no name in every line
         d.bills.forEach(b => { if (b.payment_status !== 'cancelled') st.sum += b.total_amount; });
-        if (reset) KK.put($('list'), d.total ? '<div class="list">' + d.bills.map(row).join('') + '</div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : f === 'today' ? 'No bills today yet' : 'No bills here'))}</b></p></div>`);
+        if (reset) KK.put($('list'), d.total ? '<div class="list">' + d.bills.map(row).join('') + '</div>' : `<div class="empty">${KK.icon('bill')}<p><b>${esc(t(st.q ? 'No bill found' : st.day === 'today' && !st.f ? 'No bills today yet' : 'No bills here'))}</b></p></div>`);
         else { $('list').kkHtml = null; $('list').firstElementChild.insertAdjacentHTML('beforeend', d.bills.map(row).join('')); }
         if (reset && !kept) KK.offline.ahead(d.bills.slice(0, 5).map(b => '/api/bills/' + encodeURIComponent(b.bill_number)));
-        $('count').textContent = d.total ? (d.total === 1 ? t('1 bill') : t('{n} bills', { n: d.total })) : ''; $('sum').textContent = d.total && d.pages <= 1 ? inr(st.sum) : ''; $('more').hidden = st.page >= d.pages;
+        $('count').textContent = d.total ? (d.total === 1 ? t('1 bill') : t('{n} bills', { n: d.total })) : ''; $('sum').textContent = !d.total || st.f === 'cancelled' ? '' : d.sum != null ? inr(d.sum) : d.pages <= 1 ? inr(st.sum) : ''; $('more').hidden = st.page >= d.pages;
         }
     }
     let timer;
-    $('q').addEventListener('input', e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value.trim(); if (st.q && filter() === 'today') filter.set('all'); load(true); }, 300); });
+    $('q').addEventListener('input', e => { clearTimeout(timer); timer = setTimeout(() => { st.q = e.target.value.trim(); if (st.q && st.day === 'today') { st.day = ''; paintChoice(); } load(true); }, 300); });
     $('more').onclick = () => { st.page++; load(false); };
     load(true);
     window.addEventListener(KK.offline.EVENT, () => load('again'));

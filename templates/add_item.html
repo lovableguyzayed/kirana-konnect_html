@@ -6,40 +6,42 @@
     <script src="{{ asset('js/photo.js') }}"></script>
     <script src="{{ asset('js/product-edit.js') }}"></script>
 </head>
-<body>
+<body class="dock">
 <div class="screen">
+    <style>
+        .nm { display: flex; gap: 8px; } .nm input { flex: 1; min-width: 0; } .nm button { flex: 0 0 50px; height: 50px; padding: 0; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; color: var(--brand); font-size: 20px; overflow: hidden; } .nm .ph { width: 47px; height: 47px; border-radius: 0; }
+        #f .card { padding: 12px 14px; margin-bottom: 9px; } #f > main > .err { min-height: 0; margin: 0 0 6px; }
+        #f .two { align-items: end; } #f .two label { margin-top: 0; font-size: 14px; }
+    </style>
 <header class="top"><div class="bar"><a class="ib" href="/inventory" data-back aria-label="Back">{{ icon('back') }}</a><h1>Add new item</h1></div></header>
+<form id="f" autocomplete="off">
 <main>
-    <a class="list it" href="/ready-items" id="ready" style="margin-top:0"><span class="pic">{{ icon('stock') }}</span><span class="mid"><span class="t">Pick from the ready list</span><span class="muted">Atta, dal, soap... only type the price</span></span>{{ icon('right') }}</a>
-    <form id="f" autocomplete="off">
-        <section class="card">
-            <div id="photo"></div>
-            <label for="name">Item name</label><input id="name" maxlength="100" placeholder="e.g. Parle-G 10 Rs">
-            <label for="bar">Barcode <span class="muted">(optional)</span></label><div class="with"><input id="bar" inputmode="numeric" maxlength="50" style="padding-left:12px!important"><button type="button" class="ib" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button></div>
-            <span class="lbl">How do you sell it?</span>
-            <div class="seg" id="kind"><button type="button" data-k="pcs" aria-pressed="true">By count (packet, bottle)</button><button type="button" data-k="kg" aria-pressed="false">Loose, by kg</button><button type="button" data-k="ltr" aria-pressed="false">Loose, by litre</button></div>
-        </section>
-        <section class="card">
-            <label for="price" style="margin-top:0" data-l="Selling price"></label><input id="price" inputmode="decimal" placeholder="₹">
-            <label for="stock" data-l="Stock now"></label><input id="stock" inputmode="decimal" placeholder="0">
-        </section>
-        <section class="card" id="cost-card"><h2>Buying price <span class="muted" style="font-weight:400">(optional)</span></h2>
-            <p class="hint" style="margin:0 0 8px">Needed to show your real profit.</p>
-            <div class="seg" id="by"><button type="button" data-by="one" aria-pressed="true" id="by-one"></button><button type="button" data-by="total" aria-pressed="false">Total for all stock</button></div>
-            <input id="cost" inputmode="decimal" placeholder="₹" aria-label="Buying price" style="margin-top:10px"><p class="hint" id="gain" data-raw></p>
-        </section>
-        <section class="card">
-            <label for="exp" style="margin-top:0">Expiry date <span class="muted">(optional)</span></label><input id="exp" type="date">
-            <label for="cat">Type of item</label><select id="cat"></select>
-        </section>
-        <details class="card"><summary style="min-height:32px;font-weight:700">More</summary>
-            <label for="low" data-l="Tell me when left"></label><input id="low" inputmode="decimal" value="5">
-            <div class="two"><div><label for="gst">GST %</label><select id="gst"></select></div><div><label for="hsn">HSN code</label><input id="hsn" inputmode="numeric" maxlength="12"></div></div></details>
-        <p class="err" role="alert"></p>
-        <button type="submit" class="btn">{{ icon('check') }}Save item</button>
-        <button type="submit" class="btn line-b" id="again">Save and add another</button>
-    </form>
+    <a class="list it" href="/ready-items" id="ready" style="margin:0 0 10px;min-height:52px;background:#fff;border:1px solid var(--line)"><span class="pic">{{ icon('stock') }}</span><span class="mid"><span class="t">Pick from the ready list</span><span class="muted">Atta, dal, soap... only type the price</span></span>{{ icon('right') }}</a>
+    <section class="card">
+        <label for="name" style="margin-top:0">Item name</label>
+        <div class="nm"><input id="name" maxlength="100" placeholder="e.g. Parle-G 10 Rs"><button type="button" id="photo" aria-label="Photo"></button><button type="button" id="scan" aria-label="Scan barcode">{{ icon('scan') }}</button></div>
+        <p class="hint" id="bar-now" data-raw hidden></p>
+        <span class="lbl">How do you sell it?</span>
+        <div class="seg" id="kind"><button type="button" data-k="pcs" aria-pressed="true">By count</button><button type="button" data-k="kg" aria-pressed="false">By kilo</button><button type="button" data-k="ltr" aria-pressed="false">By litre</button></div>
+    </section>
+    <section class="card">
+        <div class="two"><div><label for="price" data-l="Selling price"></label><input id="price" inputmode="decimal" placeholder="₹"></div>
+            <div><label for="cost">Buying price</label><input id="cost" inputmode="decimal" placeholder="₹"></div></div>
+        <p class="hint" id="gain" data-raw style="font-weight:700"></p>
+        <label for="stock" data-l="Stock now"></label><input id="stock" inputmode="decimal" placeholder="0">
+    </section>
+    <p class="err" role="alert"></p>
+    <details class="card" id="extra"><summary>Expiry, barcode, type, GST <span class="muted">(optional)</span></summary>
+        <span class="lbl">Buying price</span>
+        <div class="seg" id="by"><button type="button" data-by="one" aria-pressed="true" id="by-one"></button><button type="button" data-by="total" aria-pressed="false">Total for all stock</button></div>
+        <label for="exp">Expiry date</label><input id="exp" type="date">
+        <label for="bar">Barcode</label><input id="bar" inputmode="numeric" maxlength="50">
+        <label for="cat">Type of item</label><select id="cat"></select>
+        <label for="low" data-l="Tell me when left"></label><input id="low" inputmode="decimal" value="5">
+        <div class="two" style="margin-top:12px"><div><label for="gst">GST %</label><select id="gst"></select></div><div><label for="hsn">HSN code</label><input id="hsn" inputmode="numeric" maxlength="12"></div></div></details>
 </main>
+<div class="dockbar stay no-print"><div class="two"><button type="submit" class="btn line-b" id="again">Save + next</button><button type="submit" class="btn" id="save">{{ icon('check') }}Save</button></div></div>
+</form>
 </div>
 {% include '_nav.html' %}
 <script>
@@ -50,7 +52,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     $('cat').innerHTML = KKItems.options(KKItems.categories.includes(last) ? last : 'general');
     KK.live('/api/products', d => { const more = [...new Set(d.products.map(p => p.category))].filter(c => !KKItems.categories.includes(c) && c !== 'others'); if (more.length) $('cat').innerHTML = KKItems.options(more.includes(last) && $('cat').value === 'general' ? last : $('cat').value, more.sort()); }).catch(() => {});
     $('gst').innerHTML = KKGstOptions(null);
-    const photo = KKPhoto.field($('photo'), () => $('cat').value); $('cat').addEventListener('change', photo.paint);
+    const photo = KKPhoto.button($('photo'), () => $('cat').value);
     const kind = KK.segment($('kind'), 'k', paint), by = KK.segment($('by'), 'by', paint);
     const unit = () => kind() === 'kg' ? 'kg' : kind() === 'ltr' ? 'L' : '';
     const one = () => { const c = num($('cost').value), n = num($('stock').value); return !(c > 0) ? null : by() === 'one' ? c : n > 0 ? c / n : null; };
@@ -59,13 +61,16 @@ KK.screen(function ({ KK, document, window, location, history }) {
         document.querySelectorAll('[data-l]').forEach(l => { l.textContent = t(l.dataset.l) + (l.dataset.l === 'Selling price' ? ' (₹' + (u ? ' / ' + u : '') + ')' : ' (' + (u || t('pieces')) + ')'); });
         $('by-one').textContent = t('Rate of 1 {unit}', { unit: u || t('piece') });
         const c = one(), s = num($('price').value), g = c && s > 0 ? s - c : null;
-        $('gain').textContent = (by() === 'total' && c ? '1 ' + (u || t('piece')) + ' = ' + inr(c) + ' · ' : '') + (g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)));
+        const code = $('bar').value.trim(); $('bar-now').hidden = !code; $('bar-now').textContent = t('Barcode') + ': ' + code;
+        $('gain').textContent = !(num($('cost').value) > 0) ? t('With the buying price you see your real profit.') : (by() === 'total' && c ? '1 ' + (u || t('piece')) + ' = ' + inr(c) + ' · ' : '') + (g == null ? '' : (g < 0 ? '⚠ ' + t('Loss on each sale') : t('Profit on each sale')) + ': ' + inr(Math.abs(g)));
         $('gain').className = 'hint ' + (g == null ? '' : g < 0 ? 'out' : 'in');
     }
-    ['price', 'stock', 'cost'].forEach(x => $(x).addEventListener('input', paint)); paint();
-    $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; window.KK_SCAN_TARGET = null; }; KKScan.open(); };
+    ['price', 'stock', 'cost', 'bar'].forEach(x => $(x).addEventListener('input', paint)); paint();
+    $('scan').onclick = () => { window.KK_SCAN_TARGET = code => { $('bar').value = code; paint(); window.KK_SCAN_TARGET = null; }; KKScan.open(); };
+    // Enter in a box presses the first button of a form: that is "Save + next" here, but Enter only saves.
     let again = false;
-    $('f').addEventListener('click', e => { const b = e.target.closest('[type=submit]'); if (b) again = b.id === 'again'; }, true);
+    $('f').addEventListener('pointerdown', e => { again = !!e.target.closest('#again'); }, true);
+    $('f').addEventListener('keydown', e => { again = e.target.id === 'again'; }, true);
     async function send(body) {
         try { return await KK.api('/api/products', 'POST', body); }
         catch (e) {

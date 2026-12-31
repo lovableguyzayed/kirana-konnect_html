@@ -2,13 +2,14 @@
 // one by one (fresh page each time) and record JS errors, failed server calls,
 // error pop-ups and broken text (NaN / undefined / null). Destructive buttons
 // (delete, logout, cancel bill, remove, account) are skipped.
-// Usage: node tap_everything.js <baseUrl> <phone> <password> [label]
+// Usage: node tap_everything.js <baseUrl> <phone> <password> [label] [part/parts]   (1/4 ... 4/4 can run side by side)
 const { chromium } = require('playwright');
-const [base, phone, pw, label = 'shop'] = process.argv.slice(2);
-const SCREENS = ['/dashboard', '/inventory', '/ready-items', '/add-item', '/cart', '/bills', '/udhar', '/pending-credits',
+const [base, phone, pw, label = 'shop', part = '1/1'] = process.argv.slice(2);
+const [mine, parts] = part.split('/').map(Number);
+const SCREENS = ['/dashboard', '/inventory', '/inventory?for=came', '/khata?tab=kharcha', '/khata?tab=supplier', '/ready-items', '/add-item', '/cart', '/bills', '/udhar', '/pending-credits',
   '/customer-ledger', '/low-stock', '/expiry-alert', '/offers', '/notifications', '/sales-report', '/staff', '/profile', '/settings',
   '/khata', '/receipt?bill=LAST', '/product-details?id=FIRST', '/product-details-weight?id=FIRSTKG', '/refill-stock?id=FIRST',
-  '/refill-stock-weight?id=FIRSTKG', '/privacy', '/terms', '/contact'];
+  '/refill-stock-weight?id=FIRSTKG', '/privacy', '/terms', '/contact'].filter((x, i) => i % parts === mine - 1);
 const SKIP = /delete|logout|log out|remove|cancel bill|account|sign out|clear|reset|turn on staff|deletion|^\s*$/i;
 (async () => {
   const b = await chromium.launch();

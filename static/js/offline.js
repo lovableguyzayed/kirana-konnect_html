@@ -115,7 +115,7 @@
         '/api/customers/with-balance?all=1': ['people', function (d) { return d.customers; }],
         '/api/offer-codes': ['codes', function (d) { return d.codes.map(function (c) { return pickFields(c, ['id', 'code', 'product_id', 'percent', 'rupees', 'min_total', 'ends_on']); }); }],
         '/api/staff': ['staff', function (d) { return d.staff.map(function (s) { return pickFields(s, ['name', 'role', 'absent_on']); }); }],
-        '/api/dashboard/stats': ['home', function (d) { return pickFields(d, ['total_sales', 'today_cash', 'today_online', 'today_udhar', 'udhar_received_today', 'transaction_count', 'outstanding_amount', 'customers_with_credit', 'total_products', 'total_customers', 'expired_products', 'low_stock_products', 'demo']); }],
+        '/api/dashboard/stats': ['home', function (d) { return pickFields(d, ['total_sales', 'today_cash', 'today_online', 'today_udhar', 'udhar_received_today', 'transaction_count', 'outstanding_amount', 'customers_with_credit', 'total_products', 'total_customers', 'expired_products', 'expiring_products', 'low_stock_products', 'demo']); }],
         '/api/bills?limit=3': ['bills', function (d) { return d.bills; }]
     };
     function kept(url) { return !!KEEP[url] || /^\/api\/(search-customers\?|products\?barcode=|customer\/|customers\/[^/]+\/ledger$)/.test(url); }
@@ -124,7 +124,7 @@
     var LAST = /^\/api\/(bills\/[^/]+$|bills\?(?!.*[?&]q=)page=1&|customers\/\d+\/ledger$|notifications$)/;
     // Only for the owner's eyes: in the memory of the open app, never on the phone.
     var PRIVATE = /^\/api\/(sales-data|daybook|expenses|suppliers|products\/\d+$|staff\?)/;
-    var TODAY = /today|sales-data|daybook|expenses/;  // says nothing any more the next day
+    var TODAY = /today|yesterday|sales-data|daybook|expenses/;  // says nothing any more the next day
     function forgetPrivate() { try { Object.keys(sessionStorage).forEach(function (k) { if (k.indexOf(MEMORY) === 0) sessionStorage.removeItem(k); }); } catch (e) {} }
     function forgetLast() { return run('keep', 'readwrite', function (s) { s.delete(IDBKeyRange.bound('a ', 'a!')); }).catch(function () {}); }
     var changedAt = 0, turn = 0;  // turn goes up with every change of the kept lists: a screen made before that paints again (screens.js)
@@ -306,17 +306,21 @@
     // The bill just saved opens at once: this phone knows all of it. It also comes on top of the kept lists.
     function newBill(e, number) {
         var b = Object.assign(billOf(e), { bill_number: number, waiting: false, customer_id: e.body.customer_id || null, payment_mode: e.body.payment_mode }), row = pickFields(b, ['bill_number', 'customer_id', 'customer_name', 'created_at', 'total_amount', 'payment_mode', 'payment_status', 'generated_by', 'by_role']);
+        row.item_count = e.body.items.length; row.goods = e.body.items.slice(0, 2).map(function (x) { return x.name || x.item_name; });
         return sure.then(function (me) {
             return Promise.all(['bills', 'a /api/bills?page=1&per_page=30&day=today', 'a /api/bills?page=1&per_page=30'].map(function (k, i) {
                 return read(k).then(function (rec) {
                     if (!rec || rec.shop !== me.shop_id) return;
                     if (i === 1 && (day(rec.at) !== day(Date.now()) || day(e.at) !== day(Date.now()))) return run('keep', 'readwrite', function (s) { s.delete(k); });
                     var d = rec.data, list = i ? d.bills : d; if (list.some(function (x) { return x.bill_number === number; })) return;
-                    list.unshift(row); list.splice(i ? 30 : 3); if (i) { d.total++; d.pages = Math.ceil(d.total / 30); }
+                    list.unshift(row); list.splice(i ? 30 : 3); if (i) { d.total++; d.pages = Math.ceil(d.total / 30); if (d.sum != null) d.sum = round(d.sum + row.total_amount); }
                     return run('keep', 'readwrite', function (s) { s.put(rec); });
                 });
             }).concat(run('keep', 'readwrite', function (s) {
-                s.delete('a /api/bills?page=1&per_page=30&status=udhar'); s.delete('a /api/customers/' + b.customer_id + '/ledger');
+                // Kept lists of only udhar, only cash, only UPI: asked for again.
+                s.delete(IDBKeyRange.bound('a /api/bills?page=1&per_page=30&day=today&', "a /api/bills?page=1&per_page=30&day=today'"));
+                ['mode', 'status'].forEach(function (x) { s.delete(IDBKeyRange.bound('a /api/bills?page=1&per_page=30&' + x + '=', 'a /api/bills?page=1&per_page=30&' + x + '>')); });
+                 s.delete('a /api/customers/' + b.customer_id + '/ledger');
                 s.put({ k: 'a /api/bills/' + encodeURIComponent(number), shop: me.shop_id, at: Date.now(), data: Object.assign({ mine: true }, b) });
             })));
         }).catch(forgetLast);
@@ -399,6 +403,7 @@
         if (goods) {
             d.total_products = goods.length; d.low_stock_products = goods.filter(function (p) { return p.is_low_stock; }).length;
             d.expired_products = goods.filter(function (p) { return p.is_expired && p.stock_quantity > 0; }).length;
+            d.expiring_products = goods.filter(function (p) { var n = dayOf(p.expiry_date) - day(Date.now()); return n >= 0 && n <= 30 && p.stock_quantity > 0; }).length;
         }
         if (list) { d.total_customers = list.length; var owe = list.filter(function (c) { return c.balance > 0.004; }); d.outstanding_amount = round(owe.reduce(function (s, c) { return s + c.balance; }, 0)); d.customers_with_credit = owe.length; }
         return d;
@@ -623,7 +628,7 @@
     }
     var TITLE = { bill: 'Bill', udhar: 'Udhar', old: 'Old udhar', pay: 'Money received', customer: 'New customer', refill: 'Stock came', expense: 'Expenses' };
     // What the owner typed about buying prices and expenses is not for the staff.
-    function secret(e, me) { return !!me.staff_mode && (e.kind === 'expense' || (e.kind === 'refill' && !!(e.body.total_cost || e.body.cost_price || e.body.price))); }
+    function secret(e, me) { return !!me.staff_mode && (e.kind === 'expense' || (e.kind === 'refill' && !!(e.body.total_cost || e.body.cost_price || e.body.price || e.body.supplier_id))); }
     function title(e, hide) { return t(TITLE[e.kind]) + (e.kind === 'refill' ? ': ' + e.about.name : e.kind === 'customer' || hide ? '' : ': ' + KK.inr(amountOf(e))); }
     function detail(e, hide) {
         var b = e.body || {};

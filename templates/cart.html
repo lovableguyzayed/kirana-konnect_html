@@ -7,17 +7,16 @@
 <body class="dock">
 <div class="screen">
     <style>
-        .ln { padding: 8px 12px 10px; border-top: 1px solid #EEF1EE; }
-        .ln:first-child { border-top: 0; }
-        .ln .open { width: 100%; display: flex; gap: 10px; align-items: center; border: 0; background: none; text-align: left; padding: 2px 0 6px; min-height: 48px; }
-        .ln .mid { flex: 1; min-width: 0; } .ln .t { display: block; font-weight: 700; line-height: 1.3; } .ln .sum { font-weight: 800; white-space: nowrap; }
-        .ln .do { display: flex; align-items: center; gap: 8px; } .ln .do .btn { flex: 1; min-width: 0; margin: 0; min-height: 48px; font-size: 15px; padding: 4px 2px; gap: 6px; white-space: nowrap; }
-        .ln .do .ib { border: 1.5px solid var(--edge); border-radius: 12px; color: var(--red); font-size: 17px; flex: 0 0 auto; }
-        .ln .st button:disabled { opacity: .35; } .ln .sum { text-align: right; line-height: 1.25; } .ln .sum .was { display: block; } .ln .tagx { margin-top: 3px; }
-        @media (max-width: 350px) { .ln { padding-left: 10px; padding-right: 10px; } .ln .do { gap: 6px; } .ln .do .btn .i { display: none; } .ln .st span { min-width: 54px; } .ln .st button, .ln .do .ib { width: 44px; min-width: 44px; } }
-        .ln .st { display: flex; align-items: center; } .ln .st button { width: 48px; height: 48px; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; font-size: 22px; font-weight: 700; }
-        .ln .st span { min-width: 64px; text-align: center; font-weight: 700; }
-        .ln .dates { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; font-size: 14px; color: var(--muted); margin: -2px 0 6px; }
+        /* one item, one row: what it is on the left, how much on the right */
+        .ln { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; padding: 6px 10px; border-top: 1px solid #EEF1EE; }
+        .ln:first-child { border-top: 0; } .ln .ph { width: 40px; height: 40px; font-size: 21px; }
+        .ln .open { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; border: 0; background: none; text-align: left; padding: 0; min-height: 48px; }
+        .ln .mid { flex: 1; min-width: 0; } .ln .t { display: block; font-weight: 700; line-height: 1.25; } .ln .mid .muted { display: block; line-height: 1.35; } .ln .muted b { color: var(--ink); white-space: nowrap; } .ln .muted b.in { color: var(--brand-dark); } .ln .was { font-size: 14px; } .ln .tagx { margin-top: 2px; }
+        .ln .do { flex: 0 0 118px; } .ln .do .btn { margin: 0; min-height: 48px; font-size: 15px; padding: 4px; gap: 6px; }
+        .ln .st { display: flex; align-items: center; justify-content: space-between; } .ln .st button { width: 44px; height: 48px; padding: 0; border: 1.5px solid var(--edge); border-radius: 12px; background: #fff; font-size: 22px; font-weight: 700; } .ln .st button[data-del] { color: var(--red); font-size: 17px; }
+        .ln .st span { flex: 1; text-align: center; font-weight: 700; }
+        @media (max-width: 350px) { .ln .ph { display: none; } }
+        .ln .dates { width: 100%; display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; font-size: 14px; color: var(--muted); }
         .ln .dates button { border: 0; background: none; min-height: 44px; padding: 0 4px; font-weight: 700; font-size: 14px; color: var(--brand-dark); } .ln .dates button[data-nodates] { color: var(--red); }
         /* who makes the bill, under the title: the whole block is one button */
         .mk { flex: 1; min-width: 0; position: relative; } .mk h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -240,20 +239,20 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         $('lines').hidden = $('rest').hidden = $('dock').hidden = !any; $('clear').hidden = !any || !!f;
         $('fix').style.display = f ? 'flex' : 'none'; $('fix').hidden = !f; $('title').textContent = t(f ? 'Correct the bill' : 'New bill'); if (!saving) $('make').lastChild.textContent = t(f ? 'Save' : 'Make bill');
         if (f) $('fix-says').textContent = t('Bill {no} of {amount}. It is cancelled when you save this one.', { no: '…' + f.no.slice(-5), amount: inr(f.total) }) + (day(f.at) === day(Date.now()) ? '' : ' ' + t('The new bill gets the date of today.'));
-        paintOften(); paintJust();
+        paintOften();
         $('lines').innerHTML = items.map((x, i) => {
             const loose = KKCart.loose(x), unit = x.unit === 'Ltr' ? 'L' : loose ? 'kg' : '', name = esc(x.custom && x.name === 'Saaman' ? t('Goods') : x.name);
             const d = datesOf(x), when = [d.mfg && 'MFG ' + dmy(d.mfg), d.exp && 'EXP ' + dmy(d.exp)].filter(Boolean).join(' · ');
             // Pieces: − and +. Weight: the same window as when it was added (kg, gram or rupees).
             // An offer is seen at once: the old amount crossed out, the new one below it.
             const less = s.offs[i], coded = s.code && s.code.lines && s.code.lines.includes(i);
-            const word = !loose || x.custom ? t('Edit') : unit === 'L' ? t('Change litres') : t('Change weight');
-            const change = `<button type="button" class="btn line-b" data-edit="${i}">${KK.icon('edit')}${esc(word)}</button>`;
-            return `<div class="ln${x === fresh ? ' new' : ''}"><button type="button" class="open" data-edit="${i}" aria-label="${esc(t('Change'))} ${name}">${KK.pic(stock[x.product_id])}<span class="mid"><span class="t" data-raw>${name}</span>
-                ${x.custom ? '' : `<span class="muted" data-raw>${qty(x.quantity, unit)} × ${inr(x.unit_price)}${unit ? '/' + unit : ''}</span>${less ? `<br><span class="tagx g" data-raw>${esc(coded ? t('Code {code} is on', { code: s.code.code }) : t('Offer is on: {n}% off', { n: offerOf(x) }))}</span>` : ''}`}</span><span class="sum" data-raw>${less ? `<s class="was">${inr(x.price)}</s><span class="in">${inr(x.price - less)}</span>` : inr(x.price)}</span></button>
-                ${!datesOn() || x.custom ? '' : `<div class="dates">${when ? `<span data-raw>${when}</span><button type="button" data-nodates="${i}" aria-label="${esc(t('Remove dates'))}">✕ ${esc(t('Remove'))}</button>` : `<button type="button" data-dates="${i}">${esc(t('Write MFG / EXP date'))}</button>`}</div>`}
-                <div class="do">${x.custom || loose ? '' : `<div class="st"><button type="button" data-less="${i}" aria-label="${esc(t('Less'))}"${x.quantity <= 1 ? ' disabled' : ''}>−</button><span data-raw>${qty(x.quantity, unit)}</span><button type="button" data-more="${i}" aria-label="${esc(t('More'))}">+</button></div>`}
-                    ${change}<button type="button" class="ib" data-del="${i}" aria-label="${esc(t('Remove'))} ${name}">${KK.icon('trash')}</button></div></div>`;
+            const p = stock[x.product_id], short = p && p.stock_quantity < x.quantity, sum = less ? `<s class="was">${inr(x.price)}</s> <b class="in">${inr(x.price - less)}</b>` : `<b>${inr(x.price)}</b>`;
+            // Tapping the name opens the line: rate, dates, remove. With one piece left, − becomes "remove".
+            const change = `<button type="button" class="btn line-b" data-edit="${i}" aria-label="${esc(t(x.custom ? 'Edit' : unit === 'L' ? 'Change litres' : 'Change weight'))} ${name}">${KK.icon('edit')}<span data-raw>${x.custom ? esc(t('Edit')) : qty(x.quantity, unit)}</span></button>`;
+            return `<div class="ln${x === fresh ? ' new' : ''}"><button type="button" class="open" data-edit="${i}" aria-label="${esc(t('Change'))} ${name}">${KK.pic(p)}<span class="mid"><span class="t" data-raw>${name}</span>
+                <span class="muted" data-raw>${x.custom ? '' : `${qty(x.quantity, unit)} × ${inr(x.unit_price)} = `}${sum}</span>${less ? `<span class="tagx g" data-raw>${esc(coded ? t('Code {code} is on', { code: s.code.code }) : t('Offer is on: {n}% off', { n: offerOf(x) }))}</span>` : ''}${short ? `<span class="muted out" data-raw>${esc(t('Stock'))}: ${qty(p.stock_quantity, unit)}</span>` : ''}</span></button>
+                <div class="do">${x.custom || loose ? change : `<div class="st">${x.quantity <= 1 ? `<button type="button" data-del="${i}" aria-label="${esc(t('Remove'))} ${name}">${KK.icon('trash')}</button>` : `<button type="button" data-less="${i}" aria-label="${esc(t('Less'))}">−</button>`}<span data-raw>${qty(x.quantity, unit)}</span><button type="button" data-more="${i}" aria-label="${esc(t('More'))}">+</button></div>`}</div>
+                ${!datesOn() || x.custom ? '' : `<div class="dates">${when ? `<span data-raw>${when}</span><button type="button" data-nodates="${i}" aria-label="${esc(t('Remove dates'))}">✕ ${esc(t('Remove'))}</button>` : `<button type="button" data-dates="${i}">${esc(t('Write MFG / EXP date'))}</button>`}</div>`}</div>`;
         }).join('');
         $('who-name').textContent = customer ? customer.name : t('Customer name'); $('who-name').toggleAttribute('data-raw', !!customer);
         $('who-info').innerHTML = customer ? (customer.id ? '<span data-raw>' + esc(customer.phone || '') + (owed() > 0 ? (customer.phone ? ' · ' : '') + esc(t('Old udhar')) + ' ' + inr(owed()) : '') + '</span>' : esc(t('Only the name on the bill'))) : esc(t('Needed only for udhar'));
@@ -276,7 +275,7 @@ KK.screen(function ({ KK, document, window, location, finish }) {
             (s.whole ? row(t('Offer') + ' ' + s.code.code, '− ' + inr(s.whole), 'in') : '') + (s.own ? row('Discount', '− ' + inr(s.own), 'in') : '') + (s.gstOn ? `<p class="line"><span>${esc(t(s.inside ? 'GST (in the price)' : 'GST') + pct)}</span><span data-raw>${inr(s.gst)}</span></p>` : '');
         $('ro-row').hidden = !s.paise; $('ro-now').textContent = s.off ? (s.off > 0 ? '+ ' : '− ') + inr(Math.abs(s.off)) : '';
         $('sum-total').textContent = $('total').textContent = inr(s.total);
-        paintPay();
+        paintPay(); paintJust();
     }
     // The udhar of the wrong bill goes away with it.
     const owed = () => round((customer.balance || 0) - (extra.fix && extra.fix.customer === customer.id ? extra.fix.credit : 0));
@@ -328,22 +327,28 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         freshFor = setTimeout(() => { fresh = null; paintJust(); document.querySelectorAll('.ln.new').forEach(e => e.classList.remove('new')); }, 6000);
     }
     function paintJust() {
-        const x = items.includes(fresh) ? fresh : null; $('just').hidden = !x; if (!x) return;
+        const x = items.includes(fresh) ? fresh : null, line = x && $('lines').children[items.indexOf(x)]; $('just').hidden = true; if (!x) return;
+        // Its line is in sight, above the bar: it need not be said twice.
+        const at = line.getBoundingClientRect(); if (at.top >= document.querySelector('.top').offsetHeight - 4 && at.bottom <= $('dock').getBoundingClientRect().top + 4) return;
+        $('just').hidden = false;
         const p = stock[x.product_id], unit = p ? unitOf(p) : '';
         $('just-says').innerHTML = `<b>${esc(x.name)}</b><span class="muted">${qty(x.quantity, unit)} × ${inr(x.unit_price)}${unit ? '/' + unit : ''}</span>` + (p && p.stock_quantity < x.quantity ? ` · <span class="out">${esc(t('Stock'))}: ${qty(p.stock_quantity, unit)}</span>` : '');
     }
     $('just-edit').onclick = () => { if (items.includes(fresh)) edit(items.indexOf(fresh)); };
 
     // ---------------------------------------------------------------- lines
+    let lessAt = 0;
     $('lines').addEventListener('click', e => {
         const b = e.target.closest('button'); if (!b) return;
         const d = b.dataset, i = Number(d.edit ?? d.less ?? d.more ?? d.del ?? d.dates ?? d.nodates), x = items[i];
         if ('edit' in d) return edit(i);
         if ('dates' in d) return edit(i, true);
         if ('nodates' in d) { x.dates = { mfg: '', exp: '' }; return save(); }
-        if ('del' in d) return gone(i);
+        // The bin comes where − was: a quick second tap on − must not take the line away.
+        if ('del' in d) return Date.now() - lessAt > 600 ? gone(i) : undefined;
         const q = round(x.quantity + ('more' in d ? 1 : -1), 3);
         if (q <= 0) return gone(i);
+        if ('less' in d) lessAt = Date.now();
         x.quantity = q; x.price = round(q * x.unit_price); x.own_total = false; save();
     });
     function edit(i, wantDates) {
@@ -376,7 +381,8 @@ KK.screen(function ({ KK, document, window, location, finish }) {
         const x = i == null ? null : items[i];
         const w = KK.sheet(`<form><h3>${t('Add without item name (only ₹)')}</h3><label for="oa">${t('How much? (₹)')}</label><input id="oa" class="amt" inputmode="decimal" autocomplete="off" placeholder="₹" value="${x ? x.price : ''}" data-focus>
             <label for="on">${t('What is it?')} <span class="muted">${t('(optional)')}</span></label><input id="on" maxlength="100" autocomplete="off" value="${esc(x && x.name !== 'Saaman' ? x.name : '')}">
-            <p class="hint">${t('Stock and profit are not counted for this line.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t(x ? 'Save' : 'Add to bill')}</button></form>`);
+            <p class="hint">${t('Stock and profit are not counted for this line.')}</p><p class="err" role="alert"></p><button type="submit" class="btn">${t(x ? 'Save' : 'Add to bill')}</button>${x ? `<button type="button" class="btn redtext" data-out>${t('Remove from bill')}</button>` : ''}</form>`);
+        if (x) w.q('[data-out]').onclick = () => { gone(i); w.close(); };
         KK.submit(w.q('form'), () => {
             const a = num(w.q('#oa').value); KK.need(a > 0, 'Enter the amount.');
             const line = { product_id: null, name: w.q('#on').value.trim() || 'Saaman', quantity: 1, unit: 'Piece', unit_price: round(a), price: round(a), custom: true };

@@ -44,6 +44,15 @@
                 }).catch(function (e) { KK.toast(e.message, 'error'); });
             });
         },
+        // A new wholesaler -> done(id, name)
+        addSupplier: function (done) {
+            var w = KK.sheet('<form><h3>' + t('Add wholesaler') + '</h3><label for="sn">' + t('Name') + '</label><input id="sn" maxlength="100" autocomplete="off" data-focus><label for="sp">' + t('Mobile number') + ' <span class="muted">' + t('(optional)') +
+                '</span></label><input id="sp" type="tel" inputmode="numeric" maxlength="15" autocomplete="off"><p class="err" role="alert"></p><button type="submit" class="btn">' + t('Save') + '</button></form>');
+            KK.submit(w.q('form'), function () {
+                var name = w.q('#sn').value.trim(); KK.need(name, 'Enter the name.');
+                return KK.api('/api/suppliers', 'POST', { name: name, phone: w.q('#sp').value.trim() }).then(function (d) { w.close(); done(d.id, name); });
+            });
+        },
         remove: function (p, done) {
             KK.ask(t('Delete {name}?', { name: p.name }), 'It leaves your stock list. Old bills do not change.', 'Delete', true).then(function (yes) {
                 if (yes) KK.api('/api/products/' + p.id, 'DELETE').then(function () { KK.toast('Item deleted.', 'ok'); done(); }).catch(function (e) { KK.toast(e.message, 'error'); });

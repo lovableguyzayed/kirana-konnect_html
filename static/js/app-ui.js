@@ -497,7 +497,13 @@
     }
     document.addEventListener('error', function (e) { var x = e.target; if (x && x.parentNode && x.tagName === 'IMG' && /^ph( |$)/.test(x.parentNode.className)) x.remove(); }, true);
 
-    window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, key: key, once: onceKey,
+    // A bill in a list: the customer and what was sold; without a customer, what was sold is its name.
+    function billName(b) {
+        var goods = (b.goods || []).map(function (x) { return x === 'Saaman' ? t('Goods') : x; }).join(', ') + (b.item_count > 2 ? ' +' + (b.item_count - 2) : '');
+        var who = b.customer_id ? b.customer_name : b.customer_name === 'Walk-in Customer' && goods ? '' : t(b.customer_name);
+        return '<span class="t">' + esc(who || goods) + '</span>' + (who && goods ? '<span class="muted">' + esc(goods) + '</span>' : '');
+    }
+    window.KK = { t: t, serverText: serverText, lang: getLang, setLang: setLang, translate: translate, esc: esc, icon: icon, num: num, round: round, qty: qty, when: when, ago: ago, billName: billName, key: key, once: onceKey,
                   api: api, sheet: sheet, ask: ask, segment: segment, submit: submit, need: need, toast: toast, notFound: notFound, copies: copies, sendFile: sendFile, newApp: newApp,
                   whatsapp: whatsapp, upiLink: upiLink, qr: qr, inr: inrText, price: price, udharReminder: udharReminder, emoji: emoji, pic: pic, put: put, settle: settle, watch: watch,
                   within: function (page, fn) { return fn(); }, isOpen: function () { return true; } };

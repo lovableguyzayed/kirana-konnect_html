@@ -43,7 +43,7 @@ Live database me jaanch ke samay 1 dukaan thi aur ek bhi return nahi tha, isliye
 | Kam stock, expiry, offer, alert | Sahi list | Waisa hi | Kaam karta hai | tap test, pytest |
 | Kharcha | Save, hataana | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Galla | Asli cash se milaan | Waisa hi | Kaam karta hai | `shop_day.js` |
-| Wholesaler | Maal/payment likhna, galti sudharna | Likhna chalta hai, galat entry hataane ka server hissa ban gaya, **button UI manzoori ke baad** | Adhura | M1 |
+| Wholesaler | Maal/payment likhna, galti sudharna | Likhna chalta hai; galat entry ke saamne hatane ka button hai, pehle poochta hai | Kaam karta hai | `shop_day.js`, pytest |
 | Report (sale, munafa) | Galla/Home se mile | Fix ke baad milta hai | Kaam karta hai | random test |
 | Staff mode + PIN | Staff ko munafa/settings na dikhe | Waisa hi, server bhi rokta hai | Kaam karta hai | `shop_day.js`, `probe.py` |
 | Dukaan alag-alag | Ek ka data doosre ko na dikhe | 11 koshish, sab ruki | Kaam karta hai | `probe.py` |
@@ -79,7 +79,7 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 | # | Haal |
 |---|---|
 | H1, H2 | Thik. `tests/test_returns_and_input.py` |
-| M1 | Server API bana (`DELETE /api/suppliers/<id>/entries/<id>`); button UI sample me hai |
+| M1 | Server API bana (`DELETE /api/suppliers/<id>/entries/<id>`); button bhi ban gaya (Khata > Thok wale > naam) |
 | M2, M3, M4 | Thik, test ke saath |
 | M5 | Purana test hata kar `docs/audit/tools/shop_day.js` banaya |
 | L1, L2, L3, L4, L5 | Thik |
@@ -88,9 +88,29 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 
 ## Zaroori nahi, par achhe idea (banaye nahi)
 
-- Wholesaler ke maal ko seedhe stock me jodna
 - Grahak ko mahine ka udhar hisaab PDF me bhejna
 - Do dukaan ek hi login se
+
+## Naya design (manzoor sample ke 27 sudhaar, branch par, live nahi)
+
+Sample: `docs/audit/ui-sample/poori-app.html`. Sample aur asli app saath-saath: `docs/audit/ui-sample/milaan-1.png`, `-2`, `-3`.
+
+| Screen | Kya bana |
+|---|---|
+| Home | 8 kaam seedhe upar, udhar / khatam / expiry ek patti me, munafa-kharcha ek line, pichhle bill me saaman ka naam |
+| Naya bill | Ek saaman ek line, 1 bachne par "-" ki jagah hatao (jaldi me do baar dabne par nahi hatta), GST/chhoot nazar me |
+| Purane bill | Saaman ke naam se pehchaan aur khoj, taareekh, Cash, UPI, poore filter ka total |
+| Udhar | 30 din se purana udhar alag, list se hi WhatsApp reminder |
+| Stock | Stock ki kharid keemat (sirf malik ko), Maal aaya / Naya / Taiyar list |
+| Naya saaman | Zaroori cheezein ek screen par, Save hamesha nazar me (keyboard khula ho tab bhi) |
+| Maal aaya | Kisse aaya + cash/UPI/udhar: stock aur thok wale ka khata ek saath save, ya dono nahi; bina internet bhi |
+| Kharcha | Chhota form, neeche aaj ki list |
+| Galla | Kitna hona chahiye sabse upar, likhte hi kam/zyada |
+| Hisab | Pichhle din/hafte/mahine se tulna, apni taareekh |
+| Thok wale | Har entry par hatane ka button |
+
+Database me koi badlav (naya column/table) nahi. Sample se ek jaan-boojhkar fark: aaj ki tulna **kal ke isi waqt tak** ki bikri se hai,
+warna subah har din "kam" dikhta.
 
 ## Aapko kya karna hai
 
@@ -104,8 +124,11 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 - [x] STEP 1 jaanch
 - [x] STEP 2 report
 - [x] STEP 3 backend/logic fix
-- [x] STEP 4 UI sample bana. **RUKA HUA: "IMPLEMENT KARO" ka intezaar. Tab tak app ki UI na badlein.**
+- [x] STEP 4 UI sample bana. User ne "IMPLEMENT KARO" kaha.
   Tulna: `docs/audit/ui-sample/tulna.html` (abhi wali, A, B, C ek hi data ke saath). Meri salah ab **Design C** (purana concept + sudhaar), kyunki A aur B me kuch purani cheezein chhoot rahi thi. User ne abhi chuna nahi.
   **Naya base (user ne kaha: aaj wala design hi rakho, sirf kamiyan sudharo):** `docs/audit/ui-sample/amne-samne.html`, 12 sudhaar (Home 4, Bill 4, Udhar 3, Thok wale 1), asli screen par sirf dikhane ke liye lagaye. Design A, B, C ab sirf reference. App ka code nahi badla; "IMPLEMENT KARO" ka intezaar.
   **Sabse naya sample (user: pehla sample adhura tha):** `docs/audit/ui-sample/poori-app.html` / `.pdf`, 11 screens, 27 sudhaar, aaj wale design par. Naya kaam jisme backend bhi lagega: Maal aaya me thok wale ka udhar, purane bill me taareekh/Cash/UPI/saaman se khoj, Hisab me taareekh aur kal se tulna, Home par expiry. Database badlav ki zaroorat nahi dikhti. Abhi app me kuch nahi bana; "IMPLEMENT KARO" ka intezaar.
 - [ ] STEP 5 aakhri jaanch: backend ki ho chuki (Critical/High baaki nahi); UI lagne ke baad phir karni hai
+- [x] STEP 4: poori-app ke 27 sudhaar asli app me bane (APP_VERSION `2026-12-31-design`).
+- [x] STEP 5 dobara jaanch: SQLite par 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL par 269 pass (khali database par), `shop_day.js` 29/29, tap test 29 screens / 505 button / 0 dikkat, 360px Hinglish aur 320px teeno bhasha me kuch bahar nahi nikla, offline aur staff mode dekha. Koi Critical/High baaki nahi mila. Asli phone par nahi dekha.
+- [ ] **Live karna baaki: user ki haan ke bina `main` me merge na karein.** Isme return wale fix (H1, H2) bhi hain.
