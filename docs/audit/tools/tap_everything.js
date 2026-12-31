@@ -5,9 +5,10 @@
 // Usage: node tap_everything.js <baseUrl> <phone> <password> [label]
 const { chromium } = require('playwright');
 const [base, phone, pw, label = 'shop'] = process.argv.slice(2);
-const SCREENS = ['/dashboard', '/inventory', '/add-item', '/cart', '/bills', '/pending-credits', '/customer-ledger',
-  '/low-stock', '/expiry-alert', '/notifications', '/sales-report', '/staff', '/profile', '/khata', '/receipt?bill=LAST',
-  '/product-details?id=FIRST', '/product-details-weight?id=FIRSTKG', '/refill-stock?id=FIRST', '/refill-stock-weight?id=FIRSTKG'];
+const SCREENS = ['/dashboard', '/inventory', '/ready-items', '/add-item', '/cart', '/bills', '/udhar', '/pending-credits',
+  '/customer-ledger', '/low-stock', '/expiry-alert', '/offers', '/notifications', '/sales-report', '/staff', '/profile', '/settings',
+  '/khata', '/receipt?bill=LAST', '/product-details?id=FIRST', '/product-details-weight?id=FIRSTKG', '/refill-stock?id=FIRST',
+  '/refill-stock-weight?id=FIRSTKG', '/privacy', '/terms', '/contact'];
 const SKIP = /delete|logout|log out|remove|cancel bill|account|sign out|clear|reset|turn on staff|deletion|^\s*$/i;
 (async () => {
   const b = await chromium.launch();
