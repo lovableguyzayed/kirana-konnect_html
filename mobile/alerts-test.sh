@@ -133,6 +133,9 @@ sign_out() {
     adb shell input keyevent KEYCODE_HOME; clock "2027-01-07 09:00:30"; sleep 25; [ -z "$(shown)" ]; echo "ok   the next morning nothing shows"; }
 
 adb root > /dev/null; sleep 3; adb wait-for-device
+# The launcher of the test phone sometimes hangs, and its "isn't responding" box covers ours.
+# These boxes are off; a crash or hang of OUR app is still found, in the log (at the end).
+adb shell settings put global hide_error_dialogs 1
 adb shell settings put global auto_time 0; adb shell settings put global auto_time_zone 0
 adb shell cmd alarm set-timezone Asia/Kolkata > /dev/null 2>&1 || adb shell setprop persist.sys.timezone Asia/Kolkata
 adb shell settings put system screen_off_timeout 1800000; adb shell svc power stayon true
@@ -150,5 +153,6 @@ part restart "8. The phone was switched off: the next message comes by itself"
 part sign_out "9. Signed out: silence"
 
 if adb logcat -d | grep -A20 "FATAL EXCEPTION" | grep -q "$APP"; then echo "FAILED: the app crashed"; adb logcat -d | grep -A25 "FATAL EXCEPTION"; exit 1; fi
+if adb logcat -d -b all | grep "ANR in $APP"; then echo "FAILED: the app did not respond"; exit 1; fi
 [ -z "$BAD" ] || { echo "FAILED:$BAD"; exit 1; }
 echo "Messages come while the app is closed, with and without internet, and lead to the right screen."
