@@ -15,10 +15,11 @@ Purani report (July 2026) git history me hai. Yeh report nayi jaanch par bani ha
 
 ## Faisla
 
-Roz ka kaam - saaman jodna, bill banana, udhar likhna/lena, stock, kharcha, galla, bina internet bill - **sach me chalta hai**.
-Lekin **saaman wapas (return) ke hisaab me asli galti hai**: kuch case me grahak ka udhar aur Home/Report ka paisa galat ho jata hai.
-**Isliye jab tak H1 aur H2 thik hokar live na hon, return par bharosa na karein.** Baaki roz ka kaam use kiya ja sakta hai.
-Live database me abhi 1 dukaan hai aur ek bhi return nahi hai, isliye kisi ka purana hisaab kharab nahi hua (sirf padh kar dekha, badla nahi).
+Roz ka kaam - saaman jodna, bill banana, udhar likhna/lena, stock, kharcha, galla, bina internet bill, saaman wapas - **test dukaan par sach me chalta hai**.
+Return ke hisaab ki asli galti (H1, H2) branch `claude/new-session-e7po74` par thik ho gayi hai, **par live app me abhi purana code hai**:
+jab tak yeh live na ho, live app me udhar chuka chuke bill ka saaman wapas na likhein.
+Asli phone par scanner, printer, notification aur APK test nahi hue, isliye unki guarantee nahi hai.
+Live database me jaanch ke samay 1 dukaan thi aur ek bhi return nahi tha, isliye kisi ka hisaab kharab nahi hua (sirf padha, badla nahi).
 
 ## Feature table
 
@@ -35,20 +36,20 @@ Live database me abhi 1 dukaan hai aur ek bhi return nahi hai, isliye kisi ka pu
 | Bill PDF | Khule | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Bill cancel | Stock aur paisa wapas | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Galat bill sudharna | Purana cancel, naya bane | Screen khulti hai; poora flow server test se | Kaam karta hai | pytest, `shop_day.js` |
-| **Saaman wapas (return)** | Udhar, galla, Home, Report barabar rahein | **12 me se 9 case me number alag** | **Toota hua** | H1, H2 |
+| Saaman wapas (return) | Udhar, galla, Home, Report barabar rahein | Pehle 12 me se 9 case galat the; fix ke baad sab sahi | Kaam karta hai | 14 naye test, random test 122 bill |
 | Udhar likhna, paisa lena | Balance sahi | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Do grahak jodna/alag karna | Khata ek ho | Waisa hi (server test) | Kaam karta hai | pytest |
 | Stock aaya (refill) | Stock badhe | Waisa hi, gram me bhi | Kaam karta hai | `shop_day.js` |
 | Kam stock, expiry, offer, alert | Sahi list | Waisa hi | Kaam karta hai | tap test, pytest |
 | Kharcha | Save, hataana | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Galla | Asli cash se milaan | Waisa hi | Kaam karta hai | `shop_day.js` |
-| Wholesaler | Maal/payment likhna, galti sudharna | Likhna chalta hai, **galat entry hataane ka rasta nahi** | Adhura | M1 |
-| Report (sale, munafa) | Galla/Home se mile | Return ke baad nahi milta | Adhura | H2 |
+| Wholesaler | Maal/payment likhna, galti sudharna | Likhna chalta hai, galat entry hataane ka server hissa ban gaya, **button UI manzoori ke baad** | Adhura | M1 |
+| Report (sale, munafa) | Galla/Home se mile | Fix ke baad milta hai | Kaam karta hai | random test |
 | Staff mode + PIN | Staff ko munafa/settings na dikhe | Waisa hi, server bhi rokta hai | Kaam karta hai | `shop_day.js`, `probe.py` |
 | Dukaan alag-alag | Ek ka data doosre ko na dikhe | 11 koshish, sab ruki | Kaam karta hai | `probe.py` |
 | Bina internet | Bill phone me rahe, baad me ek baar jaye | Waisa hi | Kaam karta hai | `shop_day.js` |
 | Backup, CSV | File bane | Waisa hi (30,000 bill par bhi) | Kaam karta hai | speed test |
-| Hindi / Hinglish | Poora app badle | Hindi me 10 screen dekhi; report PDF sirf English | Adhura | L3 |
+| Hindi / Hinglish | Poora app badle | Teeno bhasha me screens dekhi; report PDF bhi ab teeno me | Kaam karta hai | screenshots |
 | Camera scanner, Bluetooth printer, phone notification, WhatsApp bhejna, APK | Asli phone par chale | - | Test nahi ho paya | Yahan asli phone nahi hai |
 | Contact/Support | Number dikhe | "being set up" likha hai | Adhura | Render par number bharna hai |
 
@@ -73,6 +74,35 @@ Live database me abhi 1 dukaan hai aur ek bhi return nahi hai, isliye kisi ka pu
 Button: 26 screens par 446 tap, 0 kharab. Rang ka contrast: 16 screens, sab theek. 320/360/820 px par koi text nahi kata.
 Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf bills ki poori CSV 3.5 second.
 
+## Kya thik hua (branch par, live nahi)
+
+| # | Haal |
+|---|---|
+| H1, H2 | Thik. `tests/test_returns_and_input.py` |
+| M1 | Server API bana (`DELETE /api/suppliers/<id>/entries/<id>`); button UI sample me hai |
+| M2, M3, M4 | Thik, test ke saath |
+| M5 | Purana test hata kar `docs/audit/tools/shop_day.js` banaya |
+| L1, L2, L3, L4, L5 | Thik |
+| L6 | Jaan-boojh kar waisa hi: bina internet hui sale roki nahi ja sakti, malik ko alert milta hai |
+| Extra | Chuka hua udhar lautate samay ab "Cash / UPI" chunne ka button aata hai (pehle hamesha cash maan leta tha) |
+
+## Zaroori nahi, par achhe idea (banaye nahi)
+
+- Wholesaler ke maal ko seedhe stock me jodna
+- Grahak ko mahine ka udhar hisaab PDF me bhejna
+- Do dukaan ek hi login se
+
+## Aapko kya karna hai
+
+- UI design chunna: `docs/audit/ui-sample/ui-sample.html`
+- Fix live karne ki ijazat dena (`main` me daalte hi Render live kar deta hai)
+- Render par SUPPORT_NAME, SUPPORT_PHONE, SUPPORT_WHATSAPP, SUPPORT_EMAIL bharna
+- Asli phone par scanner, printer, notification dekhna; SMS OTP chahiye to MSG91 key
+
 ## Progress
 
-- [x] STEP 1 jaanch  - [x] STEP 2 report  - [ ] STEP 3 fix  - [ ] STEP 4 UI sample (manzoori ke liye ruke)  - [ ] STEP 5 dobara jaanch
+- [x] STEP 1 jaanch
+- [x] STEP 2 report
+- [x] STEP 3 backend/logic fix
+- [x] STEP 4 UI sample bana. **RUKA HUA: "IMPLEMENT KARO" ka intezaar. Tab tak app ki UI na badlein.**
+- [ ] STEP 5 aakhri jaanch: backend ki ho chuki (Critical/High baaki nahi); UI lagne ke baad phir karni hai
