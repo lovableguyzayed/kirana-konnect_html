@@ -490,7 +490,7 @@ def _enforce_staff_mode():
         return redirect(url_for('dashboard', locked=1))
     return None
 
-APP_VERSION = "2026-12-26-five-small"
+APP_VERSION = "2026-12-31-returns"
 
 NAV_TABS = {
     'dashboard': 'home', 'notifications': 'home', 'sales_report': 'home', 'profile': 'home', 'staff': 'home',
@@ -4990,10 +4990,43 @@ def api_sales_data():
         'topItems': top,
         'chart': {'labels': labels, 'sales': [r(v) for v in sales], 'profit': [r(v) for v in profits]}}})
 
+# Words of the report on paper; English is the key itself (/export-business-data?lang=en|hinglish|hi).
+REPORT_WORDS = {
+    'Business report': {'hinglish': 'Dukaan ki report', 'hi': 'दुकान की रिपोर्ट'},
+    'This month': {'hinglish': 'Is mahine', 'hi': 'इस महीने'},
+    'Bills made': {'hinglish': 'Kitne bill bane', 'hi': 'कितने बिल बने'},
+    'Total sales': {'hinglish': 'Kul bikri', 'hi': 'कुल बिक्री'},
+    'Sold on udhar': {'hinglish': 'Udhar me becha', 'hi': 'उधार में बेचा'},
+    'Profit from goods': {'hinglish': 'Saaman se munafa', 'hi': 'सामान से मुनाफ़ा'},
+    'Shop expenses': {'hinglish': 'Dukaan ka kharcha', 'hi': 'दुकान का खर्चा'},
+    'Loss': {'hinglish': 'Nuksaan', 'hi': 'नुकसान'},
+    'Profit left': {'hinglish': 'Bacha munafa', 'hi': 'बचा मुनाफ़ा'},
+    'Sales without a buying price (not in profit)': {'hinglish': 'Bina kharid daam ki bikri (munafe me nahi)', 'hi': 'बिना खरीद दाम की बिक्री (मुनाफ़े में नहीं)'},
+    'Udhar to collect (all customers)': {'hinglish': 'Lena baaki udhar (sab grahak)', 'hi': 'लेना बाकी उधार (सब ग्राहक)'},
+    'Goods in stock (at buying price)': {'hinglish': 'Dukaan me saaman (kharid daam par)', 'hi': 'दुकान में सामान (खरीद दाम पर)'},
+    'Amount': {'hinglish': 'Rakam', 'hi': 'रकम'},
+    'Udhar to collect': {'hinglish': 'Lena baaki udhar', 'hi': 'लेना बाकी उधार'},
+    'Stock to order': {'hinglish': 'Mangwane wala saaman', 'hi': 'मँगवाने वाला सामान'},
+    'Latest bills': {'hinglish': 'Naye bill', 'hi': 'नए बिल'},
+    'Customer': {'hinglish': 'Grahak', 'hi': 'ग्राहक'},
+    'Phone': {'hinglish': 'Phone', 'hi': 'फ़ोन'},
+    'Due': {'hinglish': 'Baaki', 'hi': 'बाकी'},
+    'Product': {'hinglish': 'Saaman', 'hi': 'सामान'},
+    'Left': {'hinglish': 'Bacha', 'hi': 'बचा'},
+    'Alert at': {'hinglish': 'Kitna bachne par', 'hi': 'कितना बचने पर'},
+    'Bill': {'hinglish': 'Bill', 'hi': 'बिल'},
+    'Date': {'hinglish': 'Taareekh', 'hi': 'तारीख'},
+    'Nobody owes money.': {'hinglish': 'Kisi par udhar nahi.', 'hi': 'किसी पर उधार नहीं।'},
+    'Everything is in stock.': {'hinglish': 'Sab saaman hai.', 'hi': 'सब सामान है।'},
+    'No bills yet.': {'hinglish': 'Abhi koi bill nahi.', 'hi': 'अभी कोई बिल नहीं।'},
+}
+
 @app.route('/export-business-data')
 def export_business_data():
     """This month's business on paper: totals, udhar list, stock to order and
     the latest bills."""
+    lang = request.args.get('lang')
+    w = lambda key: REPORT_WORDS.get(key, {}).get(lang, key)
     try:
         register_pdf_fonts()
         green, dark, line = colors.HexColor('#2E7D32'), colors.HexColor('#1F2933'), colors.HexColor('#CBD2D9')
@@ -5028,28 +5061,28 @@ def export_business_data():
         low = [p for p in products if (p.stock_quantity or 0) <= (p.reorder_level or 0)]
 
         story = [Paragraph(pdf_text(current_user.shop_name), title),
-                 Paragraph(f"Business report · {first.strftime('%d/%m/%Y')} to {today.strftime('%d/%m/%Y')}", text),
-                 Paragraph('This month', section)]
-        rows = [['Bills made', month[0]], ['Total sales', inr(month[1] or 0)], ['Sold on udhar', inr(month[2] or 0)],
-                ['Profit from goods', inr(profit)], ['Shop expenses', inr(spent)], ['Loss' if left < 0 else 'Profit left', inr(abs(left))]]
+                 Paragraph(pdf_text(f"{w('Business report')} · {first.strftime('%d/%m/%Y')} - {today.strftime('%d/%m/%Y')}"), text),
+                 Paragraph(pdf_text(w('This month')), section)]
+        rows = [[w('Bills made'), month[0]], [w('Total sales'), inr(month[1] or 0)], [w('Sold on udhar'), inr(month[2] or 0)],
+                [w('Profit from goods'), inr(profit)], [w('Shop expenses'), inr(spent)], [w('Loss' if left < 0 else 'Profit left'), inr(abs(left))]]
         if unknown > 0.5:
-            rows.append(['Sales without a buying price (not in profit)', inr(unknown)])
-        rows += [['Udhar to collect (all customers)', inr(sum(b for _, b in owing))],
-                 ['Goods in stock (at buying price)', inr(goods_worth())]]
-        story.append(grid(['', 'Amount'], rows, (4.6, 2.2), {1}))
-        story.append(Paragraph(f'Udhar to collect ({len(owing)})', section))
-        story.append(grid(['Customer', 'Phone', 'Due'], [[c.name, c.phone or '-', inr(b)] for c, b in owing], (3.4, 1.7, 1.7), {2})
-                     if owing else Paragraph('Nobody owes money.', text))
-        story.append(Paragraph(f'Stock to order ({len(low)})', section))
-        story.append(grid(['Product', 'Left', 'Alert at'], [[p.name, _qty_text(p), f'{p.reorder_level or 0:g}'] for p in low],
-                          (4.2, 1.5, 1.1), {1, 2}) if low else Paragraph('Everything is in stock.', text))
+            rows.append([w('Sales without a buying price (not in profit)'), inr(unknown)])
+        rows += [[w('Udhar to collect (all customers)'), inr(sum(b for _, b in owing))],
+                 [w('Goods in stock (at buying price)'), inr(goods_worth())]]
+        story.append(grid(['', w('Amount')], rows, (4.6, 2.2), {1}))
+        story.append(Paragraph(pdf_text(f"{w('Udhar to collect')} ({len(owing)})"), section))
+        story.append(grid([w('Customer'), w('Phone'), w('Due')], [[c.name, c.phone or '-', inr(b)] for c, b in owing], (3.4, 1.7, 1.7), {2})
+                     if owing else Paragraph(pdf_text(w('Nobody owes money.')), text))
+        story.append(Paragraph(pdf_text(f"{w('Stock to order')} ({len(low)})"), section))
+        story.append(grid([w('Product'), w('Left'), w('Alert at')], [[p.name, _qty_text(p), f'{p.reorder_level or 0:g}'] for p in low],
+                          (4.2, 1.5, 1.1), {1, 2}) if low else Paragraph(pdf_text(w('Everything is in stock.')), text))
         latest = Bill.query.options(selectinload(Bill.customer)).filter(Bill.payment_status != 'cancelled') \
             .order_by(Bill.created_at.desc()).limit(30).all()
-        story.append(Paragraph(f'Latest bills ({len(latest)})', section))
-        story.append(grid(['Bill', 'Date', 'Customer', 'Amount', 'Due'],
+        story.append(Paragraph(pdf_text(f"{w('Latest bills')} ({len(latest)})"), section))
+        story.append(grid([w('Bill'), w('Date'), w('Customer'), w('Amount'), w('Due')],
                           [[b.bill_number, ist_str(b.created_at, '%d/%m/%Y'), b.customer.name if b.customer else b.customer_name,
                             inr(b.total_amount), inr(bill_due(b)) if bill_due(b) else '-'] for b in latest],
-                          (1.5, 1.0, 2.1, 1.2, 1.0), {3, 4}) if latest else Paragraph('No bills yet.', text))
+                          (1.5, 1.0, 2.1, 1.2, 1.0), {3, 4}) if latest else Paragraph(pdf_text(w('No bills yet.')), text))
         buffer = BytesIO()
         SimpleDocTemplate(buffer, pagesize=A4, rightMargin=0.7 * inch, leftMargin=0.7 * inch, topMargin=0.6 * inch,
                           bottomMargin=0.6 * inch, title='Business report').build(story)

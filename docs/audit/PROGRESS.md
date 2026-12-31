@@ -1,6 +1,6 @@
 # Audit progress checklist
 
-> December 2026: the screens were redrawn. `tools/e2e_shop_day.js`, `tools/tap_everything.js`
+> December 2026: the screens were redrawn. `tools/shop_day.js`, `tools/tap_everything.js`
 > and `tools/screens.js` click the old screens and need rewriting before they run again.
 > Still valid: `pytest tests` (49) and `tools/check_wiring.py`.
 
@@ -39,4 +39,4 @@ Local run: `DATABASE_URL=sqlite:///kk.db SESSION_SECRET=x gunicorn app:app --bin
 - [x] KK-022, KK-029 built (owner said go ahead); KK-028 toasts still open
 ## Phase 4
 - [x] MANUAL_TEST_CHECKLIST.md
-- [x] tests: `pytest tests` (24 passing, incl. shop isolation); wiring: `python docs/audit/tools/check_wiring.py`; e2e: `node docs/audit/tools/e2e_shop_day.js <url>` on a fresh DB; PDFs: `python docs/audit/tools/check_pdfs.py`
+- [x] tests: `pytest tests` (24 passing, incl. shop isolation); wiring: `python docs/audit/tools/check_wiring.py`; e2e: `node docs/audit/tools/shop_day.js <url>` on a fresh DB; PDFs: `python docs/audit/tools/check_pdfs.py`

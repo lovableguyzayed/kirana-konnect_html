@@ -610,4 +610,9 @@
             document.body.classList.toggle('typing', writing && h < tall - 180);
         });
     });
+    // The report on paper is in the language of the app.
+    document.addEventListener('click', function (e) {
+        var a = e.target.closest && e.target.closest('a[href^="/export-business-data"]');
+        if (a) a.setAttribute('href', '/export-business-data?lang=' + KK.lang());
+    }, true);
 })();
