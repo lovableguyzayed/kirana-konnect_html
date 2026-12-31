@@ -106,4 +106,5 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 - [x] STEP 3 backend/logic fix
 - [x] STEP 4 UI sample bana. **RUKA HUA: "IMPLEMENT KARO" ka intezaar. Tab tak app ki UI na badlein.**
   Tulna: `docs/audit/ui-sample/tulna.html` (abhi wali, A, B, C ek hi data ke saath). Meri salah ab **Design C** (purana concept + sudhaar), kyunki A aur B me kuch purani cheezein chhoot rahi thi. User ne abhi chuna nahi.
+  **Naya base (user ne kaha: aaj wala design hi rakho, sirf kamiyan sudharo):** `docs/audit/ui-sample/amne-samne.html`, 12 sudhaar (Home 4, Bill 4, Udhar 3, Thok wale 1), asli screen par sirf dikhane ke liye lagaye. Design A, B, C ab sirf reference. App ka code nahi badla; "IMPLEMENT KARO" ka intezaar.
 - [ ] STEP 5 aakhri jaanch: backend ki ho chuki (Critical/High baaki nahi); UI lagne ke baad phir karni hai
