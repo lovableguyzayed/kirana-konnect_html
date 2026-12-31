@@ -78,9 +78,9 @@ KK.screen(function ({ KK, document, window, location, history }) {
 
     // ---------------------------------------------------------------- one customer
     function entry(x, i) {
-        const kind = { old: ['Old udhar', 'r', 'udhar'], bill: ['Udhar', 'r', 'bill'], payment: ['Money received', '', 'cash'] }[x.type];
+        const kind = { old: ['Old udhar', 'r', 'udhar'], bill: ['Udhar', 'r', 'bill'], payment: ['Money received', '', 'cash'], back: ['Money given back', 'r', 'cash'] }[x.type];
         if (x.waiting) kind[0] = { payment: 'Money received', old: 'Old udhar', bill: 'Udhar' }[x.type];
-        const what = x.type === 'payment' ? (x.mode === 'cash' ? t('Cash') : 'UPI') + (x.note ? ' · ' + x.note : '') : x.note === 'Saaman' ? '' : x.note || '';
+        const what = x.type === 'payment' || x.type === 'back' ? (x.mode === 'cash' ? t('Cash') : 'UPI') + (x.note ? ' · ' + x.note : '') : x.note === 'Saaman' ? '' : x.note || '';
         return `<button type="button" class="it en ${x.void ? 'void' : ''}" data-i="${i}" data-raw><span class="pic ${kind[1]}">${KK.icon(kind[2])}</span>
             <span class="mid"><span class="t">${esc(t(kind[0]))}</span><span class="muted">${esc([what, KK.when(x.at)].filter(Boolean).join(' · '))}${x.void ? ' · <b>' + esc(t('Removed')) + '</b>' : ''}</span>${x.waiting ? `<span class="tagx w">${esc(t('Only on this phone'))}</span>` : ''}</span>
             <span class="end"><span class="${x.type === 'payment' ? 'in' : 'out'}">${x.type === 'payment' ? '−' : '+'} ${inr(x.amount)}</span>${x.void ? '' : `<span class="bal">${esc(t('Left'))} ${inr(x.balance)}</span>`}</span></button>`;
@@ -111,7 +111,8 @@ KK.screen(function ({ KK, document, window, location, history }) {
         const b = e.target.closest('[data-i]'); if (!b) return;
         const x = rows[b.dataset.i];
         if (x.waiting) { $('kk-offline')?.click(); return; }
-        if (x.type === 'bill') { location.href = '/receipt?bill=' + encodeURIComponent(x.bill_number); return; }
+        if (x.type === 'back' && !x.bill_number) return;
+        if (x.type === 'bill' || x.type === 'back') { location.href = '/receipt?bill=' + encodeURIComponent(x.bill_number); return; }
         const w = KK.sheet(`<h3>${esc(t(x.type === 'old' ? 'Old udhar' : 'Money received'))}: <span data-raw>${inr(x.amount)}</span></h3><p class="muted" data-raw>${esc([KK.when(x.at), x.note].filter(Boolean).join(' · '))}</p>` +
             (x.void ? `<p class="note warn">${t('This entry was removed and is not counted.')}</p>` : `<button type="button" class="btn redtext" data-undo>${KK.icon('undo')}${t('Wrong entry - remove it')}</button>`) + `<button type="button" class="btn sec" data-close>${t('Close')}</button>`);
         const u = w.q('[data-undo]');

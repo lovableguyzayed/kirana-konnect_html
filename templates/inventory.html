@@ -67,7 +67,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         const q = $('q').value.trim(), test = filter.startsWith('c:') ? p => p.category === filter.slice(2) : (FILTERS[filter] || FILTERS.all)[1];
         rows = q ? KK.search(q, all, KK.search.item) : all.filter(test);
         if (!q && (filter === 'soon' || filter === 'exp')) rows.sort((a, b) => KKItems.days(a) - KKItems.days(b));
-        shown = Math.min(rows.length, again === true ? Math.max(shown, 60) : 60); $('count').textContent = t('{n} items', { n: rows.length });
+        shown = Math.min(rows.length, again === true ? Math.max(shown, 60) : 60); $('count').textContent = rows.length === 1 ? t('1 item') : t('{n} items', { n: rows.length });
         KK.put($('list'), rows.length ? '<div class="list">' + rows.slice(0, shown).map(row).join('') + '</div>' : `<div class="empty">${KK.icon('stock')}<p><b>${esc(t(all.length ? 'No item with this name' : 'No items in your stock yet'))}</b></p><p>${esc(t(all.length ? 'Check the spelling or add it as a new item.' : 'Add your first item. The name and selling price are enough.'))}</p></div>`);
         KK.settle(more);
     }

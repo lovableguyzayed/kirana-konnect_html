@@ -390,6 +390,42 @@ PUBLIC_ENDPOINTS = {
     'otp_send', 'otp_verify', 'service_worker', 'offline_page', 'client_error'
 }
 
+TEXT_FIELDS = {'name', 'phone', 'category', 'note', 'notes', 'address', 'email', 'owner_name', 'shop_name', 'password', 'gst_number', 'udyam_number',
+               'upi_id', 'shop_address', 'barcode', 'hsn_code', 'role', 'client_key', 'reference_number', 'customer_name', 'generated_by',
+               'by_role', 'offer_code', 'identifier', 'unit'}
+
+def _tidy(value):
+    """Texts are texts (a number is fine), without the NUL character that no database takes."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in TEXT_FIELDS and v is not None and not isinstance(v, (str, bool)):
+                if isinstance(v, (dict, list)):
+                    raise ValueError(k)
+                v = f'{v:.0f}' if isinstance(v, float) and v.is_integer() else str(v)
+            value[k] = _tidy(v)
+    elif isinstance(value, list):
+        value[:] = [_tidy(v) for v in value]
+    elif isinstance(value, str) and '\x00' in value:
+        return value.replace('\x00', '')
+    return value
+
+@app.before_request
+def check_input():
+    """Nonsense gets a clear 'no' here, not a server error somewhere deep inside."""
+    if not request.path.startswith('/api/') or request.endpoint == 'client_error':  # a broken screen never gets an error back
+        return None
+    if any('\x00' in v for v in request.args.values()):
+        return jsonify({'success': False, 'error': 'The entered data is not valid'}), 400
+    if request.method in ('POST', 'PUT', 'PATCH') and request.is_json and request.get_data(cache=True):
+        data = request.get_json(silent=True)
+        try:
+            if not isinstance(data, dict):
+                raise ValueError
+            _tidy(data)
+        except ValueError:
+            return jsonify({'success': False, 'error': 'The entered data is not valid'}), 400
+    return None
+
 @app.before_request
 def require_login():
     if request.endpoint in ('static', 'service_worker', 'offline_page'):
@@ -416,7 +452,7 @@ def require_login():
 # account deletion, data export, team changes, deleting products and editing
 # prices. Billing, stock refill and collecting udhar keep working.
 STAFF_BLOCKED_PAGES = {'profile', 'sales_report', 'staff', 'offers_page', 'settings', 'export_business_data', 'khata_page',
-                       'expenses_api', 'expense_delete', 'suppliers_api', 'supplier_detail', 'supplier_entry',
+                       'expenses_api', 'expense_delete', 'suppliers_api', 'supplier_detail', 'supplier_entry', 'supplier_entry_delete',
                        'daybook_api', 'daybook_close',
                        'account_deletion'}
 STAFF_BLOCKED_API = {
@@ -594,9 +630,11 @@ def auth_signup():
 
         if not owner_name or not shop_name:
             return jsonify({'success': False, 'error': 'Name and shop name are required'}), 400
-        if len(phone) != 10:
+        if not _clean_mobile(phone):
             return jsonify({'success': False, 'error': 'A valid 10-digit phone number is required'}), 400
-        if len(password) < 6:
+        if len(owner_name) > 100 or len(shop_name) > 100:
+            return jsonify({'success': False, 'error': 'This name is too long'}), 400
+        if len(password) < 6 or not password.strip():
             return jsonify({'success': False, 'error': 'Password must be at least 6 characters'}), 400
         taken = _account_taken(phone, email)
         if taken:
@@ -885,7 +923,8 @@ def form_signup():
     phone = ''.join(ch for ch in (request.form.get('phone') or '') if ch.isdigit())[-10:]
     password = request.form.get('password') or ''
     shop_name = (request.form.get('shop_name') or '').strip()
-    if not owner_name or not shop_name or len(phone) != 10 or len(password) < 6:
+    if not owner_name or not shop_name or max(len(owner_name), len(shop_name)) > 100 or not _clean_mobile(phone) \
+            or len(password) < 6 or not password.strip():
         return redirect(url_for('signup', error='1'))
     email = (request.form.get('email') or '').strip().lower() or None
     if _account_taken(phone, email):
@@ -1525,7 +1564,7 @@ class BillReturn(ShopScoped, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     bill_id = db.Column(db.Integer, db.ForeignKey('bill.id'), nullable=False)
     amount = db.Column(db.Float, nullable=False)          # value of goods returned (incl. GST)
-    refund_mode = db.Column(db.String(20))                 # cash | upi | udhar (reduces due)
+    refund_mode = db.Column(db.String(20))  # cash | upi | udhar (reduces due) | udhar-cash, udhar-upi (paid-back udhar, returned as money: see Payment < 0)
     note = db.Column(db.String(300))
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
@@ -1607,6 +1646,8 @@ def hold_udhar(*customer_ids):
 def _customer(customer_id):
     """The customer with this number, also for the old number of one who was joined to
     another: a phone that had no internet, or an open bill, may still send it."""
+    if not str(customer_id or '').isdecimal() or len(str(customer_id)) > 9:
+        return None
     for _ in range(9):
         row = Customer.query.execution_options(joined=True).filter(Customer.id == int(customer_id)).populate_existing().first()
         if row is None or not row.joined_into:
@@ -1819,6 +1860,18 @@ def supplier_entry(supplier_id):
                                  note=(data.get('note') or '').strip()[:200] or None))
     db.session.commit()
     return jsonify({'success': True, 'balance': s.balance}), 201
+
+@app.route('/api/suppliers/<int:supplier_id>/entries/<int:entry_id>', methods=['DELETE'])
+def supplier_entry_delete(supplier_id, entry_id):
+    """A wrong entry is taken away, the same as a wrong expense."""
+    e = SupplierEntry.query.filter_by(id=entry_id, supplier_id=supplier_id).first()
+    if not e:
+        return jsonify({'success': False, 'error': 'Not found'}), 404
+    db.session.delete(e)
+    db.session.commit()
+    s = db.session.get(Supplier, supplier_id)
+    db.session.refresh(s)
+    return jsonify({'success': True, 'balance': s.balance})
 
 def _daybook(day):
     """Money in / out for one IST day and the cash that should be in the galla."""
@@ -2331,7 +2384,8 @@ def _parse_date(value):
         return None
     for fmt in ('%Y-%m-%d', '%d/%m/%Y'):
         try:
-            return datetime.strptime(str(value), fmt).date()
+            day = datetime.strptime(str(value), fmt).date()
+            return day if 2000 <= day.year <= 2099 else None
         except ValueError:
             continue
     return None
@@ -2825,6 +2879,13 @@ def _expenses_between(start, end):
     return round(float(db.session.query(db.func.sum(Expense.amount)).filter(
         Expense.created_at >= start, Expense.created_at < end).scalar() or 0), 2)
 
+def _given_back(start, end):
+    """Money given back at the counter for bills of this time that still count, by way of paying."""
+    rows = dict(db.session.query(BillReturn.refund_mode, db.func.sum(BillReturn.amount)).join(Bill, Bill.id == BillReturn.bill_id).filter(
+        BillReturn.refund_mode.in_(('cash', 'upi')), Bill.payment_status != 'cancelled',
+        Bill.created_at >= start, Bill.created_at < end).group_by(BillReturn.refund_mode).all())
+    return {k: float(rows.get(k) or 0) for k in ('cash', 'upi')}
+
 @app.route('/api/dashboard/stats')
 def get_dashboard_stats():
     """Today's numbers for the Home screen."""
@@ -2836,6 +2897,8 @@ def get_dashboard_stats():
     sales, cash, online, udhar, count = db.session.query(
         total(Bill.total_amount), total(Bill.cash_amount), total(Bill.online_amount), total(Bill.credit_amount),
         db.func.count(Bill.id)).filter(Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').one()
+    given_back = _given_back(start, end)
+    cash, online = (cash or 0) - given_back['cash'], (online or 0) - given_back['upi']
     owner = not staff_mode_on()
     profit, unknown = _profit_between(start, end) if owner else (None, None)
     before, _ = _profit_between(start - timedelta(days=1), start) if owner else (None, None)
@@ -3300,7 +3363,13 @@ def save_bill(data):
             for it in items:
                 if not (it.get('name') or '').strip() or not float(it['quantity']) > 0 or float(it['quantity']) > 1e6:
                     raise ValueError
-                if it.get('weight') is not None and not float(it['weight']) > 0:
+                if it.get('weight') is not None and not 0 < float(it['weight']) <= 1e6:
+                    raise ValueError
+                # Price x quantity must be the sum of the line. Allowed: 1 rupee, paise lost when a price is rounded, and
+                # "for 100 rupees" of loose goods, where the phone rounds the quantity to a gram.
+                # A sale made without internet has already happened: it is saved as it is.
+                if it.get('weight') is None and not data.get('age_seconds') and \
+                        abs(_money(it['unit_price']) * float(it['quantity']) - float(it['total_price'])) > 1 + 0.006 * float(it['quantity']) + 0.0006 * float(it['unit_price']):
                     raise ValueError
                 _money(it['unit_price'])
                 items_sum += _money(it['total_price'])
@@ -3593,6 +3662,11 @@ def api_customer_ledger(customer_id):
                      'amount': b.total_amount if void else (b.credit_amount or 0), 'total': b.total_amount, 'status': b.payment_status,
                      'due': bill_due(b), 'void': void, 'effect': 0 if void else (b.credit_amount or 0)})
     for p in Payment.query.filter(Payment.customer_id == customer_id, db.or_(Payment.is_sale.is_(None), Payment.is_sale.is_(False))):
+        if p.amount < 0:  # goods came back after the udhar was paid: this money went back to the customer
+            bill = db.session.get(Bill, p.bill_id) if p.bill_id else None
+            rows.append({'type': 'back', 'id': p.id, 'at': p.created_at, 'amount': -p.amount, 'mode': p.payment_mode, 'note': p.notes or '',
+                         'bill_number': bill.bill_number if bill else None, 'void': False, 'effect': -p.amount})
+            continue
         rows.append({'type': 'payment', 'id': p.id, 'at': p.created_at, 'amount': p.amount, 'mode': p.payment_mode,
                      'note': p.notes or p.reference_number or '', 'void': bool(p.voided_at), 'effect': 0 if p.voided_at else -p.amount})
     # Old udhar comes first whatever day it was typed in: it is the oldest debt.
@@ -3640,7 +3714,7 @@ def api_get_bill(bill_number):
         offer_code=bill.offer_code, offer_off=bill.offer_off,
         replaces=number_total(Bill.bill_number == bill.replaces) if bill.replaces else None,
         replaced_by=number_total(Bill.replaces == bill.bill_number) if bill.payment_status == 'cancelled' else None,
-        returns=[{'amount': r.amount, 'mode': r.refund_mode, 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
+        returns=[{'amount': r.amount, 'mode': (r.refund_mode or '').replace('udhar-', ''), 'note': r.note, 'at': utc_iso(r.created_at)} for r in returns],
         items=[{
             'id': item.id,
             'product_id': item.product_id,
@@ -3682,13 +3756,13 @@ def list_bills():
             start = ist_day_start_utc(d)
             query = query.filter(Bill.created_at >= start, Bill.created_at < start + timedelta(days=1))
     query = query.order_by(Bill.created_at.desc(), Bill.id.desc())
-    page = request.args.get('page', type=int)
+    page = min(max(request.args.get('page', 0, type=int), 0), 100000)
     if page:
-        per_page = min(request.args.get('per_page', 30, type=int), 100)
+        per_page = min(max(request.args.get('per_page', 30, type=int), 1), 100)
         pg = query.paginate(page=page, per_page=per_page, error_out=False)
         rows, extra = pg.items, {'page': pg.page, 'pages': pg.pages, 'total': pg.total}
     else:
-        rows, extra = query.limit(min(request.args.get('limit', 20, type=int), 100)).all(), {}
+        rows, extra = query.limit(min(max(request.args.get('limit', 20, type=int), 1), 100)).all(), {}
     return jsonify(dict(extra, bills=[dict(_bill_dict(b), item_count=len(b.items)) for b in rows]))
 
 def _undo_bill(bill, note):
@@ -3808,7 +3882,20 @@ def return_bill_items(bill_number):
             bill.credit_amount = round((bill.credit_amount or 0) - less_udhar, 2)
             db.session.add(BillReturn(bill_id=bill.id, amount=round(less_udhar, 2), refund_mode='udhar', note=note))
         if rest > 0.004:
-            db.session.add(BillReturn(bill_id=bill.id, amount=rest, refund_mode=mode, note=note))
+            # First the money paid at the counter for this bill. What is more than that was udhar the
+            # customer has paid since: then that udhar AND that payment get smaller, else the
+            # customer keeps an advance for money that is already back in their hand.
+            given = db.session.query(db.func.sum(BillReturn.amount)).filter(
+                BillReturn.bill_id == bill.id, BillReturn.refund_mode.in_(('cash', 'upi'))).scalar() or 0
+            counter = min(rest, max(round((bill.cash_amount or 0) + (bill.online_amount or 0) - given, 2), 0))
+            of_udhar = round(rest - counter, 2)
+            if counter > 0.004:
+                db.session.add(BillReturn(bill_id=bill.id, amount=counter, refund_mode=mode, note=note))
+            if of_udhar > 0.004:
+                db.session.add(BillReturn(bill_id=bill.id, amount=of_udhar, refund_mode='udhar-' + mode, note=note))
+                bill.credit_amount = round(max((bill.credit_amount or 0) - of_udhar, 0), 2)
+                db.session.add(Payment(customer_id=bill.customer_id, bill_id=bill.id, amount=-of_udhar, payment_mode=mode,
+                                       is_sale=False, reference_number='', notes=note))
         else:
             rest = 0
         if new_sub <= 0:
@@ -4410,7 +4497,7 @@ def customers_with_balance():
     oldest_due = dict(db.session.query(Bill.customer_id, db.func.min(Bill.created_at)).filter(
         Bill.payment_status.in_(('pending', 'partial'))).group_by(Bill.customer_id).all())
     last_paid = dict(db.session.query(Payment.customer_id, db.func.max(Payment.created_at)).filter(
-        _live_udhar_payment()).group_by(Payment.customer_id).all())
+        _live_udhar_payment(), Payment.amount > 0).group_by(Payment.customer_id).all())
     result = []
     for c in Customer.query.all():
         balance = balances.get(c.id, 0.0)
@@ -4649,7 +4736,7 @@ def undo_payment(payment_id):
     """Take back a wrong 'money received' entry. The row stays in the history,
     crossed out, but no longer counts."""
     payment = db.session.get(Payment, payment_id)
-    if not payment or payment.is_sale:
+    if not payment or payment.is_sale or payment.amount < 0:  # < 0 belongs to a return
         return jsonify({'success': False, 'error': 'Payment not found'}), 404
     _held(_customer(payment.customer_id))
     db.session.refresh(payment)
@@ -4753,7 +4840,8 @@ def _owing_since():
         UdharEntry.customer_id, db.func.min(UdharEntry.created_at), db.func.sum(UdharEntry.amount)).filter(
         UdharEntry.voided_at.is_(None)).group_by(UdharEntry.customer_id)}
     paid = {i: (day, float(v or 0)) for i, day, v in db.session.query(
-        Payment.customer_id, db.func.max(Payment.created_at), db.func.sum(Payment.amount)).filter(
+        Payment.customer_id, db.func.coalesce(db.func.max(db.case((Payment.amount > 0, Payment.created_at))), db.func.max(Payment.created_at)),
+        db.func.sum(Payment.amount)).filter(
         _live_udhar_payment()).group_by(Payment.customer_id)}
     out = []
     for c in Customer.query.filter(Customer.id.in_(balances)):
@@ -4843,9 +4931,6 @@ def api_sales_data():
     bills = db.session.query(Bill.id, Bill.created_at, Bill.total_amount, Bill.cash_amount, Bill.online_amount,
                              Bill.credit_amount, Bill.discount_amount).filter(
         Bill.created_at >= start, Bill.created_at < end, Bill.payment_status != 'cancelled').all()
-    refunded = dict(db.session.query(BillReturn.bill_id, db.func.sum(BillReturn.amount)).filter(
-        BillReturn.bill_id == Bill.id, BillReturn.refund_mode != 'udhar', Bill.created_at >= start,
-        Bill.created_at < end).group_by(BillReturn.bill_id).all())
     one_day = first == last
     spot = (lambda at: to_ist(at).hour // 3) if one_day else (lambda at: (to_ist(at).date() - first).days)
     labels = [f'{(h * 3) % 12 or 12} {"AM" if h < 4 else "PM"}' for h in range(8)] if one_day else \
@@ -4860,7 +4945,9 @@ def api_sales_data():
             if got:
                 modes[key]['amount'] += got
                 modes[key]['count'] += 1
-    given_back = sum(float(v or 0) for v in refunded.values())
+    given_back = _given_back(start, end)
+    modes['cash']['amount'] -= given_back['cash']
+    modes['online']['amount'] -= given_back['upi']
     categories = {p.id: (p.category or 'general') for p in db.session.query(Product.id, Product.category)}
     cats, items = {}, {}
     profit = cost = unknown = 0.0
@@ -4896,7 +4983,7 @@ def api_sales_data():
         'discounts': r(sum(b.discount_amount or 0 for b in bills)),
         'paymentModes': {k: {'amount': r(v['amount']), 'count': v['count']} for k, v in modes.items()},
         'udharSales': r(modes['credit']['amount']),
-        'cashReceived': r(modes['cash']['amount'] + modes['online']['amount'] - given_back),
+        'cashReceived': r(modes['cash']['amount'] + modes['online']['amount']),
         'stockValue': r(stock_value),
         'categories': [{'name': k, 'amount': r(v), 'percentage': round(v / revenue * 100) if revenue else 0}
                        for k, v in sorted(cats.items(), key=lambda x: -x[1])[:6]],
@@ -5162,6 +5249,15 @@ def handle_404(e):
         return jsonify({'success': False, 'error': 'Not found'}), 404
     return redirect(url_for('dashboard'))
 
+@app.errorhandler(400)
+@app.errorhandler(405)
+@app.errorhandler(413)
+@app.errorhandler(415)
+def handle_bad_request(e):
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': 'The entered data is not valid'}), e.code
+    return e
+
 @app.errorhandler(500)
 def handle_500(e):
     from sqlalchemy import exc
@@ -5175,4 +5271,4 @@ def handle_500(e):
     return render_template('offline.html', trouble=True), status  # never a redirect: Home may fail too
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='127.0.0.1', port=5000)  # only this computer; the server uses gunicorn

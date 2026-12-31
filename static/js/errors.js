@@ -20,7 +20,7 @@
     window.addEventListener('unhandledrejection', function (e) {
         var r = e.reason || {}, m = String(r.message || r);
         // No internet, or a "no" from the server that was already shown: not a fault of the app.
-        if (r.offline || r.data || r.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed/.test(m)) return;
+        if (r.offline || r.data || r.name === 'AbortError' || /Failed to fetch|NetworkError|Load failed|Transition was (aborted|skipped)/.test(m)) return;
         var at = /([^/\s(]+?)(?:\?\S*?)?:(\d+):(\d+)/.exec(r.stack || '') || [];
         tell(m, at[1], Number(at[2]), Number(at[3]));
     });
