@@ -91,17 +91,23 @@ KK.screen(function ({ KK, document, window, location, history }) {
         }, () => { if (stats) KK.put($('last'), ''); });
         KK.live('/api/notifications', d => { $('bell').hidden = !d.count; $('bell').textContent = d.count > 99 ? '99+' : d.count; });
     }
+    // The code was shown on this phone, but nobody pressed "I have written it down" yet: Home goes on asking.
+    const CODE = 'kk_code', unwritten = () => { try { return localStorage.getItem(CODE) === me.phone; } catch (e) { return false; } };
+    const written = yes => { try { if (yes) localStorage.removeItem(CODE); else localStorage.setItem(CODE, me.phone); } catch (e) {} };
     // What the shopkeeper should do first, most important on top.
     async function notes(kept) {
         me = await (kept ? KK.me : KK.offline.me()); const copies = await KK.copies.list(me.phone), empty = !stats.total_products && !stats.total_customers && !stats.transaction_count;
         $('shop').textContent = me.shop_name || '';
         document.querySelectorAll('[data-owner],#to-profile').forEach(x => { x.hidden = !!me.staff_mode; });
         let html = '', later = '';
+        // Without this code a forgotten password locks the shop: nothing comes before it.
+        const shown = unwritten(), code = !me.staff_mode && (shown || !me.recovery_set);
+        if (code) html += shown ? `<div class="note warn" data-code><p>${esc(t('Have you written down your recovery code? Without it a forgotten password cannot be changed.'))}</p><div class="two" style="margin-top:8px"><button type="button" class="btn line-b" data-a="code">${esc(t('New code'))}</button><button type="button" class="btn" data-a="written">${esc(t('I have written it down'))}</button></div></div>`
+            : `<div class="note warn ban" data-code><p>${esc(t('Save your recovery code. Without it a forgotten password cannot be changed.'))}</p><button type="button" class="btn sm" data-a="code">${esc(t('Get code'))}</button></div>`;
         if (stats.demo && !me.staff_mode) html += `<div class="note warn ban"><p>${esc(t('This is sample data, not your shop.'))}</p><button type="button" class="btn sm red" data-a="undemo">${esc(t('Remove it'))}</button></div>`;
         if (KK.alerts.offer() && !me.staff_mode && !empty) html += `<div class="note" data-raw><p><b>${esc(t('Shall the phone remind you?'))}</b></p><p style="font-weight:500">${esc(t('Udhar, expiry, low stock and the sales of the day: a message comes also when the app is closed.'))}</p><div class="two" style="margin-top:8px"><button type="button" class="btn line-b" data-a="alerts-later">${esc(t('Not now'))}</button><button type="button" class="btn" data-a="alerts">${KK.icon('bell')}${esc(t('Turn on'))}</button></div></div>`;
         // Things that can wait: below the last bills.
-        if (!me.recovery_set && !me.staff_mode) later += `<div class="note warn ban"><p>${esc(t('Save your recovery code. Without it a forgotten password cannot be changed.'))}</p><button type="button" class="btn sm" data-a="code">${esc(t('Get code'))}</button></div>`;
-        else if (!empty && !me.staff_mode && !stats.demo && !me.offline && Date.now() - KK.copies.sentAt(me) > 7 * 864e5) later += `<div class="note warn ban"><p>${esc(t('Phone lost = accounts lost? Send a backup out of this phone once a week.'))}</p><button type="button" class="btn sm" data-a="send">${esc(t('Send now'))}</button></div>`;
+        if (!code && !empty && !me.staff_mode && !stats.demo && !me.offline && Date.now() - KK.copies.sentAt(me) > 7 * 864e5) later += `<div class="note warn ban"><p>${esc(t('Phone lost = accounts lost? Send a backup out of this phone once a week.'))}</p><button type="button" class="btn sm" data-a="send">${esc(t('Send now'))}</button></div>`;
         KK.put($('notes'), html); KK.put($('later'), later);
         if (!kept && !me.staff_mode) KK.newApp().then(link => { if (link && !$('later').querySelector('[data-new]')) $('later').insertAdjacentHTML('afterbegin', `<div class="note ban" data-new><p>${esc(t('A newer app is ready. Your data stays as it is.'))}</p><a class="btn sm" href="${link}">${esc(t('Update'))}</a></div>`); });
         if (empty && !me.staff_mode) {
@@ -117,8 +123,9 @@ KK.screen(function ({ KK, document, window, location, history }) {
     async function code(password) {
         try {
             const d = await KK.api('/api/auth/recovery-code', 'POST', { password });
-            const w = KK.sheet(`<h3>${t('Your recovery code')}</h3><p style="font-size:28px;font-weight:800;text-align:center;letter-spacing:.06em;margin:16px 0;user-select:text;-webkit-user-select:text" data-raw>${esc(d.code)}</p><p>${t('Write it down on paper and keep it safe. It is shown only once. If you forget the password, this code opens your shop again.')}</p>
-                <button type="button" class="btn wa" data-wa>${KK.icon('whatsapp')}${t('Send it to myself')}</button><button type="button" class="btn" data-close>${t('I have written it down')}</button>`, { onClose: () => location.reload() });
+            const w = KK.sheet(`<h3>${t('Your recovery code')}</h3><p style="font-size:min(28px,7.5vw);white-space:nowrap;font-weight:800;text-align:center;letter-spacing:.06em;margin:16px 0;user-select:text;-webkit-user-select:text" data-raw>${esc(d.code)}</p><p>${t('Write it down on paper and keep it safe. It is shown only once. If you forget the password, this code opens your shop again.')}</p>
+                <button type="button" class="btn wa" data-wa>${KK.icon('whatsapp')}${t('Send it to myself')}</button><button type="button" class="btn" data-done>${t('I have written it down')}</button>`, { onClose: () => location.reload() });
+            written(false); w.q('[data-done]').onclick = () => { written(true); w.close(); };
             w.q('[data-wa]').onclick = () => KK.whatsapp(me.phone, 'Kirana Konnect recovery code: ' + d.code);
         } catch (e) {
             if (e.status !== 400) { KK.toast(e.message, 'error'); return; }
@@ -129,6 +136,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
     document.querySelector('main').addEventListener('click', async e => {
         const a = (e.target.closest('[data-a]') || { dataset: {} }).dataset.a;
         if (a === 'code') return code();
+        if (a === 'written') { written(true); notes(true); return; }
         if (a === 'send') { const b = e.target.closest('button'); b.disabled = true; KK.copies.send(me).then(() => { KK.put($('later'), ''); }).catch(x => { b.disabled = false; KK.toast(x.message, 'error'); }); return; }
         if (a === 'old') return KKUdhar.old(null, load);
         if (a === 'alerts') return KK.alerts.enable(() => notes(true));

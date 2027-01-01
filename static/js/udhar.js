@@ -1,7 +1,7 @@
 /*
  * Kirana Konnect - udhar actions used on Home, Bill and Udhar screens:
  *   KKUdhar.pick(title, options)   choose or add a customer -> Promise(customer or null)
- *   KKUdhar.give(customer, done)   write udhar        (asks for the customer when null)
+ *   KKUdhar.give(customer, done)   write udhar        (asks for the customer when null, and the first time: of today or from the copy?)
  *   KKUdhar.take(customer, done)   money received
  *   KKUdhar.old(customer, done)    udhar from the paper copy
  *   KKUdhar.edit(customer, done)   correct name / number, or delete
@@ -178,7 +178,21 @@
             if (c) act(c, done || function () {}); else pick(title).then(function (x) { if (x) act(x, done || function () {}); });
         };
     }
+    // Somebody's first udhar is often an old sum from the paper copy. Only what was taken today is a sale of today.
+    function isFirst(c) { return 'first' in c ? c.first : !c.balance && !c.last_credit_at && !c.last_payment_at; }
+    function whichUdhar(c) {  // -> 'today', 'old' or null (closed)
+        function row(key, pic, title, text) { return '<button type="button" class="it" data-when="' + key + '"><span class="pic ' + (key === 'old' ? 'a' : 'r') + '">' + KK.icon(pic) + '</span><span class="mid"><span class="t">' + title + '</span><span class="muted">' + text + '</span></span>' + KK.icon('right') + '</button>'; }
+        return new Promise(function (resolve) {
+            var w = KK.sheet('<h3>' + t('Which udhar is this?') + '</h3><p style="margin-top:4px" data-raw><b>' + esc(c.name) + '</b></p><div class="list" style="margin:10px 0 0">' +
+                row('today', 'basket', t('Took goods today'), t('Counts in today\'s sales')) + row('old', 'udhar', t('Old udhar from your copy'), t('Does not count in today\'s sales')) + '</div>', { onClose: function (v) { resolve(v || null); } });
+            w.addEventListener('click', function (e) { var b = e.target.closest('[data-when]'); if (b) w.close(b.dataset.when); });
+        });
+    }
     var give = withCustomer('Who is taking udhar?', function (c, done) {
+        if (!isFirst(c)) return today(c, done);
+        whichUdhar(c).then(function (when) { if (when) (when === 'old' ? old : today)(c, done); });
+    });
+    function today(c, done) {
         var w = amountSheet('Write udhar', c, '<label for="un">' + t('What did they take?') + ' <span class="muted">' + t('(optional)') + '</span></label><input id="un" maxlength="100" autocomplete="off" placeholder="' + t('e.g. milk, bread') + '">', 'Save udhar', 'red'), key = KK.key(), staff = [];
         KK.live('/api/staff', function (d) { staff = d.staff; }, function () {});
         KK.submit(w.q('form'), function () {
@@ -195,7 +209,7 @@
                 result(t('Udhar saved') + ': ' + KK.inr(amount), c, d, function (st) { return LINE(st, c, 'Aaj ka udhar: ' + KK.inr(amount) + (note ? ' (' + note + ')' : ''), d.balance); });
             });
         });
-    });
+    }
     var take = withCustomer('Who is paying?', function (c, done) {
         var w = amountSheet('Money received', c, (c.balance > 0 ? '<div class="chips wrap" style="margin-top:8px"><button type="button" data-all>' + t('Full amount') + ' <span data-raw>&nbsp;' + KK.inr(c.balance) + '</span></button></div>' : '') +
             '<span class="lbl">' + t('How was it paid?') + '</span><div class="seg" data-mode><button type="button" data-m="cash" aria-pressed="true">' + t('Cash') + '</button><button type="button" data-m="online" aria-pressed="false">UPI</button></div>', 'Save money received'), key = KK.key();

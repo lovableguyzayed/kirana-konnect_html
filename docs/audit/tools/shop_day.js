@@ -24,6 +24,10 @@ const phone = '9' + String(Date.now()).slice(-9);
     await fill('#shop_name', 'Test <b>Shop</b>'); await fill('#owner_name', 'Suresh'); await fill('#phone', '12345'); await fill('#password', 'dukaan123'); await p.check('#terms'); await click('#go'); await wait(300);
     return is(a && p.url().endsWith('/signup') && /10-digit/.test(await p.textContent('#signup-error')), p.url()); });
   await step('Sign up opens Home', async () => { await fill('#phone', phone); await Promise.all([p.waitForURL('**/dashboard'), click('#go')]); await wait(1500); const c = V('button:has-text("written it down")'); if (await c.count()) await c.click(); return true; });
+  await step('Home asks for the password code first, until "I have written it down"', async () => {
+    const first = () => p.evaluate(() => { const n = document.querySelector('#notes').firstElementChild; return !!n && n.hasAttribute('data-code'); }), say = [];
+    say.push(await first()); await click('[data-a=code]'); await wait(700); await click('.sheet .x'); await wait(1500); say.push(await first()); await click('[data-a=written]'); await wait(600); say.push(await first());
+    return is(say.join() === 'true,true,false', say); });
   const item = async (name, kind, price, stock, cost) => { await go('/add-item'); await fill('#name', name); await click(`[data-k="${kind}"]`); await fill('#price', price); await fill('#stock', stock); if (cost) await fill('#cost', cost); await click('#f button[type=submit]:not(#again)'); await wait(1200); };
   const find = async n => (await api('/api/products?q=' + encodeURIComponent(n))).products[0] || {};
   await step('Add item refuses an empty name', async () => { await go('/add-item'); await click('#f button[type=submit]:not(#again)'); await wait(300); return is((await api('/api/products')).products.length === 0); });
@@ -67,6 +71,10 @@ const phone = '9' + String(Date.now()).slice(-9);
     await fill('#q', ''); await click('#day'); await click('.sheet [data-day="yesterday"]'); await wait(700); const y = await p.locator('#list a.it').count(); return is(all > 0 && upi === 0 && none === 0 && some > 0 && y === 0, [all, upi, none, some, y]); });
   await step('Udhar list: the green sign opens the reminder', async () => {
     await go('/pending-credits'); let u = ''; await ctx.route(/wa\.me|whatsapp/, r => { u = r.request().url(); return r.fulfill({ status: 204 }); }); await click('[data-wa]'); await wait(900); await ctx.unroute(/wa\.me|whatsapp/); return is(/9876501234/.test(u) && /80/.test(decodeURIComponent(u)), u.slice(0, 90)); });
+  await step('A new customer with old udhar from the copy: no sale of today', async () => {
+    const sums = async () => { const d = await api('/api/dashboard/stats'); return [d.total_sales, d.outstanding_amount]; }, old = await sums();
+    await go('/pending-credits'); await click('#give'); await wait(500); await fill('.sheet input[type=search]', 'Ramesh Halwai'); await wait(300); await click('.sheet [data-add]'); await wait(300); await fill('#cu-phone', '98765 01235'); await click('.sheet button[type=submit]'); await wait(1000);
+    await click('.sheet [data-when=old]'); await wait(300); await fill('#ua', '2400'); await V('.sheet button[type=submit]').dblclick(); await wait(1300); const now = await sums(); return is(now[0] === old[0] && now[1] === old[1] + 2400, [old, now]); });
   await step('Report of a chosen day', async () => {
     await go('/sales-report'); await click('#own'); await click('.sheet button[type=submit]'); const no = await p.textContent('.sheet .err'); const y = new Date(Date.now() + 198e5 - 864e5).toISOString().slice(0, 10);
     await fill('#ra', y); await click('.sheet button[type=submit]'); await wait(900); return is(/Choose/.test(no) && (await p.textContent('#dates')) === y.split('-').reverse().join('/'), await p.textContent('#dates')); });

@@ -98,7 +98,7 @@ KK.screen(function ({ KK, document, window, location, history }) {
         return KK.live(`/api/customers/${id}/ledger`, d => {
             if (id !== current) return;
             if (d.customer.id !== id && !KK.offline.isNew(id)) { current = d.customer.id; history.replaceState(null, '', '/customer-ledger?id=' + current); }  // joined to this one
-            me = d.customer; rows = d.entries;
+            rows = d.entries; me = Object.assign({ first: !rows.length && !d.partial }, d.customer);  // first: no udhar written yet
             if (d.joined) KK.put($('joined'), d.joined.length ? `<h2 class="h"><span>${esc(t('Joined to this account'))}</span></h2><div class="list">` + d.joined.map(j => `<div class="it"><span class="pic">${esc(j.name.trim().charAt(0).toUpperCase())}</span><span class="mid"><span class="t">${esc(j.name)}</span><span class="muted">${esc(j.phone || t('No mobile number'))} · ${esc(KK.when(j.at))}</span></span>${shop.staff_mode ? '' : `<button type="button" class="btn sm line-b" data-sep="${j.id}" data-name="${esc(j.name)}">${esc(t('Separate'))}</button>`}</div>`).join('') + '</div>' : '');
             $('c-name').textContent = me.name;
             $('c-label').textContent = t(me.balance < -0.004 ? 'Advance with you' : 'Udhar now');

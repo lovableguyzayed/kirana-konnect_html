@@ -162,7 +162,10 @@ KK.screen(function ({ KK, document, window, location, history }) {
         KK.submit(w.q('form'), () => KK.api('/api/auth/change-password', 'POST', { current_password: w.q('#p1').value, new_password: w.q('#p2').value }).then(() => { w.close(); KK.toast('Password changed. All other phones are signed out.', 'ok'); }));
     };
     function showCode(code, shop) {
-        const w = KK.sheet(`<h3>${shop ? '<span data-raw>' + esc(shop) + '</span>: ' : ''}${t('Your recovery code')}</h3><p style="font-size:28px;font-weight:800;text-align:center;letter-spacing:.06em;margin:16px 0;user-select:text;-webkit-user-select:text" data-raw>${esc(code)}</p><p>${t(shop ? 'Read it out to the shopkeeper. They use it under "Forgot password?" on the sign-in page.' : 'Write it down on paper and keep it safe. It is shown only once. If you forget the password, this code opens your shop again.')}</p><button type="button" class="btn" data-close>${t('I have written it down')}</button>`);
+        const w = KK.sheet(`<h3>${shop ? '<span data-raw>' + esc(shop) + '</span>: ' : ''}${t('Your recovery code')}</h3><p style="font-size:min(28px,7.5vw);white-space:nowrap;font-weight:800;text-align:center;letter-spacing:.06em;margin:16px 0;user-select:text;-webkit-user-select:text" data-raw>${esc(code)}</p><p>${t(shop ? 'Read it out to the shopkeeper. They use it under "Forgot password?" on the sign-in page.' : 'Write it down on paper and keep it safe. It is shown only once. If you forget the password, this code opens your shop again.')}</p><button type="button" class="btn" data-done>${t('I have written it down')}</button>`);
+        // Our own code: Home goes on asking until this button is pressed (see unwritten() there).
+        const keep = v => { if (!shop) try { if (v) localStorage.setItem('kk_code', v); else localStorage.removeItem('kk_code'); } catch (e) {} };
+        keep(me.phone); w.q('[data-done]').onclick = () => { keep(''); w.close(); };
         return w;
     }
     $('code').onclick = async () => {

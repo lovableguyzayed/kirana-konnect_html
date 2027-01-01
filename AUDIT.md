@@ -111,11 +111,45 @@ Sample: `docs/audit/ui-sample/poori-app.html`. Sample aur asli app saath-saath: 
 Database me koi badlav (naya column/table) nahi. Sample se ek jaan-boojhkar fark: aaj ki tulna **kal ke isi waqt tak** ki bikri se hai,
 warna subah har din "kam" dikhta.
 
+## Launch se pehle ke kaam (1 Jan 2027 ki jaanch, user ka PART 1 / PART 2 prompt)
+
+Faisla: **SUDHAR KE LAUNCH KARO**. User ne "Sab P0" kaha. Niyam: ek baar me ek step, pehle files batao, har step ke baad phone par test ka tareeka,
+user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa lagana: har baar alag se poochna. Number user ko dikhi report wale hain.
+
+| No. | Kami | Saboot | Priority | Haal |
+|---|---|---|---|---|
+| 1 | Server America (Oregon) me, database Singapore me | Ek cash bill = 19 sawal database se; 180 ms door rakh kar naapa: bill 4.2 s, udhar 5.7 s, paisa mila 4.7 s (paas ho to 0.2 s) | P0 | user ki haan baaki. Salah: database ko server ke paas America me (pata aur APK wahi, free, `move_database.py`); phone se naap: abhi bill 4.3 s / udhar 5.0 s -> 0.3 / 1.0 s. Doosra raasta, server Singapore me (naya pata, nayi APK): 0.2 / 0.4 s |
+| 2 | Free server so jata hai | Render log, 7 start: server taiyar hone me 81-105 s; memory ki had 512 MB | P0 | user ki haan baaki ($7/mahina) |
+| 3 | Password bhoole to dukaan band | Code ki yaad Home par sabse neeche thi | P0 | **bana, test hua, live nahi** |
+| 4 | Madad page par koi number nahi | live `/contact`; Render me SUPPORT_* khali | P0 | user se naam, phone, WhatsApp, email baaki |
+| 5 | Copy ka purana udhar "Udhar likho" se aaj ki bikri me judta tha | 5,719 -> 8,119 | P0 | **bana, test hua, live nahi** |
+| 6 | Asli phone par jaanch nahi | scan, photo, print, WhatsApp, 9 baje ka message (CMF Phone 1) | P0 | user ke phone par |
+| 7 | 1,50,000 ka udhar bina sawal save | `static/js/udhar.js` | P1 | baaki |
+| 8 | Taiyar list kharid daam nahi maangti, munafa 0 | `templates/ready_items.html` | P1 | baaki |
+| 9 | Home par 22 button, munafa sabko dikhta hai | `templates/dashboard.html` | P1 | baaki |
+| 10 | Mushkil shabd (Hisab, Khabar, Taiyar list, ...) | | P1 | baaki |
+| 11 | Server jawab na de to bhi "Internet nahi hai" | `templates/receipt.html:24` | P1 | baaki |
+| 12 | 40,000 bill ka backup 429 MB memory | `/export/backup.json`, roz ki copy bhi | P1 | baaki |
+| 13 | Mobile number ki pushti nahi | sign-up, OTP band | P1 | baaki (SMS paid) |
+| 14 | Galat password / nayi dukaan ki had pate (IP) par; Render par sabka pata ek ho sakta hai (andaza) | `request.remote_addr` | P1 | baaki, pehle live par dekhna |
+| 15 | Neon free: 100 CU-ghante/mahina = sabse chhoti size par 400 ghante (andaza) | | P1 | baaki |
+| 16 | Aadha likha naya saaman app band hone par gayab | `/add-item` | P1 | baaki |
+| 17 | Play Store: naye personal account ko 12 tester, 14 din | | P1 | user |
+| 18 | UDYAM number bill par nahi (23 Dec ki redesign me hata; column abhi hai) | | P2 | baaki |
+| 19 | Chini/Namak par mirchi icon; search ka "x" barcode par | | P2 | baaki |
+| 20 | Server error par Taiyar list aur Setting chup | | P2 | baaki |
+| 21 | `/healthz` error ki jagah sabko dikhata hai | | P2 | baaki |
+
+**Step 1 (number 3 aur 5), kya bana:**
+- Home par password code ki yaad sabse upar. Tabhi jati hai jab "Maine likh liya" dabe; X ya Back se band karo to phir poochhti hai (`kk_code`, sirf is phone par). Setting me banaye code par bhi wahi niyam. Staff wale phone par nahi dikhti.
+- "Udhar likho" me jis grahak ka pehle koi udhar nahi: sawal "Yeh udhar kab ka hai?" -> "Aaj saaman liya" / "Copy ka purana udhar". Purane grahak par koi sawal nahi. Bina internet bhi.
+- Database me koi badlav nahi.
+
 ## Aapko kya karna hai
 
-- UI design chunna: `docs/audit/ui-sample/ui-sample.html`
-- Fix live karne ki ijazat dena (`main` me daalte hi Render live kar deta hai)
-- Render par SUPPORT_NAME, SUPPORT_PHONE, SUPPORT_WHATSAPP, SUPPORT_EMAIL bharna
+- Step 1 live karne ki ijazat dena (`main` me daalte hi Render live kar deta hai)
+- Server aur database ko paas lane, aur paid server ($7/mahina) par haan ya na
+- Madad page ke liye naam, phone, WhatsApp, email (Render me SUPPORT_NAME, SUPPORT_PHONE, SUPPORT_WHATSAPP, SUPPORT_EMAIL)
 - Asli phone par scanner, printer, notification dekhna; SMS OTP chahiye to MSG91 key
 
 ## Progress
@@ -133,3 +167,6 @@ warna subah har din "kam" dikhta.
 - [x] LIVE: 31 Dec 2026, user ki haan ke baad (`main` = fc387dc, version `2026-12-31-design`). Return fix (H1, H2) bhi live.
 - [x] APK 20042 (purani key) user ko seedhe di, public release nahi. Notification test 9/9 pass build 20043 par; `mobile/alerts-test.sh` me test-phone ke launcher ka dabba hataya.
 - [ ] Baaki, user ke phone par: scanner, photo, print, WhatsApp, notification (phone: CMF Phone 1). Render me SUPPORT_* bharna.
+- [x] P0 Step 1 (number 3 aur 5) bana, 1 Jan 2027, version `2027-01-01-password-udhar`. SQLite 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL 269 pass, `shop_day.js` 31/31 (2 naye), password ki poori kahani 15/15, copy ka udhar 13/13 (bina internet bhi), tap test 29 screens / 471 button / 0 dikkat, 320 px teeno bhasha, staff mode. Asli phone par test nahi hua. **Live nahi.**
+- [ ] P0 Step 2: number 1 (server-database doori) aur 2 (paid server), user ki haan ke baad
+- [ ] P0 Step 3: number 4 (madad ka number), user ke number ke baad; phir number 6 user ke phone par
