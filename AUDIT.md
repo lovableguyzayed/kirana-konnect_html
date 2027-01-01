@@ -118,7 +118,7 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 
 | No. | Kami | Saboot | Priority | Haal |
 |---|---|---|---|---|
-| 1 | Server America (Oregon) me, database Singapore me | Ek cash bill = 19 sawal database se; 180 ms door rakh kar naapa: bill 4.2 s, udhar 5.7 s, paisa mila 4.7 s (paas ho to 0.2 s) | P0 | user ki haan baaki. Salah: database ko server ke paas America me (pata aur APK wahi, free, `move_database.py`); phone se naap: abhi bill 4.3 s / udhar 5.0 s -> 0.3 / 1.0 s. Doosra raasta, server Singapore me (naya pata, nayi APK): 0.2 / 0.4 s |
+| 1 | Server America (Oregon) me, database Singapore me | Ek cash bill = 19 sawal database se; 180 ms door rakh kar naapa: bill 4.2 s, udhar 5.7 s, paisa mila 4.7 s (paas ho to 0.2 s) | P0 | **taiyar, rehearsal 31/31; asli badlav user ke time par.** Database server ke paas America me (pata aur APK wahi, free); naap: abhi bill 4.3 s / udhar 5.0 s -> 0.3 / 1.0 s. Doosra raasta, server Singapore me (naya pata, nayi APK): 0.2 / 0.4 s |
 | 2 | Free server so jata hai | Render log, 7 start: server taiyar hone me 81-105 s; memory ki had 512 MB | P0 | user ki haan baaki ($7/mahina) |
 | 3 | Password bhoole to dukaan band | Code ki yaad Home par sabse neeche thi | P0 | **live, 1 Jan 2027** (asli phone par user dekhega) |
 | 4 | Madad page par koi number nahi | live `/contact`; Render me SUPPORT_* khali | P0 | user se naam, phone, WhatsApp, email baaki |
@@ -148,7 +148,8 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 ## Aapko kya karna hai
 
 - Step 1 apne phone par dekhna (password code ki patti, copy ka purana udhar)
-- Server aur database ko paas lane, aur paid server ($7/mahina) par haan ya na
+- Database badalne ka time batana; us waqt Neon se ek line copy karke Render me paste karni hai (password chat me na aaye, isliye aap)
+- Paid server ($7/mahina) par haan ya na
 - Madad page ke liye naam, phone, WhatsApp, email (Render me SUPPORT_NAME, SUPPORT_PHONE, SUPPORT_WHATSAPP, SUPPORT_EMAIL)
 - Asli phone par scanner, printer, notification dekhna; SMS OTP chahiye to MSG91 key
 
@@ -168,7 +169,14 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 - [x] APK 20042 (purani key) user ko seedhe di, public release nahi. Notification test 9/9 pass build 20043 par; `mobile/alerts-test.sh` me test-phone ke launcher ka dabba hataya.
 - [ ] Baaki, user ke phone par: scanner, photo, print, WhatsApp, notification (phone: CMF Phone 1). Render me SUPPORT_* bharna.
 - [x] P0 Step 1 (number 3 aur 5) bana, 1 Jan 2027, version `2027-01-01-password-udhar`. SQLite 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL 269 pass, `shop_day.js` 31/31 (2 naye), password ki poori kahani 15/15, copy ka udhar 13/13 (bina internet bhi), tap test 29 screens / 471 button / 0 dikkat, 320 px teeno bhasha, staff mode. Asli phone par test nahi hua. User ki haan par 1 Jan 2027 ko live (`e1b124c`): Render deploy theek, `/healthz` database connected, live ki `udhar.js`/`lang.js` wahi jo test hui, sign-in page bina galti, galtiyon ki list me kuch naya nahi.
-- [ ] P0 Step 2: number 1 (server-database doori) aur 2 (paid server), user ki haan ke baad. Dhyan: `move_database.py` copy server shuru hote waqt banata hai aur
-  Render tab tak purana server chalu rakhta hai, to us 1-2 minute me likha bill purane database me reh jayega. Isliye pehle server rokna (Render suspend), phir
-  DATABASE_URL + OLD_DATABASE_URL, phir chalu karna; band ke beech ke bill phone ki line me rehne chahiye. Ye pehle test dukaan par chala kar dekhna hai (abhi test nahi hua).
+- [ ] P0 Step 2, number 1 (database ko server ke paas lana). **Code aur rehearsal taiyar, kuch live nahi, asli data copy nahi hua.**
+  - Naya khaali free Neon project `kirana-konnect-america` (`muddy-recipe-48451791`, aws-us-west-2 = Oregon, PostgreSQL 18, 0.25-2 CU, purane jaisa). **Usme test data kabhi na daalein**: khaali na ho to copy nahi hoti.
+  - `app.py`: jab `OLD_DATABASE_URL` = `DATABASE_URL`, server kuch nahi likhta (503), sirf padhna aur sign in chalta hai. Phone bill/udhar/paisa/kharcha/maal apni line me rakhta hai. `/healthz` par `moving`. Iske bina copy ke 1-2 minute ka bill purane database me reh jata.
+  - `docs/audit/tools/move_day.js`: poora badlav 2 dukaan, 2 phone ke saath, 2 baar 31/31: kuch chhoota nahi, kuch do baar nahi, sign in wahi, galat pata par purana server chalta raha, restart par dobara copy nahi.
+  - Asli doori (180 ms) par copy: 11 MB, 880 bill = 60 s, 84 MB memory. Beech me rokne par naye database me 0 row.
+  - Live aur naye database ki banawat ek jaisi (21 table, column aur index ka md5 wahi). Live me 1 dukaan, 51 bill, 12 grahak, 129 saaman.
+  - SQLite 269 pass (7 sirf PostgreSQL ke liye), PostgreSQL 276 pass, `shop_day.js` 31/31. Asli Render + Neon par: test nahi hua.
+  - Tareeka: `DEPLOY.md` "Moving to another database". Render: pehle `OLD_DATABASE_URL` (abhi wala pata) + ye code live, 3 minute ruko, phir `DATABASE_URL` me naya pata + deploy, phir jaanch, phir `OLD_DATABASE_URL` hatao.
+  - Dhyan: roz ki copy (`kirana-backup`) bhi Oregon me hai. Purana Singapore wala project kuch hafte rakhna.
+- [ ] P0 Step 2b: number 2 (paid server), user ki haan ke baad
 - [ ] P0 Step 3: number 4 (madad ka number), user ke number ke baad; phir number 6 user ke phone par

@@ -201,6 +201,13 @@ from move_database import database_address
 database_url = database_address(os.environ.get("DATABASE_URL") or os.environ.get("OLD_DATABASE_URL"))
 # Which setting the address came from (for /healthz): without DATABASE_URL the old database is used.
 DATABASE_SETTING = next((k for k in ("DATABASE_URL", "OLD_DATABASE_URL") if os.environ.get(k)), "none")
+
+def about_to_move(env):
+    """The first step of a move (DEPLOY.md): OLD_DATABASE_URL already has the address that is still in DATABASE_URL."""
+    now, old = (database_address(env.get(k)) for k in ("DATABASE_URL", "OLD_DATABASE_URL"))
+    return bool(now) and now == old
+MOVING = about_to_move(os.environ)
+
 app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 _engine_options = {
     "pool_recycle": 300,
@@ -410,6 +417,17 @@ def _tidy(value):
     return value
 
 @app.before_request
+def write_nothing_before_a_move():
+    """The running server goes on until the new one has copied everything. A bill saved in those minutes would
+    stay behind in the old database. A phone takes 503 as "the server is away": it keeps the bill, udhar or
+    payment and sends it, once, when the new database answers. Reading and signing in go on."""
+    if not MOVING or request.method in ('GET', 'HEAD', 'OPTIONS') or request.endpoint in ('form_login', 'auth_login'):
+        return None
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': 'The server is not answering yet.'}), 503
+    return render_template('offline.html', trouble=True), 503
+
+@app.before_request
 def check_input():
     """Nonsense gets a clear 'no' here, not a server error somewhere deep inside."""
     if not request.path.startswith('/api/') or request.endpoint == 'client_error':  # a broken screen never gets an error back
@@ -568,6 +586,8 @@ def healthz():
     """
     info = {'version': APP_VERSION, 'login_type': 'form-post', 'sign_in_key': SIGN_IN_KEY,
             'started': STARTED, 'commit': os.environ.get('RENDER_GIT_COMMIT', '')[:7]}
+    if MOVING:
+        info['moving'] = 'Nothing is written until DATABASE_URL gets the new address'
     try:
         from sqlalchemy import text
         info['database_on'] = 'neon' if '.neon.' in (database_url or '') else 'render' if '-postgres.render.com' in (database_url or '') or '@dpg-' in (database_url or '') else 'other'

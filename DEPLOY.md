@@ -27,21 +27,34 @@ Android app opens exactly that address.
 ## Moving to another database, with all shops
 
 The app copies everything by itself: all shops, passwords, PINs, bills, udhar
-and photos. The old database is only read. Nobody has to sign in again.
+and photos. The old database is only read. Nobody has to sign in again. The
+shops can go on selling: what they write meanwhile stays on their phones and is
+sent when the new database answers.
 
 1. Shop settings -> Backup -> **Download**, to be safe.
-2. A new, empty Neon project (as above), in a region near the web service.
-3. Render -> `kirana-konnect` -> **Environment**: add `OLD_DATABASE_URL` with
-   the address that is in `DATABASE_URL` now.
-4. Nobody writes bills for the next 5 minutes. Put the new address in
-   `DATABASE_URL` and save with a deploy.
-5. `/healthz` must say `"database_on": "neon"` and the same number of products.
+2. A new, empty Neon project (as above), in the region of the web service
+   (Render -> Settings -> Region; Oregon = AWS us-west-2). Far apart, every bill
+   takes seconds.
+3. **First deploy: nothing is written any more.** Render -> `kirana-konnect` ->
+   **Environment**: add `OLD_DATABASE_URL` with the address that is in
+   `DATABASE_URL` now, and save with a deploy. `/healthz` must show `"moving"`.
+   Without this step a bill made during the copy stays behind in the old
+   database.
+4. Wait 3 minutes: Render lets the server before this one go on for a while.
+5. **Second deploy: the copy.** Put the new address in `DATABASE_URL` and save
+   with a deploy. It takes about a minute longer than other deploys.
+6. `/healthz` must not show `"moving"` any more, and the same number of products
+   as before. Open the app: "only on this phone" goes away within half a minute.
+7. Delete `OLD_DATABASE_URL`. Keep the old project for some weeks.
 
 If the copy fails, the start ends with `NOT MOVED` in the log, the new database
-stays empty and Render keeps the running version with the old one: correct the
-address and deploy again. The copy runs only into a database without shops.
+stays empty, and Render keeps the running version, which still writes nothing:
+correct the address and deploy again. Or give up: the old address back in
+`DATABASE_URL`, delete `OLD_DATABASE_URL`, deploy. The copy runs only into a
+database without shops, so after giving up take another empty one next time.
 
-When it has run well for some days, delete `OLD_DATABASE_URL`.
+To play the whole move through on a computer, with phones and two shops:
+`node docs/audit/tools/move_day.js postgresql://postgres:test@127.0.0.1:5432`
 
 ## Backups
 
@@ -108,7 +121,7 @@ never deleted or rewritten by a start-up or an update.
 | Variable | Set by | Purpose |
 |----------|--------|---------|
 | `DATABASE_URL` | you | The database in use (Neon connection string) |
-| `OLD_DATABASE_URL` | you, only while moving | The database to copy all shops from, once |
+| `OLD_DATABASE_URL` | you, only while moving | First the same address as `DATABASE_URL`: nothing is written. Then the database to copy all shops from, once |
 | `BACKUP_DATABASE_URL` | you | A second database for the daily copy, see Backups |
 | `NEW_SHOPS_PER_HOUR` | you, optional | New shops allowed per hour from one internet address (20) |
 | `SESSION_SECRET` | Render (random) | Signs the login cookie. Changing it signs everybody out. Not set: made from `DATABASE_URL` (`/healthz` says which in `sign_in_key`). |
