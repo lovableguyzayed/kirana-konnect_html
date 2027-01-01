@@ -16,8 +16,7 @@ Purani report (July 2026) git history me hai. Yeh report nayi jaanch par bani ha
 ## Faisla
 
 Roz ka kaam - saaman jodna, bill banana, udhar likhna/lena, stock, kharcha, galla, bina internet bill, saaman wapas - **test dukaan par sach me chalta hai**.
-Return ke hisaab ki asli galti (H1, H2) branch `claude/new-session-e7po74` par thik ho gayi hai, **par live app me abhi purana code hai**:
-jab tak yeh live na ho, live app me udhar chuka chuke bill ka saaman wapas na likhein.
+Return ke hisaab ki asli galti (H1, H2) thik hai aur 31 Dec 2026 se live hai.
 Asli phone par scanner, printer, notification aur APK test nahi hue, isliye unki guarantee nahi hai.
 Live database me jaanch ke samay 1 dukaan thi aur ek bhi return nahi tha, isliye kisi ka hisaab kharab nahi hua (sirf padha, badla nahi).
 
@@ -74,7 +73,7 @@ Live database me jaanch ke samay 1 dukaan thi aur ek bhi return nahi tha, isliye
 Button: 26 screens par 446 tap, 0 kharab. Rang ka contrast: 16 screens, sab theek. 320/360/820 px par koi text nahi kata.
 Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf bills ki poori CSV 3.5 second.
 
-## Kya thik hua (branch par, live nahi)
+## Kya thik hua (live)
 
 | # | Haal |
 |---|---|
@@ -91,7 +90,7 @@ Speed (3,000 saaman, 30,000 bill): har screen ka data 0.25 second ke andar; sirf
 - Grahak ko mahine ka udhar hisaab PDF me bhejna
 - Do dukaan ek hi login se
 
-## Naya design (manzoor sample ke 27 sudhaar, branch par, live nahi)
+## Naya design (manzoor sample ke 27 sudhaar, live)
 
 Sample: `docs/audit/ui-sample/poori-app.html`. Sample aur asli app saath-saath: `docs/audit/ui-sample/milaan-1.png`, `-2`, `-3`.
 
@@ -131,4 +130,6 @@ warna subah har din "kam" dikhta.
 - [ ] STEP 5 aakhri jaanch: backend ki ho chuki (Critical/High baaki nahi); UI lagne ke baad phir karni hai
 - [x] STEP 4: poori-app ke 27 sudhaar asli app me bane (APP_VERSION `2026-12-31-design`).
 - [x] STEP 5 dobara jaanch: SQLite par 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL par 269 pass (khali database par), `shop_day.js` 29/29, tap test 29 screens / 505 button / 0 dikkat, 360px Hinglish aur 320px teeno bhasha me kuch bahar nahi nikla, offline aur staff mode dekha. Koi Critical/High baaki nahi mila. Asli phone par nahi dekha.
-- [ ] **Live karna baaki: user ki haan ke bina `main` me merge na karein.** Isme return wale fix (H1, H2) bhi hain.
+- [x] LIVE: 31 Dec 2026, user ki haan ke baad (`main` = fc387dc, version `2026-12-31-design`). Return fix (H1, H2) bhi live.
+- [x] APK 20042 (purani key) user ko seedhe di, public release nahi. Notification test 9/9 pass build 20043 par; `mobile/alerts-test.sh` me test-phone ke launcher ka dabba hataya.
+- [ ] Baaki, user ke phone par: scanner, photo, print, WhatsApp, notification (phone: CMF Phone 1). Render me SUPPORT_* bharna.
