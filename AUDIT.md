@@ -120,9 +120,9 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 |---|---|---|---|---|
 | 1 | Server America (Oregon) me, database Singapore me | Ek cash bill = 19 sawal database se; 180 ms door rakh kar naapa: bill 4.2 s, udhar 5.7 s, paisa mila 4.7 s (paas ho to 0.2 s) | P0 | user ki haan baaki. Salah: database ko server ke paas America me (pata aur APK wahi, free, `move_database.py`); phone se naap: abhi bill 4.3 s / udhar 5.0 s -> 0.3 / 1.0 s. Doosra raasta, server Singapore me (naya pata, nayi APK): 0.2 / 0.4 s |
 | 2 | Free server so jata hai | Render log, 7 start: server taiyar hone me 81-105 s; memory ki had 512 MB | P0 | user ki haan baaki ($7/mahina) |
-| 3 | Password bhoole to dukaan band | Code ki yaad Home par sabse neeche thi | P0 | **bana, test hua, live nahi** |
+| 3 | Password bhoole to dukaan band | Code ki yaad Home par sabse neeche thi | P0 | **live, 1 Jan 2027** (asli phone par user dekhega) |
 | 4 | Madad page par koi number nahi | live `/contact`; Render me SUPPORT_* khali | P0 | user se naam, phone, WhatsApp, email baaki |
-| 5 | Copy ka purana udhar "Udhar likho" se aaj ki bikri me judta tha | 5,719 -> 8,119 | P0 | **bana, test hua, live nahi** |
+| 5 | Copy ka purana udhar "Udhar likho" se aaj ki bikri me judta tha | 5,719 -> 8,119 | P0 | **live, 1 Jan 2027** (asli phone par user dekhega) |
 | 6 | Asli phone par jaanch nahi | scan, photo, print, WhatsApp, 9 baje ka message (CMF Phone 1) | P0 | user ke phone par |
 | 7 | 1,50,000 ka udhar bina sawal save | `static/js/udhar.js` | P1 | baaki |
 | 8 | Taiyar list kharid daam nahi maangti, munafa 0 | `templates/ready_items.html` | P1 | baaki |
@@ -147,7 +147,7 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 
 ## Aapko kya karna hai
 
-- Step 1 live karne ki ijazat dena (`main` me daalte hi Render live kar deta hai)
+- Step 1 apne phone par dekhna (password code ki patti, copy ka purana udhar)
 - Server aur database ko paas lane, aur paid server ($7/mahina) par haan ya na
 - Madad page ke liye naam, phone, WhatsApp, email (Render me SUPPORT_NAME, SUPPORT_PHONE, SUPPORT_WHATSAPP, SUPPORT_EMAIL)
 - Asli phone par scanner, printer, notification dekhna; SMS OTP chahiye to MSG91 key
@@ -167,6 +167,8 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
 - [x] LIVE: 31 Dec 2026, user ki haan ke baad (`main` = fc387dc, version `2026-12-31-design`). Return fix (H1, H2) bhi live.
 - [x] APK 20042 (purani key) user ko seedhe di, public release nahi. Notification test 9/9 pass build 20043 par; `mobile/alerts-test.sh` me test-phone ke launcher ka dabba hataya.
 - [ ] Baaki, user ke phone par: scanner, photo, print, WhatsApp, notification (phone: CMF Phone 1). Render me SUPPORT_* bharna.
-- [x] P0 Step 1 (number 3 aur 5) bana, 1 Jan 2027, version `2027-01-01-password-udhar`. SQLite 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL 269 pass, `shop_day.js` 31/31 (2 naye), password ki poori kahani 15/15, copy ka udhar 13/13 (bina internet bhi), tap test 29 screens / 471 button / 0 dikkat, 320 px teeno bhasha, staff mode. Asli phone par test nahi hua. **Live nahi.**
-- [ ] P0 Step 2: number 1 (server-database doori) aur 2 (paid server), user ki haan ke baad
+- [x] P0 Step 1 (number 3 aur 5) bana, 1 Jan 2027, version `2027-01-01-password-udhar`. SQLite 262 pass (7 sirf PostgreSQL ke liye), PostgreSQL 269 pass, `shop_day.js` 31/31 (2 naye), password ki poori kahani 15/15, copy ka udhar 13/13 (bina internet bhi), tap test 29 screens / 471 button / 0 dikkat, 320 px teeno bhasha, staff mode. Asli phone par test nahi hua. User ki haan par 1 Jan 2027 ko live (`e1b124c`): Render deploy theek, `/healthz` database connected, live ki `udhar.js`/`lang.js` wahi jo test hui, sign-in page bina galti, galtiyon ki list me kuch naya nahi.
+- [ ] P0 Step 2: number 1 (server-database doori) aur 2 (paid server), user ki haan ke baad. Dhyan: `move_database.py` copy server shuru hote waqt banata hai aur
+  Render tab tak purana server chalu rakhta hai, to us 1-2 minute me likha bill purane database me reh jayega. Isliye pehle server rokna (Render suspend), phir
+  DATABASE_URL + OLD_DATABASE_URL, phir chalu karna; band ke beech ke bill phone ki line me rehne chahiye. Ye pehle test dukaan par chala kar dekhna hai (abhi test nahi hua).
 - [ ] P0 Step 3: number 4 (madad ka number), user ke number ke baad; phir number 6 user ke phone par
