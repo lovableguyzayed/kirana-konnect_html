@@ -177,6 +177,10 @@ user ki OK ke baad hi agla step. Live karna, server/database badalna, paisa laga
   - Live aur naye database ki banawat ek jaisi (21 table, column aur index ka md5 wahi). Live me 1 dukaan, 51 bill, 12 grahak, 129 saaman.
   - SQLite 269 pass (7 sirf PostgreSQL ke liye), PostgreSQL 276 pass, `shop_day.js` 31/31. Asli Render + Neon par: test nahi hua.
   - Tareeka: `DEPLOY.md` "Moving to another database". Render: pehle `OLD_DATABASE_URL` (abhi wala pata) + ye code live, 3 minute ruko, phir `DATABASE_URL` me naya pata + deploy, phir jaanch, phir `OLD_DATABASE_URL` hatao.
+  - User ki haan mil gayi ("Haan, abhi karo", 1 Jan 2027). **Ruka hai:** user ko Neon ka naya pata Render me `NEW_DATABASE_URL` naam se daalna hai (password chat me nahi aana chahiye). Uske baad isi kram me, Render API se, koi value print kiye bina:
+    1. `NEW_DATABASE_URL` ki jagah jaancho (`ep-tiny-resonance-bfeaeq11`, us-west-2, `neondb`), naya database khaali ho. 2. `DATABASE_URL` ki value `OLD_DATABASE_URL` me. 3. Work branch ko `main` par (deploy 1), `/healthz` par `moving` dikhe. 4. 3 minute ruko, purane database ki ginti lo.
+    5. `NEW_DATABASE_URL` ki value `DATABASE_URL` me, deploy 2. 6. `/healthz` par `moving` nahi, 129 saaman; dono database ki ginti milao. 7. `OLD_DATABASE_URL` aur `NEW_DATABASE_URL` hatao.
+    **Jab tak `OLD_DATABASE_URL` = `DATABASE_URL` hai, naya code live karne par app likhna band rakhegi.** Abhi `OLD_DATABASE_URL` Render me nahi hai (jaan-boojh kar hataya).
   - Dhyan: roz ki copy (`kirana-backup`) bhi Oregon me hai. Purana Singapore wala project kuch hafte rakhna.
 - [ ] P0 Step 2b: number 2 (paid server), user ki haan ke baad
 - [ ] P0 Step 3: number 4 (madad ka number), user ke number ke baad; phir number 6 user ke phone par
